@@ -1,30 +1,41 @@
 # AGENTS.md
 
-second-brain is one plugin for Claude Code, Codex and Gemini CLI, at the repository root. `.claude-plugin/` holds the Claude Code manifest and the marketplace, `.codex-plugin/` the Codex manifest, `gemini-extension.json` the Gemini CLI manifest. `skills/` holds the skills, `hooks/` the hooks and their scripts (`hooks.json` loads in Claude Code and Gemini CLI, `codex.json` in Codex), `scripts/` the scripts. `scripts/vault.mjs` reads the config and creates the vault.
-
 ## Commands
 
-- `node --test test/*.test.mjs`: the manifest lint and the scripts' tests. CI runs it in `.github/workflows/checks.yml` on Linux and macOS, Node.js 22.
+- `node --test test/*.test.mjs`: the changed-files check, the manifest lint and the scripts' tests. CI runs it in `.github/workflows/checks.yml` on Linux and macOS, Node.js 22.
+- Before every push, after your last edit: run the changed-files check that Commands names. Never use `--no-verify`.
+- Don't poll CI: wait with `gh pr checks --watch --interval 30`.
 
-Run it after your last edit, right before every push. Never use `--no-verify`. Don't poll CI: wait with `gh pr checks --watch --interval 30`.
+- Repo rules names what is critical or elevated here beyond the generic risk classes.
+- Tests follow the Tests section.
+- Every change keeps the targets under Every change considers working. Before changing an area with a footgun doc, read that doc.
 
-## Every change considers
+## Repo rules
 
-- Scope: the plugin installs alone in each of the three agents. It uses CedarLoom when present and never requires it.
-- Scripts and hooks run on Node.js alone and install nothing: no dependencies, no build step.
-- One config folder (`$SECOND_BRAIN_HOME`) names one vault. No command reads two vaults.
-- The vault holds the user's notes: a script creates what is missing and never overwrites or deletes a file there.
-- A change to a manifest's name, version or paths changes all three manifests and the marketplace in the same pull request.
-- Clean slate: a change that replaces something removes the old form with every reference to it. No shims, fallbacks to old paths or formats, or commented-out code.
-- Linux and macOS are supported; Windows is untested.
+- Critical: a script or hook that writes, moves or deletes in the vault. The vault holds the user's notes.
+- Critical: a change that lets a session pointer, a log line or a note carry transcript or file content.
+- Critical: a change to which rule `node scripts/rules.mjs screen` applies to an inbox file.
+- Every action is pinned to a full commit SHA with its version comment; each job gets the least `permissions` it needs.
+- No em dashes or emojis in tracked text.
 
 ## Tests
 
 - Add a test only when it fails with the change reverted, hardcodes its expected values and runs at the layer that owns the behavior.
 - Tests run the scripts as child processes with a scratch `HOME`, never against the real config or vault.
 
-## Rules
+## Every change considers
 
-- Pull request titles follow Conventional Commits (`feat:`, `fix:`, `chore:` ...).
-- Every action is pinned to a full commit SHA with its version comment; each job gets the least `permissions` it needs.
-- No em dashes or emojis in tracked text.
+- Targets: the plugin installs alone in Claude Code, Codex and Gemini CLI. `.claude-plugin/` holds the Claude Code manifest and the marketplace, `.codex-plugin/` the Codex manifest, `gemini-extension.json` the Gemini CLI manifest. `hooks/hooks.json` loads in Claude Code and Gemini CLI, `hooks/codex.json` in Codex.
+- Targets: Node.js 22 on Linux and macOS. Windows is untested.
+- The plugin uses CedarLoom when present and never requires it.
+- Scripts and hooks run on Node.js alone and install nothing: no dependencies, no build step.
+- One config folder (`$SECOND_BRAIN_HOME`) names one vault. No command reads two vaults. `scripts/vault.mjs` reads the config and creates the vault.
+- The vault holds the user's notes: a script creates what is missing and never overwrites or deletes a file there.
+- A change to a manifest's name, version or paths changes all three manifests and the marketplace in the same pull request.
+- Clean slate: a change that replaces something removes the old form with every reference to it. No shims, fallbacks to old paths or formats, or commented-out code.
+- The vault path check in `scripts/vault.mjs`: [macOS privacy block](docs/agents/macos-privacy.md).
+
+## Pointers
+
+- [README](README.md): the user docs and the vault layout.
+- Commit subjects and pull request titles: [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/).
