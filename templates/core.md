@@ -53,13 +53,13 @@ Front matter fields sit in a note's front matter. Inline fields sit on a line as
 | `effect` | inline, win line | the effect, in one phrase |
 | `seen` | inline, win line | the persons who saw the win |
 | `criterion` | inline, win line | a criterion from `## Review criteria` in `goals.md` |
-| `project` | inline, any line in a daily note | a project note name |
+| `project` | inline, a line in a daily note or a person note's `## Log` | a project note name |
 
 ## Headings
 
 - Person note: `## Working with`, `## Log`.
 - Project note: `## Log`, `## Tasks`, `## Decisions`, `## Wins`, `## Commitments`.
-- Daily note: `## Meetings`, `## Wins`, `## Commitments`, `## Weekly status`, `## Review`.
+- Daily note: `## Log`, `## Meetings`, `## Wins`, `## Commitments`, `## Weekly status`, `## Review`.
 - `goals.md`: `## Goals`, `## Audience`, `## Review criteria`.
 - `rules.md`: `## Employer rules`, `## Your rules`.
 
@@ -69,7 +69,7 @@ Front matter fields sit in a note's front matter. Inline fields sit on a line as
 - One home per fact; link to it from elsewhere.
 - The subject picks the folder, not the template.
 - Writes are additive: dated lines under a named heading, and missing front matter keys added.
-- Existing values and the user's lines never change. The one exception: a session ticks an open commitment line the agent wrote, adding `[completion:: <date>]`.
+- Existing values and the user's lines never change. The exceptions: a session ticks an open commitment line the agent wrote, adding `[completion:: <date>]`, adds a new alias to a person note's `aliases`, and "forget <person>" of the `crm` pack deletes the lines it listed, or this person from a line naming others, after the user's yes.
 - Every line the agent writes ends with a source, such as `(source: mail 2026-12-01 "Q3 plan")`, `(source: session web-shop 2026-12-01)` or `(source: chat)`.
 - A possible rule conflict is filed, said to the user and listed in the daily review. Nothing is blocked.
 
