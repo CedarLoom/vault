@@ -2,7 +2,8 @@
 
 ## Commands
 
-- `node --test test/*.test.mjs`: the changed-files check, the manifest lint and the scripts' tests. CI runs it in `.github/workflows/checks.yml` on Linux and macOS, Node.js 22.
+- `pnpm install`: installs the dev dependencies of the tests.
+- `pnpm test`: the changed-files check, the manifest lint and the scripts' tests, under Vitest. CI runs it in `.github/workflows/checks.yml` on Linux and macOS, Node.js 22.
 - Before every push, after your last edit: run the changed-files check that Commands names. Never use `--no-verify`.
 - Don't poll CI: wait with `gh pr checks --watch --interval 30`.
 
@@ -28,7 +29,7 @@
 - Targets: the plugin installs alone in Claude Code, Codex and Antigravity. `.claude-plugin/` holds the Claude Code manifest and the marketplace, `.codex-plugin/` the Codex manifest, `.antigravity-plugin/` the Antigravity manifest. `hooks/hooks.json` loads in Claude Code, `hooks/codex.json` in Codex, and `hooks.json` at the root in Antigravity, which reads hooks from no other path.
 - Targets: Node.js 22 on Linux and macOS. Windows is untested.
 - The plugin uses CedarLoom when present and never requires it.
-- Scripts and hooks run on Node.js alone and install nothing: no dependencies, no build step.
+- Scripts and hooks run on Node.js alone and install nothing: no dependencies, no build step. Tests may use the dev dependencies in `package.json`.
 - One config folder (`$SECOND_BRAIN_HOME`) names one vault. No command reads two vaults. `scripts/vault.mjs` reads the config and creates the vault.
 - The vault holds the user's notes: a script creates what is missing and never overwrites or deletes a file there.
 - A change to a manifest's name, version or paths changes all three manifests and the marketplace in the same pull request.

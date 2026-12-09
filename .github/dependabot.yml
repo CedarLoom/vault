@@ -1,8 +1,9 @@
-# Version updates for the `uses:` pins (SHA plus version comment); the repository has no npm dependencies.
+# Version updates for the `uses:` pins (SHA plus version comment) and the npm dev dependencies of the tests.
 # Not covered: node-version, pinned by hand in the workflows, and the tool versions pinned in the reusable workflows of
 # CedarLoom/.github. Each version update waits until the release is 3 days old (cooldown): a release withdrawn within
-# that time never reaches a version-update pull request. Security updates are not delayed (the cooldown applies to
-# version updates only).
+# that time never reaches a version-update pull request. Security updates of the actions are not delayed (the cooldown
+# applies to version updates only); npm security updates wait 3 days too, as `minimumReleaseAge` in pnpm-workspace.yaml
+# holds every npm release back.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -13,4 +14,13 @@ updates:
       default-days: 3
     groups:
       actions:
+        patterns: ['*']
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      npm:
         patterns: ['*']
