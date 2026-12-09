@@ -87,10 +87,35 @@ The daily run takes what landed in `inbox/`, once a day, on request or from the 
 4. Then apply the `## Ingest` of each pack that is on, in the order of `templates` in the config.
 5. End every written line with its source. No line the user wrote changes.
 6. Move each processed file to `archive/<date>/`. A taken name gets a numbered suffix; nothing is overwritten. A file the run could not read stays in `inbox/` and is counted.
-7. Append `## Review` to `daily/<date>.md` with these blocks in order:
+7. On Friday, by the local weekday, write the weekly status into today's `daily/<date>.md` by Weekly status below. Skip it when that note already has `## Weekly status`.
+8. Append `## Review` to `daily/<date>.md` with these blocks in order:
    - `### Tasks`: the open `## Tasks` lines due on the date or earlier.
    - One `###` per pack that is on, named by its `title`, from its `## Review`.
+   - `### Visibility chances`: by Visibility chances below.
    - `### Possible rule conflicts`: each note with the rule it may break.
+
+## Weekly status
+
+A draft for the user's manager, under `## Weekly status` in today's `daily/<date>.md`. The daily run writes it on Friday, the weekly skill on any day. It is a derived view: the facts stay in their notes. Nothing is sent, posted or put in a calendar.
+
+- Take the lines of the 7 days before today and today from `projects/` and `daily/`, together with the lines this run files:
+  - `## Wins` lines, dated by their leading date.
+  - Ticked `## Tasks` and `## Commitments` lines, dated by `[completion::]` or the Obsidian Tasks done date.
+  - `## Decisions` lines, dated by the date in their source.
+  A line without such a date is left out.
+- Read only vault notes: no `inbox/` file and no session transcript.
+- At most 20 lines, so it reads in five minutes. Lead with the wins, then what got done, then the decisions. Merge lines of one piece of work.
+- One line per item, in plain words, without a checkbox or a `[field::]`: `- <what> (source: <note link>)`, such as `- Shipped the billing page (source: [billing](<../projects/billing.md>))`.
+- An empty week writes `- None`.
+
+## Visibility chances
+
+Each run's review lists a win since the last review that matches what a person under `## Audience` in `goals.md` cares about: a chance to show the win to that person.
+
+- A win is one this run files, or a `## Wins` line dated in the last 7 days or on or after the date of the newest `## Review` in `daily/`. A repeated chance is better than a missed one.
+- It matches a person when the win line, its `[seen::]`, the project note's `people` or a goal the win serves names that person. While the `crm` pack is on, `## Working with` in `people/<name>.md` may also name what the person cares about. Without it, only the names under `## Audience` count.
+- Name both sources: `- Show <win> to <person>: <why> (source: <win note link>; goals.md)`, or `; people/<name>.md` when that note gave the match. Quote nothing from `people/`.
+- A chance is a hint for the user. Nothing is sent, posted or put in a calendar.
 
 ## Ask
 
