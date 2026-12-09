@@ -25,7 +25,7 @@
 
 ## Every change considers
 
-- Targets: the plugin installs alone in Claude Code, Codex and Gemini CLI. `.claude-plugin/` holds the Claude Code manifest and the marketplace, `.codex-plugin/` the Codex manifest, `gemini-extension.json` the Gemini CLI manifest. `hooks/hooks.json` loads in Claude Code and Gemini CLI, `hooks/codex.json` in Codex.
+- Targets: the plugin installs alone in Claude Code, Codex and Antigravity. `.claude-plugin/` holds the Claude Code manifest and the marketplace, `.codex-plugin/` the Codex manifest, `.antigravity-plugin/` the Antigravity manifest. `hooks/hooks.json` loads in Claude Code, `hooks/codex.json` in Codex, and `hooks.json` at the root in Antigravity, which reads hooks from no other path.
 - Targets: Node.js 22 on Linux and macOS. Windows is untested.
 - The plugin uses CedarLoom when present and never requires it.
 - Scripts and hooks run on Node.js alone and install nothing: no dependencies, no build step.
