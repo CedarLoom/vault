@@ -39,12 +39,13 @@ Front matter fields sit in a note's front matter. Inline fields sit on a line as
 | `source` | front matter, every note | a source line |
 | `status` | front matter, project note | `active`, `paused`, `done` |
 | `status` | inline, decision line | `accepted`, `superseded` |
-| `aliases` | front matter, person note | other names of the person |
+| `aliases` | front matter, person or project note | other names of the person or project |
 | `org` | front matter, person note | the organization |
 | `role` | front matter, person note | the role |
 | `relation` | front matter, person note | `manager`, `report`, `peer`, `stakeholder`, `external` |
 | `repos` | front matter, project note | repository names |
 | `keywords` | front matter, project note | words that mark the project |
+| `merged_into` | front matter, person or project note | the kept note as a `[[link]]`, set by a merge |
 | `owe` | inline, commitment line | the person the user owes |
 | `wait` | inline, commitment line | the person the user waits for |
 | `due` | inline, task or commitment line | `YYYY-MM-DD` |
@@ -69,7 +70,7 @@ Front matter fields sit in a note's front matter. Inline fields sit on a line as
 - One home per fact; link to it from elsewhere.
 - The subject picks the folder, not the template.
 - Writes are additive: dated lines under a named heading, and missing front matter keys added.
-- Existing values and the user's lines never change. The exceptions: a session ticks an open commitment line the agent wrote, adding `[completion:: <date>]`, adds a new alias to a person note's `aliases`, and "forget <person>" of the `crm` pack deletes the lines it listed, or this person from a line naming others, after the user's yes.
+- Existing values and the user's lines never change. The exceptions: a session ticks an open commitment line the agent wrote, adding `[completion:: <date>]`, adds a new alias to a person note's `aliases`, "forget <person>" of the `crm` pack deletes the lines it listed, or this person from a line naming others, after the user's yes, and a Health change the user said yes to, which carries an undo id.
 - Every line the agent writes ends with a source, such as `(source: mail 2026-12-01 "Q3 plan")`, `(source: session web-shop 2026-12-01)` or `(source: chat)`.
 - A possible rule conflict is filed, said to the user and listed in the daily review. Nothing is blocked.
 
@@ -88,11 +89,18 @@ The daily run takes what landed in `inbox/`, once a day, on request or from the 
 5. End every written line with its source. No line the user wrote changes.
 6. Move each processed file to `archive/<date>/`, an item of a folder to that folder in it, such as `archive/<date>/<project>/`. A taken name gets a numbered suffix; nothing is overwritten. A file the run could not read stays in `inbox/` and is counted.
 7. On Friday, by the local weekday, write the weekly status into today's `daily/<date>.md` by Weekly status below. Skip it when that note already has `## Weekly status`.
-8. Append `## Review` to `daily/<date>.md` with these blocks in order:
+8. Health: `scripts/health.mjs` checks the vault for decay and changes nothing. The run makes two fixes without a yes: it moves an inbox file a note already names as its source, and that arrived before the note named it, to its archive folder by step 6, and it inserts a missing front matter key the note itself gives (a daily note's `date`, a project note's `project`) as one line. A broken front matter block is reported and never touched. Every other fix is a yes or no question.
+9. Append `## Review` to `daily/<date>.md` with these blocks in order:
    - `### Tasks`: the open `## Tasks` lines due on the date or earlier.
    - One `###` per pack that is on, named by its `title`, from its `## Review`.
    - `### Visibility chances`: by Visibility chances below.
    - `### Possible rule conflicts`: each note with the rule it may break.
+   - `### Health`: one `Ok` line when nothing moved and nothing waits. Else the counts that moved, each change as a `Done` line with its id and undo data, the questions (at most three; all on the first run of the week), the checks that fired on four runs in a row, and what was not checked.
+
+Answers and undo go through `<plugin root>/scripts/daily.mjs`, where the plugin root is the folder above this file's `templates/`. The script records them under `### Health` of the day's daily note:
+
+- "H-<id> yes" or "H-<id> no": run `node <plugin root>/scripts/daily.mjs answer H-<id> yes` or `no`. A yes makes the change; a merge sets `merged_into: "[[<kept>]]"` on the duplicate and adds its names to the kept note's `aliases`, and deletes nothing. A question answered no is never asked again.
+- "undo H-<id>": run `node <plugin root>/scripts/daily.mjs undo H-<id>`. It reverses each change with that id and records the answer no. A file moved back to `inbox/` is filed again by the next run.
 
 ## Weekly status
 
