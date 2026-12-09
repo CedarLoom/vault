@@ -17,7 +17,11 @@ concurrency:
 jobs:
   analyze:
     if: github.repository == 'CedarLoom/second-brain' && github.event.repository.visibility == 'public'
-    uses: CedarLoom/.github/.github/workflows/reusable-codeql.yml@369eb97bc09399c3986bd7550fa49c580804f29c # v1.0.0
+    uses: LandinHaus/workflows/.github/workflows/codeql.yml@86300b7902e7b1c58418832c4fa886993492c97f # v0.5.0
+    with:
+      languages: '["actions", "javascript-typescript"]'
+      queries: security-and-quality
     permissions:
       contents: read
       security-events: write
+      actions: read

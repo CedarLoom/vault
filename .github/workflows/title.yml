@@ -1,0 +1,24 @@
+name: Title
+
+# Pull requests into main are squash-merged with their title as the commit message. The caller job is named
+# `conventional`, so the required check is `conventional / pr-title`.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conventional:
+    if: github.repository == 'CedarLoom/second-brain'
+    uses: LandinHaus/workflows/.github/workflows/gates.yml@86300b7902e7b1c58418832c4fa886993492c97f # v0.5.0
+    with:
+      pr-title-only: true
+    # gates.yml asks the caller for both, though with pr-title-only only `pull-requests: read` is used.
+    permissions:
+      contents: read
+      pull-requests: read
