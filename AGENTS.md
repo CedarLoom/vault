@@ -29,7 +29,7 @@
 - Targets: the plugin installs alone in Claude Code, Codex and Antigravity. `.claude-plugin/` holds the Claude Code manifest and the marketplace, `.codex-plugin/` the Codex manifest, `.antigravity-plugin/` the Antigravity manifest. `hooks/hooks.json` loads in Claude Code, `hooks/codex.json` in Codex, and `hooks.json` at the root in Antigravity, which reads hooks from no other path.
 - Targets: Node.js 22 to 26 on Linux and macOS. Windows is untested.
 - The plugin uses CedarLoom when present and never requires it.
-- Scripts and hooks run on Node.js alone and install nothing: no dependencies, no build step. Tests may use the dev dependencies in `package.json`.
+- Scripts and hooks run on Node.js alone and install nothing: no build step. Dependencies are allowed as copies in `vendor/`, each with its license file, at the version that `.github/vendor/package.json` pins; `node .github/scripts/vendor-libs.mjs` refreshes them. Tests may use the dev dependencies in `package.json`.
 - One config folder (`$SECOND_BRAIN_HOME`) names one vault. No command reads two vaults. `scripts/vault.mjs` reads the config and creates the vault.
 - The vault holds the user's notes: a script creates what is missing and never overwrites or deletes a file there.
 - A change to a manifest's name, version or paths changes all three manifests and the marketplace in the same pull request.
