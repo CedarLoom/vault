@@ -9,7 +9,7 @@ A pack names no other folder or top-level file.
 - `inbox/`: what comes in, waiting to be sorted: at its top, in one folder per project named like its note in `projects/`, or in `general/` when no project fits.
 - `archive/`: what is done or no longer needed.
 - `projects/`: one note per project.
-- `people/`: one note per person, while the `crm` pack is on.
+- `people/`: one note per person, while the `crm` pack is on; one per group label in roles mode.
 - `daily/`: one note per day.
 - `research/`: research notes and fixes.
 - `poc/`: proofs of concept.
@@ -24,8 +24,17 @@ A pack names no other folder or top-level file.
   - A decision: one line under `## Decisions` in the project note.
   - A fix: `research/fix-<slug>.md`, titled with the exact error text.
 - Derived views, such as a status report or a list of open commitments, are built on request or drafted into a daily note. They are never stored as truth.
-- A person is a `[[link]]` while the `crm` pack is on, else a plain name.
+- A person is a `[[link]]` while the `crm` pack is on, else a plain name. In roles mode, the person is a group label, by People modes.
 - Commitment and task lines use the Dataview format of Obsidian Tasks, for example `- [ ] Send the draft [owe:: [[anna]]] [due:: 2026-12-10] (source: chat)`.
+
+## People modes
+
+`people` in the config sets how notes name people. The session context names roles mode when it is on.
+
+- `names`, the default: a person by name.
+- `roles`: a person is one of the group labels `team`, `management`, `customer side` and `other org`. Never write a name, alias, mail address or handle, nor a role that one person holds, such as head of X: that counts as a name. This holds for every text written in the vault: the values of `owe`, `wait`, `seen` and `people`, `## Audience` lines, meetings, decisions, log lines and headings. Where no label fits, leave the person out.
+  - While the `crm` pack is on, `people/` holds one note per label, such as `people/customer side.md`, with `## Working with` and `## Log` and no `org`, `role` or `relation`. A project links its labels in `people`, so the group note's backlinks show its projects.
+  - The `crm` setup creates the notes of the labels instead of asking for people, and "forget <person>" does not apply.
 
 ## Fields and values
 
