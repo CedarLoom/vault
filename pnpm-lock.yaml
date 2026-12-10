@@ -186,11 +186,11 @@ importers:
   .:
     devDependencies:
       chart.js:
-        specifier: 4.6.2
-        version: 4.6.2
+        specifier: 4.6.3
+        version: 4.6.3
       chartjs-chart-matrix:
         specifier: 3.1.0
-        version: 3.1.0(chart.js@4.6.2)
+        version: 3.1.0(chart.js@4.6.3)
       cytoscape:
         specifier: 3.35.0
         version: 3.35.0
@@ -351,8 +351,8 @@ packages:
     resolution: {integrity: sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==}
     engines: {node: '>=18'}
 
-  chart.js@4.6.2:
-    resolution: {integrity: sha512-xachB+pPHjp0syJi7llUBA1w3kMYl6NF3o7eVrvjnWCT+IB2zMaF2pX5UYDiwbbfsioFEIRnAjreNOMsGj5TIA==}
+  chart.js@4.6.3:
+    resolution: {integrity: sha512-KbF9XJ3USE/eqhh5yNJh5fNIu/yDtVabYaNk2SueG86wpmN4XPAp+EAiOsTMQWdvnhUEDfvqd3RJuM37cWEKXg==}
     engines: {pnpm: '>=12'}
 
   chartjs-chart-matrix@3.1.0:
@@ -699,13 +699,13 @@ snapshots:
 
   chai@6.3.0: {}
 
-  chart.js@4.6.2:
+  chart.js@4.6.3:
     dependencies:
       '@kurkle/color': 0.6.6
 
-  chartjs-chart-matrix@3.1.0(chart.js@4.6.2):
+  chartjs-chart-matrix@3.1.0(chart.js@4.6.3):
     dependencies:
-      chart.js: 4.6.2
+      chart.js: 4.6.3
 
   cytoscape@3.35.0: {}
 
