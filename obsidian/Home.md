@@ -19,3 +19,5 @@ path:/^(projects|daily)\// task-todo:"owe::"
 ```query
 path:/^(projects|daily)\// task-todo:"wait::"
 ```
+
+## Tasks by project
