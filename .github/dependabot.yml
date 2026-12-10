@@ -1,7 +1,8 @@
 # Version updates for the `uses:` pins (SHA plus version comment), the npm dev dependencies of the tests and the
 # dashboard's libraries in .github/vendor/; after an update of those libraries, `node .github/scripts/vendor-libs.mjs`
 # refreshes the copies in vendor/, which CI checks.
-# Not covered: node-version, pinned by hand in the workflows, and the tool versions pinned in the reusable workflows of
+# Not covered: node-version, pinned by hand in the workflows, the base image digest and the pnpm version in
+# .devcontainer/Dockerfile, and the tool versions pinned in the reusable workflows of
 # CedarLoom/.github and LandinHaus/workflows. Each version update waits until the release is 3 days old (cooldown): a
 # release withdrawn within that time never reaches a version-update pull request. Security updates of the actions and
 # of .github/vendor/ are not delayed (the cooldown applies to version updates only); npm security updates of the tests
