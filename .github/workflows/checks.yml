@@ -5,21 +5,25 @@ on:
   push:
     branches: [main]
   pull_request:
+  # macOS runs only here: its hosted runners often never start a job, which would hold every merge.
+  schedule:
+    - cron: '17 5 * * 1'
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # By event, so a weekly run waiting for a macOS runner holds no push to main.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The manifest lint and the scripts' tests, under Vitest from the dev dependencies, on the oldest and newest
-  # supported Node.js LTS line.
+  # supported Node.js LTS line. Linux on every run, macOS on the weekly run only.
   tests:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ github.event_name == 'schedule' && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
         node: [22.23.4, 26.14.0]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
