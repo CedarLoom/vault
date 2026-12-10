@@ -1,0 +1,15 @@
+filters:
+  and:
+    - file.inFolder("projects")
+    - file.ext == "md"
+views:
+  - type: table
+    name: Projects by status
+    groupBy:
+      property: note.status
+      direction: ASC
+    order:
+      - file.name
+      - status
+      - people
+      - repos

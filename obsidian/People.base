@@ -1,0 +1,15 @@
+filters:
+  and:
+    - file.inFolder("people")
+    - file.ext == "md"
+views:
+  - type: table
+    name: People by relation
+    groupBy:
+      property: note.relation
+      direction: ASC
+    order:
+      - file.name
+      - relation
+      - role
+      - org
