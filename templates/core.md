@@ -26,6 +26,7 @@ A pack names no other folder or top-level file.
 - Derived views, such as a status report or a list of open commitments, are built on request or drafted into a daily note. They are never stored as truth.
 - A person is a `[[link]]` while the `crm` pack is on, else a plain name. In roles mode, the person is a group label, by People modes.
 - Commitment and task lines use the Dataview format of Obsidian Tasks, for example `- [ ] Send the draft [owe:: [[anna]]] [due:: 2026-12-10] (source: chat)`.
+- A task or commitment line is open as `- [ ]`, in progress as `- [/]` and done as `- [x]`. An in-progress line counts as open everywhere. Waiting stays the `wait` field.
 
 ## People modes
 
@@ -149,7 +150,7 @@ Ask answers from the vault alone, by these rules and the `## Ask` of each pack t
 - End each claim with the note behind it: its path in the vault and its line, such as `(projects/web-shop.md:7)`, or its heading, such as `(projects/web-shop.md, Decisions)`. State only what the notes say: leave out a claim no note backs. When notes disagree, give each with its citation.
 - When no note answers the question, say so plainly: "The vault holds no answer to this question." Then name the folders searched and the closest notes, each with its citation. Give no guess and no answer from outside the vault.
 - When the vault answers part of the question, answer that part and name the part it leaves open. Suggest the second-brain dig skill for the open part.
-- A derived view, such as a brag document or the open commitments, is built from the notes for this answer. It is given in the reply and written to no file. A commitment is a line with an `owe` or a `wait` field; it is open as a `- [ ]` line and done as a `- [x]` line.
+- A derived view, such as a brag document or the open commitments, is built from the notes for this answer. It is given in the reply and written to no file. A commitment is a line with an `owe` or a `wait` field; it is open as a `- [ ]` or `- [/]` line and done as a `- [x]` line.
 
 ## Pack format
 
