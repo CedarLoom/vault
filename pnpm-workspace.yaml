@@ -1,1 +1,6 @@
 minimumReleaseAge: 4320
+# The libraries copied into vendor/ ship to users: their security fixes install at once.
+minimumReleaseAgeExclude:
+  - chart.js
+  - chartjs-chart-matrix
+  - cytoscape

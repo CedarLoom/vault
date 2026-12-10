@@ -1,12 +1,14 @@
-# Version updates for the `uses:` pins (SHA plus version comment), the npm dev dependencies of the tests and the
-# dashboard's libraries in .github/vendor/; after an update of those libraries, `node .github/scripts/vendor-libs.mjs`
-# refreshes the copies in vendor/, which CI checks.
+# Version updates for the `uses:` pins (SHA plus version comment) and the npm dev dependencies: the tests' and the
+# dashboard's libraries, each in its own group. After an update of those libraries,
+# `node .github/scripts/vendor-libs.mjs` refreshes the copies in vendor/, which CI checks. The libraries' versions live
+# in the root package.json: Dependabot's npm pull requests for a manifest under .github/ fail with
+# dependency_file_not_supported.
 # Not covered: node-version, pinned by hand in the workflows, the base image digest and the pnpm version in
 # .devcontainer/Dockerfile, and the tool versions pinned in the reusable workflows of
 # CedarLoom/.github and LandinHaus/workflows. Each version update waits until the release is 3 days old (cooldown): a
 # release withdrawn within that time never reaches a version-update pull request. Security updates of the actions and
-# of .github/vendor/ are not delayed (the cooldown applies to version updates only); npm security updates of the tests
-# wait 3 days too, as `minimumReleaseAge` in pnpm-workspace.yaml holds every npm release back.
+# of the dashboard's libraries are not delayed (the cooldown applies to version updates only); npm security updates of
+# the tests wait 3 days too, as `minimumReleaseAge` in pnpm-workspace.yaml holds every other npm release back.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -24,15 +26,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 3
-    groups:
-      npm:
-        patterns: ['*']
-  - package-ecosystem: npm
-    directory: /.github/vendor
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 3
+    # A dependency joins the first group it matches. The vendor group lists the packages of FILES in
+    # .github/scripts/vendor-libs.mjs.
     groups:
       vendor:
+        patterns: [chart.js, chartjs-chart-matrix, cytoscape]
+      npm:
         patterns: ['*']
