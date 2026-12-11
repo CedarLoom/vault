@@ -1,0 +1,20 @@
+From: Sam Lee <sam.lee@example.com>
+To: Alex Kim <alex.kim@example.com>
+Date: Tue, 08 Dec 2026 15:20:00 +0100
+Subject: Checkout sync notes
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+
+Hi Alex,
+
+notes from our checkout sync today at 10:30:
+
+- We decided to ship with DHL from January on, in place of the local courier.
+- Please send me the checkout test plan by 2026-12-12.
+- The refund bug is solved. The Paylane refund call failed with
+
+  PaylaneError: 422 amount_exceeds_capture
+
+  because we sent the amount in euros. Sending the captured amount in cents fixes it.
+
+Sam
