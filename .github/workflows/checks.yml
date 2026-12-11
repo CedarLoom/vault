@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The packages' build, the manifest lint and the tests, under Vitest from the dev dependencies, on Node.js 24, on Linux.
+  # The packages' build, the manifest lint and the tests, under Vitest from the dev dependencies, on Node.js 26, on Linux.
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -26,7 +26,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.24.0
+          node-version: 26.14.0
       - name: Install
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Build the packages
@@ -47,7 +47,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.24.0
+          node-version: 26.14.0
       - name: Install the pinned libraries
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Vendored copies match

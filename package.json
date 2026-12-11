@@ -3,14 +3,14 @@
   "private": true,
   "packageManager": "pnpm@12.27.0",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
     "test": "vitest run",
     "vt": "node .github/scripts/vt.mjs"
   },
   "devDependencies": {
-    "@types/node": "24.19.4",
+    "@types/node": "26.6.11",
     "chart.js": "4.6.3",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
