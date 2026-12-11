@@ -15,10 +15,17 @@ Commands run on the host. The dev container in `.devcontainer/` holds the toolch
 
 ## Repo rules
 
-- Critical: a script or hook that writes, moves or deletes in the vault. The vault holds the user's notes.
-- Critical: a script that writes, moves or deletes in the exports folder. Another assistant writes there; the plugin moves its files to `_done/` and writes only `topics.txt`.
-- Critical: a change that lets a session pointer, a log line or a note carry transcript or file content.
-- Critical: a change to which rule `node scripts/rules.mjs screen` applies to an inbox file.
+- Critical:
+  - A script or hook change that adds or alters a move or a delete in the vault, other than in a call to `update`. The vault holds the user's notes.
+  - A change to the code of the vault write guard: `writeNew` and `ensureVault` in `scripts/vault.mjs`; `update`, `readNote`, `writeAll`, `addLines` and `homeChange` in `scripts/daily.mjs`.
+  - A change that loosens a path or line check in `scripts/daily.mjs`, such as in `checkPlan`, `inside` or `isNotePath`.
+  - A script or hook change that adds or alters a write in the vault other than the ones the elevated items name. Examples: changing or removing a note's lines, or appending outside `update`, as to `skipped.log`.
+  - A script or hook change that adds or alters a write, a move or a delete in the exports folder. Another assistant writes there; the plugin moves its files to `_done/` and writes only `topics.txt`.
+  - A change that lets a session pointer, a log line or a note carry transcript or file content.
+  - A change to which rule `node scripts/rules.mjs screen` applies to an inbox file.
+- Elevated, for a note outside `inbox/` and `archive/`, and only when the change's tests run it against a scratch `HOME` (else critical):
+  - A new entry in `FILES` of `scripts/vault.mjs`, which `ensureVault` creates when it is missing.
+  - A script or hook change that creates a missing note or adds lines through `update` with `addLines` or `homeChange`.
 - Every action is pinned to a full commit SHA with its version comment; each job gets the least `permissions` it needs.
 - No em dashes or emojis in tracked text.
 
