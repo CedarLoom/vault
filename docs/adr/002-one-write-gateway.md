@@ -22,6 +22,18 @@ Agents write vault files directly by a 16 KB prose contract in `templates/core.m
 - Every write through the core yields exactly one audit entry and lands in its batch's git commit, which gives undo through `git revert`.
 - `scripts/*.mjs` are ported into `packages/core` and deleted; scheduler lines change to `sb` subcommands ([migration-plan.md §5](../architecture/migration-plan.md)).
 
+## Block ids under Obsidian Tasks 8.7.0
+
+Users tick agent lines in Obsidian, where the Tasks plugin rewrites the line. Tasks 8.7.0 (tag `8.7.0`, commit `5fd7cbd948913e5a20c026ea27dc9b414cecfed2`) treats a trailing ` ^id` that matches `[a-zA-Z0-9-]+` as the task's block link ([TaskRegularExpressions.ts#L56](https://github.com/obsidian-tasks-group/obsidian-tasks/blob/5fd7cbd948913e5a20c026ea27dc9b414cecfed2/src/Task/TaskRegularExpressions.ts#L56)). The gateway's ids (` ^t1a2`, prefix and base36) match it.
+
+Result: kept. The ticked task copies every field of the old one, the block link included ([Task.ts#L406-L411](https://github.com/obsidian-tasks-group/obsidian-tasks/blob/5fd7cbd948913e5a20c026ea27dc9b414cecfed2/src/Task/Task.ts#L406-L411)), and the serializer writes the block link last ([TaskLayoutOptions.ts#L20-L21](https://github.com/obsidian-tasks-group/obsidian-tasks/blob/5fd7cbd948913e5a20c026ea27dc9b414cecfed2/src/Layout/TaskLayoutOptions.ts#L20-L21)).
+
+Recurring: not copied. The new occurrence gets an empty block link ([Task.ts#L479-L481](https://github.com/obsidian-tasks-group/obsidian-tasks/blob/5fd7cbd948913e5a20c026ea27dc9b414cecfed2/src/Task/Task.ts#L479-L481)); the ticked line keeps the id.
+
+- Under the default settings, a tick inserts the done date between `(source: ...)` and the block id. A parser must not expect the source directly before the id.
+- The new line of a recurring task has no block id, so the index gives it a provisional `h:` id until the core assigns a block id.
+- A task whose on-completion field says `delete` loses its ticked line, and with it the id ([OnCompletion.ts#L52-L53](https://github.com/obsidian-tasks-group/obsidian-tasks/blob/5fd7cbd948913e5a20c026ea27dc9b414cecfed2/src/Task/OnCompletion.ts#L52-L53)). The core writes no such field.
+
 ## Rejected options
 
 - **Agents keep writing files by prose contract** (option A): the screen stays at the inbox, no audit, no ids, and the model stays the format enforcer.
