@@ -26,6 +26,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 3
+    # The Node.js types stay on the major of the engines minimum in package.json.
+    ignore:
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
     # A dependency joins the first group it matches. The vendor group lists the packages of FILES in
     # .github/scripts/vendor-libs.mjs.
     groups:

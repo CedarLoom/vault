@@ -3,13 +3,16 @@
   "private": true,
   "packageManager": "pnpm@12.27.0",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
-    "test": "vitest run --dir test --testTimeout 30000"
+    "test": "vitest run",
+    "vt": "node .github/scripts/vt.mjs"
   },
   "devDependencies": {
+    "@types/node": "24.19.4",
     "chart.js": "4.6.3",
+    "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
 }
