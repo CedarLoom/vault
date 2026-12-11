@@ -30,6 +30,6 @@ updates:
     # .github/scripts/vendor-libs.mjs.
     groups:
       vendor:
-        patterns: [chart.js, chartjs-chart-matrix, cytoscape]
+        patterns: [chart.js]
       npm:
         patterns: ['*']

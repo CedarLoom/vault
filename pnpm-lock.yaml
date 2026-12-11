@@ -188,12 +188,6 @@ importers:
       chart.js:
         specifier: 4.6.3
         version: 4.6.3
-      chartjs-chart-matrix:
-        specifier: 3.1.0
-        version: 3.1.0(chart.js@4.6.3)
-      cytoscape:
-        specifier: 3.35.0
-        version: 3.35.0
       vitest:
         specifier: 5.1.2
         version: 5.1.2(vite@8.4.1)
@@ -354,15 +348,6 @@ packages:
   chart.js@4.6.3:
     resolution: {integrity: sha512-KbF9XJ3USE/eqhh5yNJh5fNIu/yDtVabYaNk2SueG86wpmN4XPAp+EAiOsTMQWdvnhUEDfvqd3RJuM37cWEKXg==}
     engines: {pnpm: '>=12'}
-
-  chartjs-chart-matrix@3.1.0:
-    resolution: {integrity: sha512-pdo8DnhFXOisjbLDgfkzZH1w0xmjGqiaAMgkQSHCEMzxQENsXTgkXImIyweDiO7SqlE5PuzjhklyBCiorQhRmw==}
-    peerDependencies:
-      chart.js: '>=3.0.0'
-
-  cytoscape@3.35.0:
-    resolution: {integrity: sha512-sMvBIXiGMnhkCaWz2R06FwF/27MNlS+Tqvi17foO9UhnUg3XGZccKjxsvEqQFAQYMSSZmN5SxYzUYlQ0DOJJ3g==}
-    engines: {node: '>=0.10'}
 
   detect-libc@2.1.2:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
@@ -702,12 +687,6 @@ snapshots:
   chart.js@4.6.3:
     dependencies:
       '@kurkle/color': 0.6.6
-
-  chartjs-chart-matrix@3.1.0(chart.js@4.6.3):
-    dependencies:
-      chart.js: 4.6.3
-
-  cytoscape@3.35.0: {}
 
   detect-libc@2.1.2: {}
 

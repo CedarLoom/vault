@@ -12,8 +12,6 @@ const modules = join(root, 'node_modules');
 // Each package's files, by their path in the package; each lands in vendor/<package>/ under its file name.
 const FILES = {
   'chart.js': ['dist/chart.umd.min.js', 'LICENSE.md'],
-  'chartjs-chart-matrix': ['dist/chartjs-chart-matrix.min.js', 'LICENSE'],
-  cytoscape: ['dist/cytoscape.min.js', 'LICENSE'],
 };
 const pairs = Object.entries(FILES).flatMap(([pkg, files]) => files.map((f) => [join(modules, pkg, f), join(root, 'vendor', pkg, f.split('/').pop())]));
 

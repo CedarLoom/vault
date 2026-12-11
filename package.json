@@ -10,8 +10,6 @@
   },
   "devDependencies": {
     "chart.js": "4.6.3",
-    "chartjs-chart-matrix": "3.1.0",
-    "cytoscape": "3.35.0",
     "vitest": "5.1.2"
   }
 }
