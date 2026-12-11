@@ -1,0 +1,4 @@
+{
+  "hotFiles": ["packages/cli/src/index.ts", "packages/index/src/index.ts", ".github/workflows/checks.yml", ".github/workflows/release.yml"],
+  "sensitivePaths": ["packages/core", "packages/mcp", "hooks", ".github/workflows", "AGENTS.md"]
+}

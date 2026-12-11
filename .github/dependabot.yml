@@ -3,8 +3,7 @@
 # `node .github/scripts/vendor-libs.mjs` refreshes the copies in vendor/, which CI checks. The libraries' versions live
 # in the root package.json: Dependabot's npm pull requests for a manifest under .github/ fail with
 # dependency_file_not_supported.
-# Not covered: node-version, pinned by hand in the workflows, the base image digest and the pnpm version in
-# .devcontainer/Dockerfile, and the tool versions pinned in the reusable workflows of
+# Not covered: node-version, pinned by hand in the workflows, and the tool versions pinned in the reusable workflows of
 # CedarLoom/.github and LandinHaus/workflows. Each version update waits until the release is 3 days old (cooldown): a
 # release withdrawn within that time never reaches a version-update pull request. Security updates of the actions and
 # of the dashboard's libraries are not delayed (the cooldown applies to version updates only); npm security updates of
