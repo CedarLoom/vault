@@ -16,6 +16,7 @@ Commands run on the host. The dev container in `.devcontainer/` holds the toolch
 ## Repo rules
 
 - Critical: a script or hook that writes, moves or deletes in the vault. The vault holds the user's notes.
+- Critical: a script that writes, moves or deletes in the exports folder. Another assistant writes there; the plugin moves its files to `_done/` and writes only `topics.txt`.
 - Critical: a change that lets a session pointer, a log line or a note carry transcript or file content.
 - Critical: a change to which rule `node scripts/rules.mjs screen` applies to an inbox file.
 - Every action is pinned to a full commit SHA with its version comment; each job gets the least `permissions` it needs.
