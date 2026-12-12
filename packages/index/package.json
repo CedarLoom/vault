@@ -1,0 +1,13 @@
+{
+  "name": "@second-brain/index",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./dist/index.js",
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@second-brain/core": "workspace:*"
+  }
+}
