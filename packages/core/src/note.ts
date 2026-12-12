@@ -8,8 +8,9 @@ import { parseDocument } from 'yaml';
 export type FrontMatter = { lines: string[] } & ({ data: Record<string, unknown> } | { error: string });
 // A heading line and the lines up to the next heading of any level.
 export type Section = { level: number; title: string; heading: string; lines: string[] };
-// `lines` holds the lines between the front matter and the first heading.
-export type Note = { front?: FrontMatter; lines: string[]; sections: Section[] };
+// `lines` holds the lines between the front matter and the first heading. `fence` is the opening marker of a code block
+// that never closes: it runs to the end of the note, so a line added there is code.
+export type Note = { front?: FrontMatter; lines: string[]; sections: Section[]; fence?: string };
 
 const content = (line: string) => line.replace(/\r?\n$/, '');
 // Line 1 without its byte order mark, which the line itself keeps.
@@ -71,6 +72,7 @@ export function parse(text: string): Note {
     }
     (note.sections.at(-1)?.lines ?? note.lines).push(line);
   }
+  if (fence) note.fence = fence;
   return note;
 }
 
