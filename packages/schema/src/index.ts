@@ -18,6 +18,8 @@ export const BlockId = blockId('[tcdlakm]');
 export const Source = text;
 
 const DecisionStatus = z.enum(['accepted', 'superseded']);
+// What an achievement line records: a win, praise the user got, or something the user was asked to do.
+const AchievementType = z.enum(['win', 'praise', 'ask']);
 const ClaimStatus = z.enum(['hypothesis', 'supported', 'refuted', 'outdated']);
 
 // The known inline fields, `[field:: value]` on a line. Each line record takes the ones its kind allows.
@@ -32,10 +34,15 @@ export const InlineFields = z.strictObject({
   project: text,
   reopens: blockId('t'),
   supersedes: blockId('d'),
-  type: z.enum(['win', 'praise', 'ask']),
+  type: AchievementType,
   kind: z.enum(['delivery', 'collaboration', 'docs', 'company', 'learned']),
   effect: text,
   part: text,
+  // What the praise said, on a praise line.
+  said: text,
+  // What the user was asked, and their answer, on an ask line.
+  asked: text,
+  answer: text,
   seen: z.array(Person),
   // Repeatable on a line: one [criterion:: …] per value.
   criterion: z.array(text),
@@ -79,8 +86,9 @@ export const Achievement = record('achievement', 'a', {
   date: IsoDate,
   text,
   fields: InlineFields.pick({
-    type: true, kind: true, effect: true, part: true, seen: true, criterion: true, goal: true, project: true,
-  }).required({ kind: true }),
+    kind: true, effect: true, part: true, said: true, asked: true, answer: true, seen: true, criterion: true, goal: true,
+    project: true,
+  }).required({ kind: true }).extend({ type: AchievementType.default('win') }),
 });
 // A claim line holds no text beside its fields.
 export const Claim = record('claim', 'k', {
@@ -97,6 +105,34 @@ export const Meeting = record('meeting', 'm', {
 
 export const LineRecord = z.discriminatedUnion('kind', [Task, Commitment, Decision, Log, Achievement, Claim, Meeting]);
 export type LineRecord = z.infer<typeof LineRecord>;
+
+// goals.md, by its sections. A goal line under `## Goals`, such as `- Launch the web shop [due:: 2027-03-31] ^g-cust`.
+const Goal = z.strictObject({ id: GoalId.optional(), text, due: IsoDate.optional() });
+export const Goals = z.strictObject({
+  goals: z.array(Goal),
+  // The lines under `## Audience`: who reads the user's results and what they care about.
+  audience: z.array(text),
+  reviewCriteria: z.strictObject({
+    // `### Levels`: the user's current and target level, such as `Current: Engineer II`.
+    levels: z.strictObject({ current: text, target: text }).partial(),
+    // `### Review dates`: one date per line, `2027-03-15`, or with a label, `- 2026-06-15: mid-year review`.
+    reviewDates: z.array(z.strictObject({ date: IsoDate, text: text.optional() })),
+    // `### Scale`: the rating steps from lowest to highest, such as `Below, Meets, Exceeds`.
+    scale: z.array(text),
+    // `### Criteria`, one line per criterion, such as `- Mentoring: at Senior Engineer: <expectation>; at Staff Engineer:
+    // <expectation> (source: Engineering career ladder, Leadership)`. Its name, one line without a colon, is the value a
+    // `[criterion:: …]` takes; current and target hold the expectation at each level.
+    criteria: z.array(z.strictObject({
+      name: z.string().regex(/^[^\s:](?:[^:\r\n]*[^\s:])?$/),
+      current: text.optional(),
+      target: text.optional(),
+      source: Source.optional(),
+    })),
+    // `### Sources`: the documents the scale, review dates and criteria come from.
+    sources: z.array(text),
+  }),
+});
+export type Goals = z.infer<typeof Goals>;
 
 // Front matter. Keys beyond these stay: the user and Obsidian plugins add their own.
 const link = z.string().regex(/^\[\[.+\]\]$/);

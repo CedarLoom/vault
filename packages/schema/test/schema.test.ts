@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
-import { Config, jsonSchema, LineRecord, Task } from '../src/index.ts';
+import { Config, Goals, jsonSchema, LineRecord, Task } from '../src/index.ts';
 
 // The examples of data-model.md's line records table, one per kind, as records.
 const examples = {
@@ -74,6 +74,58 @@ test('config today: the config vault.mjs init writes validates', () => {
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+// The praise and ask lines of data-model.md's line records table, as records. Its win line is the achievement of the
+// data-model examples above.
+test.each([
+  [
+    'praise',
+    {
+      kind: 'achievement', date: '2026-11-20', text: 'Thanked for incident write-up',
+      fields: { type: 'praise', kind: 'docs', said: 'clearest postmortem this year', seen: ['Sam Lee'] },
+      source: 'notes',
+    },
+  ],
+  [
+    'ask',
+    {
+      kind: 'achievement', date: '2026-09-10', text: 'Asked to lead billing project',
+      fields: { type: 'ask', kind: 'company', asked: 'lead billing next quarter', answer: 'yes from Q1' },
+      source: 'notes',
+    },
+  ],
+])('career line: %s', (_, record) => {
+  expect(LineRecord.parse(record)).toEqual(record);
+});
+
+test('type default: a win without type parses as win', () => {
+  const line = { kind: 'achievement', date: '2026-12-09', text: 'Shipped new billing page', fields: { kind: 'delivery' }, source: 'chat' };
+  expect(LineRecord.parse(line)).toEqual({ ...line, fields: { type: 'win', kind: 'delivery' } });
+});
+
+test('goals levels: a goals.md with Levels, Review dates and Scale', () => {
+  const goals = {
+    goals: [{ id: 'g-cust', text: 'Launch the web shop', due: '2027-03-31' }],
+    audience: ['Maria Ortiz, my manager: cares about shipping on time.'],
+    reviewCriteria: {
+      levels: { current: 'Engineer II', target: 'Senior Engineer' },
+      reviewDates: [{ date: '2026-06-15', text: 'mid-year review' }, { date: '2027-03-15' }],
+      scale: ['Below', 'Meets', 'Exceeds'],
+      criteria: [
+        {
+          name: 'Technical scope', current: 'leads features within one team', target: 'shapes systems across teams',
+          source: 'Engineering career ladder, Technical skills',
+        },
+        { name: 'Mentoring', current: 'unclear: ask your manager', target: 'grows senior engineers' },
+      ],
+      sources: ['Engineering career ladder: https://wiki.example.com/ladder, read 2026-12-08'],
+    },
+  };
+  expect(Goals.parse(goals)).toEqual(goals);
+  const review = goals.reviewCriteria;
+  expect(Goals.safeParse({ ...goals, reviewCriteria: { ...review, reviewDates: [{ date: 'June' }] } }).success).toBe(false);
+  expect(Goals.safeParse({ ...goals, reviewCriteria: { ...review, criteria: [{ name: 'Scope: technical' }] } }).success).toBe(false);
 });
 
 test('task json schema lists the required fields', () => {
