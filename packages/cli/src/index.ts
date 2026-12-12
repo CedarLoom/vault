@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { validate } from './validate.ts';
 
 type Command = (args: string[]) => number | Promise<number>;
 
@@ -6,7 +7,7 @@ type Command = (args: string[]) => number | Promise<number>;
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 
 // The commands of `sb`, by name: a new command registers here.
-const commands = new Map<string, Command>();
+const commands = new Map<string, Command>([['validate', validate]]);
 
 export async function run(argv: string[]): Promise<number> {
   const [name, ...args] = argv;

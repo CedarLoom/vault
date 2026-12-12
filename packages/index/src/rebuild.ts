@@ -2,11 +2,11 @@
 // index.sqlite (with its -wal and -shm files) in the config folder.
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync,
+  chmodSync, closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, statSync,
 } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { type Line, type Note, parse, parseLine } from '@second-brain/core';
+import { type Item, noteKind, notePaths, parse, records, unfenced } from '@second-brain/core';
 import { SCHEMA, SCHEMA_VERSION, TABLES } from './schema.ts';
 
 type Fields = Record<string, string[]>;
@@ -15,36 +15,16 @@ type NoteRow = {
 };
 type ItemRow = {
   id: string; kind: string; note: string; heading: string; line: number; text: string; state: string | null;
-  occurred_on: string | null; recorded_at: string | null; fields: Fields; source: string | null; author: string | null;
+  occurred_on: string | null; recorded_at: string | null; fields: Fields; json: string; source: string | null;
+  author: string | null;
 };
 
-// The kind of a note by its top folder. A project folder, projects/<name>/, holds its project note <name>.md; its
-// other notes, such as designs, are plain notes.
-const noteKinds = new Map([
-  ['people', 'person'], ['orgs', 'organization'], ['research', 'research'],
-  ['daily', 'daily'], ['poc', 'poc'], ['career', 'career'], ['views', 'view'],
-]);
-const rootKinds = new Map([['goals.md', 'goals'], ['rules.md', 'rules']]);
-// The `##` headings whose list lines are records, by record kind.
-const itemKinds = new Map([
-  ['Tasks', 'task'], ['Commitments', 'commitment'], ['Decisions', 'decision'], ['Log', 'log'], ['Wins', 'achievement'],
-  ['Claims', 'claim'],
-]);
-const states = new Map([[' ', 'open'], ['/', 'doing'], ['x', 'done'], ['X', 'done'], ['-', 'cancelled']]);
-// The fields a line may repeat: the index stores them as a JSON array, also with one value.
-const listFields = new Set(['criterion', 'seen']);
-// `### HH:MM title`, with an optional block id, under `## Meetings`.
-const meetingTitle = /^(\d{2}:\d{2} .*?)(?: \^([A-Za-z0-9-]+))?$/;
 const isoDate = /\d{4}-\d{2}-\d{2}/;
 const leadingDate = /^(\d{4}-\d{2}-\d{2})(?!\d)/;
 const wikilink = /\[\[([^[\]]+)\]\]/g;
 const dailyRow = /^(\d{4}-\d{2}-\d{2}),(\d+),(\d+)$/;
 // The fields a tick or cancel in the Tasks plugin's Dataview format adds to a line.
 const tickFields = /\[(?:completion|cancelled)::[^\]]*\]/g;
-// One of those fields with its leading blanks.
-const tickField = /^[ \t]+\[(?:completion|cancelled)::[^\]]*\]$/;
-// A code fence marker, by the rules of `parse` in packages/core.
-const fenceMarker = /^ {0,3}(`{3,}|~{3,})/;
 
 const sha = (algorithm: string, data: string | Buffer) => createHash(algorithm).update(data).digest('hex');
 const strings = (value: unknown) =>
@@ -53,118 +33,31 @@ const text = (value: unknown) => (typeof value === 'string' ? value : null);
 const realDate = (date: string) => !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) &&
   new Date(`${date}T00:00:00Z`).toISOString().startsWith(date);
 
-// The vault's Markdown files by vault-relative path, in code unit order. Raw material in inbox/ and archive/, hidden
-// files and folders such as .git and .obsidian, and symbolic links are no notes: a rebuild reads no file outside the vault.
-function notePaths(vault: string, dir = ''): string[] {
-  const paths: string[] = [];
-  for (const entry of readdirSync(join(vault, dir), { withFileTypes: true })) {
-    const path = dir === '' ? entry.name : `${dir}/${entry.name}`;
-    if (entry.name.startsWith('.')) continue;
-    if (entry.isDirectory() && !(dir === '' && (entry.name === 'inbox' || entry.name === 'archive'))) {
-      paths.push(...notePaths(vault, path));
-    } else if (entry.isFile() && entry.name.endsWith('.md')) paths.push(path);
-  }
-  return paths.sort();
-}
-
-function noteKind(path: string) {
-  const parts = path.slice(0, -'.md'.length).split('/');
-  if (parts[0] === 'projects' && (parts.length === 2 || (parts.length === 3 && parts[1] === parts[2]))) return 'project';
-  return (parts.length === 1 ? rootKinds.get(path) : noteKinds.get(parts[0])) ?? 'note';
-}
-
-// The lines outside code fences: a list line or link in a fence is an example, not a record. A fence never spans a
-// heading, as `parse` reads no heading inside one.
-function unfenced(lines: string[]) {
-  let fence: string | undefined;
-  return lines.map((line) => {
-    const text = line.replace(/\r?\n$/, '');
-    const marker = fenceMarker.exec(text)?.[1];
-    if (fence) {
-      if (marker?.startsWith(fence) && text.trim() === marker) fence = undefined;
-      return undefined;
-    }
-    if (marker && !(marker[0] === '`' && text.trimStart().slice(marker.length).includes('`'))) {
-      fence = marker;
-      return undefined;
-    }
-    return line;
-  });
-}
-
 // A list line under a record heading, or a meeting heading, before its id is known.
 type Raw = Omit<ItemRow, 'id'> & { block?: string; normalized: string };
 
-// Where the run of tick fields that ends `text` starts, or text.length without one. A loop, as one regex over the run
-// backtracks without bound on a long line.
-function ticksStart(text: string) {
-  let start = text.length;
-  while (text[start - 1] === ']') {
-    const open = text.lastIndexOf('[', start - 1);
-    let blank = open;
-    while (blank > 0 && (text[blank - 1] === ' ' || text[blank - 1] === '\t')) blank--;
-    if (open === -1 || !tickField.test(text.slice(blank, start))) break;
-    start = blank;
+// A record of the note at `path` as an index row.
+function item(path: string, { kind, heading, line, parts, record }: Item): Raw {
+  const json = JSON.stringify(record.fields ?? {});
+  if (parts === undefined) {
+    const text = `${record.time} ${record.title}`;
+    return {
+      kind, note: path, heading, line, text, state: null, occurred_on: record.date ?? null, recorded_at: null,
+      fields: Object.create(null), json, source: null, author: null, block: record.id,
+      normalized: text.replace(/\s+/g, ' ').trim(),
+    };
   }
-  return start;
-}
-
-// A tick in the Tasks plugin's Dataview format writes its field after the source, and after any emoji fields there,
-// where parseLine finds no source: the record as read with the tick fields before the source, so the tick keeps the
-// line's source, author and fields.
-function withSource(record: Line): Line {
-  const at = record.source === undefined ? ticksStart(record.text) : record.text.length;
-  const inner = at < record.text.length ? parseLine(`- [ ] ${record.text.slice(0, at)}`) : undefined;
-  if (inner?.source === undefined) return record;
-  const moved = parseLine(`- [ ] ${inner.text}${record.text.slice(at)} (source: ${inner.source})` +
-    `${inner.stamps ?? ''}${record.stamps ?? ''}`);
-  if (moved?.source === undefined) return record;
-  return { ...record, text: moved.text, source: moved.source, fields: moved.fields, author: moved.author };
-}
-
-function listItem(path: string, kind: string, heading: string, line: number, record: Line): Raw {
-  const { fields, source } = record;
-  const state = record.checkbox === undefined ? fields.status?.at(-1) ?? null : states.get(record.checkbox) ?? null;
+  const { fields, source } = parts;
+  const state = parts.checkbox === undefined ? fields.status?.at(-1) ?? null : record.state ?? null;
   return {
-    kind, note: path, heading, line, text: record.text.trim(), state,
-    occurred_on: leadingDate.exec(record.text)?.[1] ?? fields.due?.[0] ?? fields.completion?.[0] ?? null,
+    kind, note: path, heading, line, text: parts.text.trim(), state,
+    occurred_on: leadingDate.exec(parts.text)?.[1] ?? fields.due?.[0] ?? fields.completion?.[0] ?? null,
     recorded_at: source?.match(isoDate)?.[0] ?? null,
-    fields, source: source ?? null, author: record.author, block: record.id,
+    fields, json, source: source ?? null, author: parts.author, block: parts.id,
     // Without the fields of a tick, which in the Dataview format stand in the text.
-    normalized: `${record.text}${source === undefined ? '' : ` (source: ${source})`}`.replace(tickFields, '')
+    normalized: `${parts.text}${source === undefined ? '' : ` (source: ${source})`}`.replace(tickFields, '')
       .replace(/\s+/g, ' ').trim(),
   };
-}
-
-// The records of a note in line order: the list lines without indent under a record heading and the meeting headings.
-function items(path: string, note: Note): Raw[] {
-  const raws: Raw[] = [];
-  const day = path.startsWith('daily/') ? leadingDate.exec(path.slice('daily/'.length))?.[1] ?? null : null;
-  let line = (note.front?.lines.length ?? 0) + note.lines.length;
-  let meetings = false;
-  for (const section of note.sections) {
-    const at = ++line;
-    line += section.lines.length;
-    if (section.level <= 2) meetings = section.level === 2 && section.title === 'Meetings';
-    const meeting = day !== null && meetings && section.level === 3 ? meetingTitle.exec(section.title) : null;
-    if (meeting) {
-      raws.push({
-        kind: 'meeting', note: path, heading: 'Meetings', line: at, text: meeting[1], state: null, occurred_on: day,
-        recorded_at: null, fields: Object.create(null), source: null, author: null, block: meeting[2],
-        normalized: meeting[1].replace(/\s+/g, ' ').trim(),
-      });
-      continue;
-    }
-    const kind = section.level === 2 ? itemKinds.get(section.title) : undefined;
-    if (kind === undefined) continue;
-    unfenced(section.lines).forEach((text, i) => {
-      const record = text === undefined ? undefined : parseLine(text);
-      if (record !== undefined && record.indent === '') {
-        raws.push(listItem(path, kind, section.title, at + 1 + i, withSource(record)));
-      }
-    });
-  }
-  return raws;
 }
 
 // The provisional id of a line without a block id: n counts the earlier records of the note with the same normalized
@@ -190,7 +83,7 @@ function readVault(vault: string) {
       hash: sha('sha256', bytes),
     });
     const seen = new Map<string, number>();
-    for (const { block, normalized, ...row } of items(path, parsed)) {
+    for (const { block, normalized, ...row } of records(parsed, path).map((entry) => item(path, entry))) {
       const n = seen.get(normalized) ?? 0;
       seen.set(normalized, n + 1);
       const id = block !== undefined && !taken.has(block) ? block : provisional(path, normalized, n);
@@ -279,13 +172,6 @@ function validity(rows: ItemRow[]) {
   };
 }
 
-function fieldsJson(fields: Fields) {
-  // No prototype: a field named `__proto__` is a key like any other.
-  const out: Record<string, string | string[]> = Object.create(null);
-  for (const [key, values] of Object.entries(fields)) out[key] = listFields.has(key) || values.length > 1 ? values : values[0];
-  return JSON.stringify(out);
-}
-
 // The rows of tasks.csv in the config folder, in the form the dashboard writes: date, open tasks, done tasks. A row in
 // another form is left out; of two rows of one date the later one counts.
 function dailyCounts(home: string) {
@@ -343,7 +229,7 @@ export function rebuild(vault: string, home: string) {
         const [from, to] = valid(row);
         insert('items', [row.id, row.kind, row.note, row.heading, row.line, row.text, row.state, row.occurred_on,
           row.fields.due?.[0] ?? null, row.fields.completion?.[0] ?? null, row.recorded_at, from, to,
-          fieldsJson(row.fields), row.source, row.author]);
+          row.json, row.source, row.author]);
         insert('fts', [row.id, row.kind, row.note, row.text]);
       }
       for (const link of links(notes, rows)) insert('links', link, 'INSERT OR IGNORE');

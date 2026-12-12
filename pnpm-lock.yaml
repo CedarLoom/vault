@@ -198,7 +198,14 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1))
 
-  packages/cli: {}
+  packages/cli:
+    dependencies:
+      '@second-brain/core':
+        specifier: workspace:*
+        version: link:../core
+      '@second-brain/schema':
+        specifier: workspace:*
+        version: link:../schema
 
   packages/core:
     dependencies:

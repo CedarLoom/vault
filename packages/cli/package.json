@@ -8,5 +8,9 @@
   },
   "scripts": {
     "build": "tsc"
+  },
+  "dependencies": {
+    "@second-brain/core": "workspace:*",
+    "@second-brain/schema": "workspace:*"
   }
 }
