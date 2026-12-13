@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { create, fill } from '../src/gateway.ts';
-import { addDerived, ConflictError, read, ShapeError } from '../src/index.ts';
+import { addDerived, ConflictError, read, setReviewCriteria, ShapeError } from '../src/index.ts';
 
 // A scratch config folder and vault per test, and a git identity and config of their own: never the real ones.
 let dir: string;
@@ -202,4 +202,49 @@ test('derived: a symbolic link at the path is a ConflictError and stays', async 
   await expect(addDerived(home, vault, { path: 'career/x.md', body: 'x\n', derivedFrom: 'track-record import' }, { client: 'cli' }))
     .rejects.toThrow(ConflictError);
   expect(readFileSync(join(dir, 'target.md'), 'utf8')).toBe('secret\n');
+});
+
+test('derived roles: a note whose bytes equal the text as rewritten is skipped; one that holds the names is a ConflictError', async () => {
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault: '/vault', people: 'roles' }));
+  mkdirSync(join(vault, 'people'));
+  writeFileSync(join(vault, 'people/Riya Patel.md'), '---\nrelation: manager\n---\n');
+  const input = { path: 'career/brag.md', body: 'Shipped with Riya Patel\n', derivedFrom: 'track-record import' };
+  const written = '---\nderived_from: track-record import\n---\nShipped with management\n';
+  expect(await addDerived(home, vault, input, { client: 'cli' })).toEqual({ note: 'career/brag.md' });
+  expect(readFileSync(join(vault, 'career/brag.md'), 'utf8')).toBe(written);
+  expect(await addDerived(home, vault, input, { client: 'cli' })).toEqual({ note: 'career/brag.md', skipped: 'duplicate' });
+  writeFileSync(join(vault, 'career/brag.md'), '---\nderived_from: track-record import\n---\nShipped with Riya Patel\n');
+  await expect(addDerived(home, vault, input, { client: 'cli' })).rejects.toThrow(ConflictError);
+  expect(audit()).toHaveLength(1);
+});
+
+test('roles: a create keeps each line ending, and a name wrapped across one refuses a create or fill', async () => {
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault: '/vault', people: 'roles' }));
+  mkdirSync(join(vault, 'people/team'), { recursive: true });
+  writeFileSync(join(vault, 'people/team/Sam Lee.md'), '');
+  writeFileSync(join(vault, 'goals.md'), '# Goals\n');
+  await create(home, vault, 'career/wrap.md', 'Worked with\nSam Lee\r\n', { client: 'cli' });
+  expect(readFileSync(join(vault, 'career/wrap.md'), 'utf8')).toBe('Worked with\nteam\r\n');
+  await expect(create(home, vault, 'career/name.md', 'Worked with Sam\nLee Ann\n', { client: 'cli' }))
+    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: a name' });
+  await expect(fill(home, read(vault, 'goals.md'), 'Notes', ['Met Sam', 'Lee today'], { client: 'cli' }))
+    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: a name' });
+  expect(existsSync(join(vault, 'career/name.md'))).toBe(false);
+  expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('# Goals\n');
+  expect(audit().map((line) => line.blocked)).toEqual([undefined, 'people: a name', 'people: a name']);
+});
+
+test('roles: criteria set again reads the criteria it wrote as the same', async () => {
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault: '/vault', people: 'roles' }));
+  mkdirSync(join(vault, 'people'));
+  writeFileSync(join(vault, 'people/Riya Patel.md'), '---\nrelation: manager\n---\n');
+  writeFileSync(join(vault, 'goals.md'), '# Goals\n');
+  const criteria = {
+    levels: { current: 'L4' }, scale: [], reviewDates: [], sources: [],
+    criteria: [{ name: 'Leadership like Riya Patel', current: 'mentor like Riya Patel' }],
+  };
+  const first = await setReviewCriteria(home, read(vault, 'goals.md'), criteria, { client: 'cli' });
+  expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toContain('- Leadership like management: at L4: mentor like management\n');
+  const again = await setReviewCriteria(home, read(vault, 'goals.md'), criteria, { client: 'cli' });
+  expect(again.items).toEqual(first.items.map((item) => ({ ...item, state: 'same' })));
 });

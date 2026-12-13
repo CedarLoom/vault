@@ -23,7 +23,6 @@ export const refusals = {
     reason: 'refused: a people note takes lines only while the crm pack is on and config.json holds its consent date',
   },
   roles: { rule: 'people: roles mode', reason: 'refused: in roles mode a people note is a group label\'s, such as people/team.md' },
-  append: { rule: 'people: append only', reason: 'refused: a people note takes lines by append only, not by a create or fill' },
   label: { rule: 'people: no group label', reason: 'refused: a line names a person whose people note gives no group label' },
   name: {
     rule: 'people: a name',
@@ -76,10 +75,6 @@ export function noteRefusal(paths: string[], { roles, consent }: Policy) {
   }
   return undefined;
 }
-
-// The refusal of a create or fill into the note at `paths`: neither adds the consent key nor rewrites a name, so a
-// people note takes neither, whatever the policy.
-export const appendOnly = (paths: string[]) => (personNote(paths) ? refusals.append : undefined);
 
 // What stands between the parts of a name: blanks, underscores and the %20 of a link target, as in a no-break space,
 // Riya_Patel or people/Riya%20Patel.md.
@@ -135,8 +130,9 @@ function persons(root: string) {
 // case, and each [[link]] to such a note by a link to the label, in one pass, so a label is never read as a name. A text
 // that names no one stays as it is; one that does is in Unicode NFC. The refusal when a named person has no label, or
 // when a name stays in a rewritten text, compared as `key` folds it and with its percent escapes decoded: a case that
-// the regex folds otherwise, such as \u0130, or a link target with an escaped letter.
-export function rewrite(root: string, texts: string[]): string[] | typeof refusals.label {
+// the regex folds otherwise, such as \u0130, or a link target with an escaped letter. With `eol`, the texts are adjacent
+// lines of one note, which the check also reads joined by it: a name can wrap across a line ending.
+export function rewrite(root: string, texts: string[], eol?: string): string[] | typeof refusals.label {
   const byKey = persons(root);
   if (byKey.size === 0) return texts;
   const word = words([...byKey.keys()], 'giu');
@@ -167,9 +163,19 @@ export function rewrite(root: string, texts: string[]): string[] | typeof refusa
     return changed ? result : text;
   });
   if (unlabeled) return refusals.label;
-  if (rewritten.some((text) => left.test(key(decode(text))))) return refusals.name;
+  const checked = eol === undefined ? rewritten : [...rewritten, rewritten.join(eol)];
+  if (checked.some((text) => left.test(key(decode(text))))) return refusals.name;
   return rewritten;
 }
+
+// The lines of a note's text, each with its line ending, for `rewrite` with `eol` '': each line is rewritten alone, so
+// no line ending is replaced, and the name check reads them joined.
+export const noteLines = (text: string) => text.split(/(?<=\n)/);
+
+// The texts as a batch writes them by the policy of config.json in the config folder `home`: rewritten in roles mode,
+// or the rewrite's refusal. `eol` is rewrite's.
+export const asWritten = (home: string, root: string, texts: string[], eol?: string) =>
+  (policy(home).roles ? rewrite(root, texts, eol) : texts);
 
 // The note's text with `consent: <date>` as the last key of its front matter, or as a front matter of its own when it
 // has none. A note with a consent key keeps it. Throws, so nothing is written, when the key would change another value.

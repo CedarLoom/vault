@@ -18,7 +18,7 @@ import { commit, findCommit, IndexError, prepare, type Uncommitted } from './git
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
-import { appendOnly, noteRefusal, personNote, policy, rewrite, withConsent } from './people.ts';
+import { noteLines, noteRefusal, personNote, policy, rewrite, withConsent } from './people.ts';
 import { rules, screen } from './screen.ts';
 
 // The line records by data-model.md §2: the block id prefix of each and the level-2 heading its lines go under.
@@ -634,7 +634,7 @@ function current(file: string, snapshot: Snapshot, write: boolean) {
 type Step = { path: string; before: string | undefined; text: string; added: Added[]; put: () => void; keep?: Uncommitted };
 
 // Runs a batch on the note `note` of the vault. `texts(root)`, given the vault's real path, returns the new lines the
-// screen reads, or the refusal of a policy such as append's people policy (people.ts); `validate` throws for a change
+// screen reads, or the refusal of a policy such as the people policy of every batch (people.ts); `validate` throws for a change
 // the gateway refuses by its shape; `step(write)` checks the note and returns the change. Inside the lock, a
 // journal an earlier batch left behind is completed first (recover). The batch's record goes to the journal before the
 // write; the batch is committed to the vault's git repository when the note was clean there (git.ts), one audit line
@@ -761,6 +761,17 @@ const checkClient = (client: string) => {
   }
 };
 
+// The people policy of config.json in `home` (people.ts) on the texts of a batch into the note at `paths`: its refusal,
+// or the texts as written, which roles mode rewrites (`eol` is rewrite's), and the `consent` date a people note gets.
+function governed(home: string, root: string, paths: string[], texts: string[], eol?: string) {
+  const people = policy(home);
+  const refused = noteRefusal(paths, people);
+  if (refused) return refused;
+  const written = people.roles ? rewrite(root, texts, eol) : texts;
+  if (!Array.isArray(written)) return written;
+  return { written, consent: personNote(paths) ? people.consent! : undefined };
+}
+
 // Appends the lines to the note of the snapshot, each under its kind's heading with a new block id, and returns them.
 // `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock, the audit log and its journal. One
 // `item.added` event per line follows the batch. `home` also holds config.json, whose people policy the batch follows:
@@ -780,15 +791,12 @@ export async function append(home: string, snapshot: Snapshot, additions: Additi
   let consent: string | undefined;
   return batch(home, snapshot.vault, note, 'append',
     (root) => {
-      const paths = policyPaths(root, note, file, realpathSync.native(file));
-      const people = policy(home);
-      const refused = noteRefusal(paths, people);
-      if (refused) return refused;
       const texts = given.map((item) => item.text);
-      const written = people.roles ? rewrite(root, texts) : texts;
-      if (!Array.isArray(written)) return written;
+      const ruled = governed(home, root, policyPaths(root, note, file, realpathSync.native(file)), texts);
+      if ('rule' in ruled) return ruled;
+      const { written } = ruled;
       items = given.map(({ kind }, i): Addition => ({ kind, text: written[i] }));
-      consent = personNote(paths) ? people.consent! : undefined;
+      consent = ruled.consent;
       // The text as given too, so a rule on a name holds in roles mode.
       return written === texts ? texts : [...texts, ...written];
     },
@@ -814,20 +822,35 @@ function wellFormed(what: string, text: string) {
 // Creates the note `path` of the vault with `text`, where no file is: the folders of its path that do not exist are
 // made, each inside the vault, and the file appears by an exclusive create, so no file is ever replaced. Its mode is
 // 0600 when `private`, else 0644. A private note gets no commit (`uncommitted: private`): git stores its objects
-// readable by others whatever the file's mode. A note under people/ is refused as `people: append only` (people.ts). The
-// rest is the batch's (batch); a create emits no event.
+// readable by others whatever the file's mode. The note follows the people policy as an append's lines do: the policy
+// refuses it or rewrites its text line by line, and a people note gets the `consent` key (people.ts); one whose text holds another
+// consent date is an error. The screen reads its lines as given and as rewritten. The rest is the batch's (batch); a create emits no event.
 export async function create(home: string, vault: string, path: string, text: string, options: Options & { private?: boolean }) {
   checkClient(options.client);
   locateNew(vault, path);
   const mode = options.private ? 0o600 : 0o644;
+  // The text as the policy rewrites it, and the `consent` date a people note gets.
+  let written = text;
+  let consent: string | undefined;
   await batch(home, vault, path, 'create', (root) => {
     const { folder, missing, name } = locateNew(vault, path);
     const file = join(folder, ...missing, name);
-    return appendOnly(policyPaths(root, path, file, join(realpathSync.native(folder), ...missing, name))) ?? textLines(text);
+    const paths = policyPaths(root, path, file, join(realpathSync.native(folder), ...missing, name));
+    const ruled = governed(home, root, paths, noteLines(text), '');
+    if ('rule' in ruled) return ruled;
+    written = ruled.written.join('');
+    consent = ruled.consent;
+    return written === text ? textLines(text) : [...textLines(text), ...textLines(written)];
   }, options, () => wellFormed(path, text), () => {
     const { root, folder, missing, name } = locateNew(vault, path);
     const file = join(folder, ...missing, name);
     if (lstatSync(file, { throwIfNoEntry: false }) !== undefined) throw new ConflictError(`${path} exists`);
+    const bytes = consent === undefined ? written : withConsent(written, path, consent);
+    // A new people note records the consent of config.json, never a date its text brings.
+    const front = consent === undefined ? undefined : parse(bytes).front;
+    if (front && 'data' in front && front.data.consent !== consent) {
+      throw new Error(`${path}: its consent key is not the crm consent date ${consent}: leave the key out`);
+    }
     const put = () => {
       const made: string[] = [];
       let fd: number | undefined;
@@ -841,7 +864,7 @@ export async function create(home: string, vault: string, path: string, text: st
         fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
         try {
           fchmodSync(fd, mode);
-          writeFileSync(fd, text);
+          writeFileSync(fd, bytes);
           fsyncSync(fd);
         } finally {
           closeSync(fd);
@@ -859,7 +882,7 @@ export async function create(home: string, vault: string, path: string, text: st
       }
     };
     return {
-      path: relative(root, file).split(sep).join('/'), before: undefined, text, added: [], put,
+      path: relative(root, file).split(sep).join('/'), before: undefined, text: bytes, added: [], put,
       ...(options.private && { keep: 'private' as const }),
     };
   }, () => []);
@@ -914,14 +937,27 @@ function filled(text: string, path: string, heading: string, block: string[]) {
 // Fills the empty section `## <heading>` of the snapshot's note with the lines, which may hold headings of level 3 to 6
 // and blank lines, and returns the line number of the first. A note without the heading gets it at its end. Every other
 // line of the note stays byte for byte. Throws ConflictError, and writes nothing, when the section holds a line. The
-// rest is the batch's (batch); a fill emits no event. A note under people/ is refused as `people: append only`
-// (people.ts).
-export async function fill(home: string, snapshot: Snapshot, heading: string, block: string[], options: Options) {
+// rest is the batch's (batch); a fill emits no event. The heading and lines follow the people policy as an append's
+// lines do: the policy refuses the note or rewrites them, and a people note gets the `consent` key (people.ts). The
+// screen reads the lines as given and as rewritten.
+export async function fill(home: string, snapshot: Snapshot, given: string, lines: string[], options: Options) {
   checkClient(options.client);
   const note = snapshot.path;
   const file = locate(snapshot.vault, note);
   let line = 0;
-  const texts = (root: string) => appendOnly(policyPaths(root, note, file, realpathSync.native(file))) ?? block;
+  // The heading and lines as the policy rewrites them, and the `consent` date a people note gets.
+  let heading = given;
+  let block = lines;
+  let consent: string | undefined;
+  const texts = (root: string) => {
+    const all = [given, ...lines];
+    // Joined by a line ending: the lines of the section are adjacent, the heading a blank line above them.
+    const ruled = governed(home, root, policyPaths(root, note, file, realpathSync.native(file)), all, '\n');
+    if ('rule' in ruled) return ruled;
+    [heading, ...block] = ruled.written;
+    consent = ruled.consent;
+    return ruled.written === all ? lines : [...lines, ...block];
+  };
   await batch(home, snapshot.vault, note, 'fill', texts, options, () => {
     if (!/^[^\s#](?:[^\r\n#]*[^\s#])?$/.test(heading)) throw new Error(`not a heading: ${JSON.stringify(heading)}`);
     if (block.length === 0 || blank(block[0]) || blank(block.at(-1)!)) {
@@ -934,7 +970,7 @@ export async function fill(home: string, snapshot: Snapshot, heading: string, bl
     }
   }, (write) => {
     const now = current(file, snapshot, write);
-    const result = filled(now.text, note, heading, block);
+    const result = filled(consent === undefined ? now.text : withConsent(now.text, note, consent), note, heading, block);
     line = result.line;
     const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
     return { path, before: now.text, text: result.text, added: [], put: () => replace(file, note, result.text, now.stat) };

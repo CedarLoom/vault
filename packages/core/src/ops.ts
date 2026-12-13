@@ -8,7 +8,7 @@ import {
   type Added, append, breaksSection, ConflictError, create, fill, type Kind, kinds, type Options, read, type Snapshot,
 } from './gateway.ts';
 import { parse } from './note.ts';
-import { policy, rewrite } from './people.ts';
+import { asWritten, noteLines } from './people.ts';
 import { type Item, normalized, records } from './records.ts';
 import { rules, screen } from './screen.ts';
 
@@ -116,7 +116,7 @@ async function add(home: string, snapshot: Snapshot, kind: Kind, { line, verify 
   const top = relative(root, realpathSync(join(root, dirname(note)))).split(sep)[0].toLowerCase();
   if (top === 'inbox' || top === 'archive') throw new ShapeError(`${article(kind)} goes into a note, not into ${top}/: ${note}`);
   const addition = [{ kind, text: line }];
-  const written = policy(home).roles ? rewrite(root, [line]) : [line];
+  const written = asWritten(home, root, [line]);
   if (!Array.isArray(written) || screen(rules(root), [line, ...written])) {
     return { note, ...(await append(home, snapshot, addition, options))[0] };
   }
@@ -216,8 +216,9 @@ function landsIn(vault: string, path: string) {
   return rel === '' ? path.split('/')[0] : rel.split(sep)[0];
 }
 
-// `derived add`: a new note `---\nderived_from: <derivedFrom>\n---\n<body>` (create). A note there with the same bytes is
-// skipped; any other file there is a ConflictError and stays as it is.
+// `derived add`: a new note `---\nderived_from: <derivedFrom>\n---\n<body>` (create). A note there with the bytes of that
+// text as create writes it, which roles mode rewrites (people.ts), is skipped; any other file there is a ConflictError
+// and stays as it is. A text the roles-mode rewrite refuses goes to create, whose refusal names the rule, never the text.
 export async function addDerived(home: string, vault: string, input: DerivedInput, options: Options) {
   const { path, body, derivedFrom } = input;
   const top = /^[^/]+\/./.test(path) ? landsIn(vault, path) : undefined;
@@ -235,8 +236,9 @@ export async function addDerived(home: string, vault: string, input: DerivedInpu
       throw new ConflictError(`${path} exists and is no note to compare: ${(error as Error).message}`);
     }
   }
-  if (existing !== undefined) {
-    if (existing === text) return { note: path, skipped: 'duplicate' as const };
+  const written = asWritten(home, realpathSync(vault), noteLines(text), '');
+  if (existing !== undefined && Array.isArray(written)) {
+    if (existing === written.join('')) return { note: path, skipped: 'duplicate' as const };
     throw new ConflictError(`${path} exists with other text`);
   }
   await create(home, vault, path, text, { ...options, private: input.private });
@@ -328,8 +330,9 @@ function heldCriteria(text: string) {
 
 // `criteria set`: the review criteria into `## Review criteria` of goals.md, with the subsections `### Levels`,
 // `### Scale`, `### Review dates`, `### Criteria` and `### Sources`, through fill. When the section already holds lines,
-// it writes nothing and returns each item as the section holds it: the same, in conflict or absent. Criteria are never
-// merged into criteria goals.md holds.
+// it writes nothing and returns each item as the section holds it: the same, in conflict or absent, by its key and
+// lines as fill writes them, which roles mode rewrites (people.ts). Criteria are never merged into criteria goals.md
+// holds.
 export async function setReviewCriteria(home: string, snapshot: Snapshot, criteria: ReviewCriteria, options: Options) {
   if (snapshot.path !== 'goals.md') throw new ShapeError(`review criteria go into goals.md: ${snapshot.path}`);
   const checked = Goals.shape.reviewCriteria.safeParse(criteria);
@@ -340,9 +343,13 @@ export async function setReviewCriteria(home: string, snapshot: Snapshot, criter
   if (items.length === 0) return { note: snapshot.path, items: [] as CriteriaItem[] };
   const { held, filled } = heldCriteria(snapshot.text);
   if (filled) {
+    const root = realpathSync(snapshot.vault);
     return {
       note: snapshot.path,
-      items: items.map(({ sub, key, label, lines }): CriteriaItem => {
+      items: items.map(({ sub, key: given, label, lines: block }): CriteriaItem => {
+        // An item the rewrite refuses compares as given: fill would refuse it.
+        const written = asWritten(home, root, [given, ...block], '\n');
+        const [key, ...lines] = Array.isArray(written) ? written : [given, ...block];
         const own = (held.get(sub) ?? []).filter((line) => lineKey(sub, line.text) === key);
         if (own.length === 0) return { label, state: 'absent' };
         const same = sub === 'Scale' ? JSON.stringify(steps(own.map((line) => line.text))) === JSON.stringify(steps(lines)) :

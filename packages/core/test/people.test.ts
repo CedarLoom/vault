@@ -238,21 +238,51 @@ test('consent: a people folder reached through a symbolic link is the people fol
   expect(note('contacts/team.md')).toBe(`---\nconsent: 2026-12-09\n---\n## Log\n- 2026-12-12 Shipped the plan (source: chat) ^${added.id}\n`);
 });
 
-test('append only: a create or fill into a people note is refused, with consent too', async () => {
-  configure(names);
+test('create: a people note gets the crm consent, is refused without it and with another consent date', async () => {
+  configure({ vault: '/vault' });
   const events: VaultEvent[] = [];
   const options = { client: 'cli', onEvent: (event: VaultEvent) => events.push(event) };
   await expect(create(home, vault, 'people/Ana Wu.md', '# Ana Wu\n', options))
-    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: append only' });
-  await expect(fill(home, read(vault, 'people/team.md'), 'Notes', ['Met Ana'], options))
-    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: append only' });
+    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: no crm consent' });
   expect(existsSync(join(vault, 'people/Ana Wu.md'))).toBe(false);
-  expect(note('people/team.md')).toBe('## Log\n');
-  const audit = readFileSync(join(home, 'audit.jsonl'), 'utf8');
-  expect(audit.split('\n')).toEqual([
-    JSON.stringify({ at: events[0].at, client: 'cli', op: 'create', blocked: 'people: append only' }),
-    JSON.stringify({ at: events[1].at, client: 'cli', op: 'fill', blocked: 'people: append only' }), '',
+  expect(readFileSync(join(home, 'audit.jsonl'), 'utf8').split('\n')).toEqual([
+    JSON.stringify({ at: events[0].at, client: 'cli', op: 'create', blocked: 'people: no crm consent' }), '',
   ]);
+  configure(names);
+  await create(home, vault, 'people/Ana Wu.md', '# Ana Wu\n', options);
+  expect(note('people/Ana Wu.md')).toBe('---\nconsent: 2026-12-09\n---\n# Ana Wu\n');
+  await create(home, vault, 'people/Bo Ng.md', '---\nrelation: peer\n---\n# Bo\n', options);
+  expect(note('people/Bo Ng.md')).toBe('---\nrelation: peer\nconsent: 2026-12-09\n---\n# Bo\n');
+  await expect(create(home, vault, 'people/Cy Ro.md', '---\nconsent: 2020-01-01\n---\n', options))
+    .rejects.toThrow('people/Cy Ro.md: its consent key is not the crm consent date 2026-12-09');
+  expect(existsSync(join(vault, 'people/Cy Ro.md'))).toBe(false);
+});
+
+test('fill: a people note gets the crm consent and the lines, and is refused without it', async () => {
+  configure({ ...names, templates: [] });
+  await expect(fill(home, read(vault, 'people/team.md'), 'Notes', ['Met Ana'], { client: 'cli' }))
+    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: no crm consent' });
+  expect(note('people/team.md')).toBe('## Log\n');
+  configure(names);
+  const { line: at } = await fill(home, read(vault, 'people/team.md'), 'Notes', ['Met Ana'], { client: 'cli' });
+  expect(note('people/team.md')).toBe('---\nconsent: 2026-12-09\n---\n## Log\n\n## Notes\n\nMet Ana\n');
+  expect(at).toBe(8);
+});
+
+test('roles: a create or fill anywhere in the vault stores group labels, not names', async () => {
+  configure(roles);
+  await create(home, vault, 'career/brag.md', '# Riya Patel\r\n\r\nShipped with [[people/team/Sam Lee|Sam]]\r\n', { client: 'cli' });
+  expect(note('career/brag.md')).toBe('# management\r\n\r\nShipped with [[team]]\r\n');
+  await fill(home, read(vault, project), 'Riya Patel', ['Met SAM LEE'], { client: 'cli' });
+  expect(note(project)).toBe(`${plain}\n## management\n\nMet team\n`);
+  await create(home, vault, 'people/management.md', 'Met Riya\n', { client: 'cli' });
+  expect(note('people/management.md')).toBe('---\nconsent: 2026-12-09\n---\nMet management\n');
+  await expect(create(home, vault, 'people/Ana Wu.md', '# Ana\n', { client: 'cli' }))
+    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: roles mode' });
+  await expect(create(home, vault, 'career/jo.md', 'Jo Kim\n', { client: 'cli' }))
+    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: no group label' });
+  expect(existsSync(join(vault, 'people/Ana Wu.md'))).toBe(false);
+  expect(existsSync(join(vault, 'career/jo.md'))).toBe(false);
 });
 
 test('roles: a label the rewrite wrote is not read as a name again', async () => {
