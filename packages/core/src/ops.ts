@@ -8,6 +8,7 @@ import {
   type Added, append, breaksSection, ConflictError, create, fill, type Kind, kinds, type Options, read, type Snapshot,
 } from './gateway.ts';
 import { parse } from './note.ts';
+import { policy, rewrite } from './people.ts';
 import { type Item, normalized, records } from './records.ts';
 import { rules, screen } from './screen.ts';
 
@@ -75,8 +76,8 @@ function unchanged(kind: Kind, lost: string[]) {
 }
 
 // A line to add, and its check after the screen: it throws when the line breaks its kind's shape, else returns the test
-// for its twin.
-type Draft = { line: string; verify: () => (item: Item) => boolean };
+// for the twin of `stored`, the line as append writes it, which roles mode rewrites (people.ts).
+type Draft = { line: string; verify: (stored: string) => (item: Item) => boolean };
 
 // The line of a list record, `- [ ] ` before a task or commitment and its date before a dated record, with its fields in
 // the order given and one field per value of a list. Its twin is a line of its kind with the same normalized text
@@ -85,8 +86,9 @@ function shape(kind: ListKind, date: string | undefined, text: string, source: s
   const given = fields.flatMap(([key, value]) => (value === undefined ? [] : [value].flat().map((one) => [key, one])));
   const body = `${text}${given.map(([key, value]) => ` [${key}:: ${blockRefs.has(key) ? '^' : ''}${value}]`).join('')}`;
   const line = `- ${date === undefined ? '[ ]' : date} ${body} (source: ${source})`;
-  const verify = () => {
-    const items = records(parse(`## ${kinds[kind].heading}\n${line}\n`), 'note.md');
+  const read = (text: string) => records(parse(`## ${kinds[kind].heading}\n${text}\n`), 'note.md');
+  const verify = (stored: string) => {
+    const items = read(line);
     if (items.length === 1) check(kind, items[0].record);
     const back = items.length === 1 ? items[0].record : undefined;
     const readBack = Object.entries(back?.fields ?? {}).flatMap(([key, value]) => [value].flat().map((one) => [key, one]));
@@ -95,17 +97,18 @@ function shape(kind: ListKind, date: string | undefined, text: string, source: s
       ...(back?.source === source ? [] : ['source']),
       ...(JSON.stringify(readBack) === JSON.stringify(given) ? [] : ['fields']),
     ]);
-    const same = normalized(items[0].parts!);
+    const twin = stored === line ? items[0] : read(stored)[0];
+    const same = twin?.parts && normalized(twin.parts);
     return (item: Item) => item.kind === kind && (!closable.has(kind) || open.has(item.record.state ?? '')) &&
-      item.parts !== undefined && normalized(item.parts) === same;
+      same !== undefined && item.parts !== undefined && normalized(item.parts) === same;
   };
   return { line, verify };
 }
 
-// Writes the line under its kind's heading of the snapshot's note, or skips it when the note holds its twin. A skip
-// writes nothing: no lock, audit line, commit or event. A line the screen refuses goes to append before its shape is
-// checked, whose errors can quote the text: append's refusal names the rule, never the text, by an audit line and an
-// event.
+// Writes the line under its kind's heading of the snapshot's note, or skips it when the note holds the twin of the line
+// as append writes it, which roles mode rewrites (people.ts). A skip writes nothing: no lock, audit line, commit or
+// event. A line the screen or the roles-mode rewrite refuses goes to append before its shape is checked, whose errors
+// can quote the text: append's refusal names the rule, never the text, by an audit line and an event.
 async function add(home: string, snapshot: Snapshot, kind: Kind, { line, verify }: Draft, options: Options): Promise<Result> {
   const note = snapshot.path;
   // By the real folders, as append writes through them: a symbolic link into inbox/ is inbox/.
@@ -113,8 +116,11 @@ async function add(home: string, snapshot: Snapshot, kind: Kind, { line, verify 
   const top = relative(root, realpathSync(join(root, dirname(note)))).split(sep)[0].toLowerCase();
   if (top === 'inbox' || top === 'archive') throw new ShapeError(`${article(kind)} goes into a note, not into ${top}/: ${note}`);
   const addition = [{ kind, text: line }];
-  if (screen(rules(root), [line])) return { note, ...(await append(home, snapshot, addition, options))[0] };
-  const found = records(parse(snapshot.text), note).find(verify());
+  const written = policy(home).roles ? rewrite(root, [line]) : [line];
+  if (!Array.isArray(written) || screen(rules(root), [line, ...written])) {
+    return { note, ...(await append(home, snapshot, addition, options))[0] };
+  }
+  const found = records(parse(snapshot.text), note).find(verify(written[0]));
   if (found) {
     // The twin as the note holds it now: append refuses a changed note the same way.
     const now = read(snapshot.vault, note);
@@ -128,7 +134,9 @@ async function add(home: string, snapshot: Snapshot, kind: Kind, { line, verify 
     };
   }
   const [added] = await append(home, snapshot, addition, options);
-  return options.dryRun ? { note, dryRun: true, line: added.line, text: line } : { note, ...added };
+  // The line as append would write it, without its block id.
+  const text = added.text.slice(0, -` ^${added.id}`.length);
+  return options.dryRun ? { note, dryRun: true, line: added.line, text } : { note, ...added };
 }
 
 // `task add`: `- [ ] <text> [due:: …] [created:: …] [ref:: …] [reopens:: ^…] (source: …) ^t…` under `## Tasks`.
@@ -176,8 +184,9 @@ export async function addMeeting(home: string, snapshot: Snapshot, input: Meetin
   const date = dailyNote.exec(snapshot.path)?.[1];
   if (date === undefined) throw new ShapeError(`a meeting goes into a daily note, daily/<YYYY-MM-DD>.md: ${snapshot.path}`);
   const line = `### ${time} ${title}`;
-  const verify = () => {
-    const items = records(parse(`## ${kinds.meeting.heading}\n${line}\n`), snapshot.path);
+  const read = (text: string) => records(parse(`## ${kinds.meeting.heading}\n${text}\n`), snapshot.path);
+  const verify = (stored: string) => {
+    const items = read(line);
     if (items.length === 1) check('meeting', items[0].record);
     const back = items.length === 1 ? items[0].record : undefined;
     unchanged('meeting', [
@@ -185,7 +194,9 @@ export async function addMeeting(home: string, snapshot: Snapshot, input: Meetin
     ]);
     // The gateway takes no heading that ends in `#`, which a closing run of `#` would drop.
     if (title.endsWith('#')) throw new ShapeError('a meeting title must not end in #');
-    return (item: Item) => item.kind === 'meeting' && item.record.time === time && item.record.title === title;
+    const twin = read(stored)[0]?.record;
+    return (item: Item) => item.kind === 'meeting' && twin !== undefined && item.record.time === twin.time &&
+      item.record.title === twin.title;
   };
   return add(home, snapshot, 'meeting', { line, verify }, options);
 }
