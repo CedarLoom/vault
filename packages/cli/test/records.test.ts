@@ -1,0 +1,136 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, expect, test } from 'vitest';
+
+const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
+
+// A scratch HOME per test that holds the config folder and the vault: no test reaches the real config or vault.
+const scratch: string[] = [];
+afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+// A HOME with a vault holding projects/shop.md and daily/2026-12-13.md, and a config folder naming the vault.
+function home() {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-records-'));
+  scratch.push(dir);
+  mkdirSync(join(dir, 'vault', 'projects'), { recursive: true });
+  mkdirSync(join(dir, 'vault', 'daily'));
+  writeFileSync(join(dir, 'vault', 'projects', 'shop.md'), '# Shop\n');
+  writeFileSync(join(dir, 'vault', 'daily', '2026-12-13.md'), '# 2026-12-13\n');
+  mkdirSync(join(dir, 'config'));
+  writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault: join(dir, 'vault') }));
+  return dir;
+}
+
+function run(dir: string, args: string[]) {
+  const env = { PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: join(dir, 'config') };
+  return spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
+}
+
+const note = (dir: string, path: string) => readFileSync(join(dir, 'vault', path), 'utf8');
+// A block id as the gateway writes it: the kind's prefix and a base36 number.
+const ids = (text: string) => text.replace(/\^([tcdlam])[0-9a-z]+/g, '^$1id').replace(/"id":"([tcdlam])[0-9a-z]+"/g, '"id":"$1id"');
+
+test('task add json: prints the line, note and block id, and the note holds the line', () => {
+  const dir = home();
+  const args = ['task', 'add', '--note', 'projects/shop.md', '--text', 'Send the invoice', '--due', '2026-12-20', '--source', 'chat'];
+  const result = run(dir, [...args, '--json']);
+  expect([result.stderr, result.status]).toEqual(['', 0]);
+  const printed = JSON.parse(result.stdout);
+  expect({ ...printed, id: printed.id.replace(/^t[0-9a-z]+$/, 'tid') }).toEqual({
+    note: 'projects/shop.md', id: 'tid', line: 5, text: `- [ ] Send the invoice [due:: 2026-12-20] (source: chat) ^${printed.id}`,
+  });
+  expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Tasks\n\n${printed.text}\n`);
+
+  // The same task again is its twin: nothing is written.
+  const again = run(dir, args);
+  expect([again.stdout, again.stderr, again.status]).toEqual(['in the vault at projects/shop.md:5\n', '', 0]);
+  // A line the core refuses, and a call without a required option.
+  const refused = run(dir, ['task', 'add', '--note', 'projects/shop.md', '--text', 'Pay', '--due', 'friday', '--source', 'chat']);
+  expect([refused.stdout, refused.stderr, refused.status]).toEqual(['', 'sb task add: a task fields: due: Invalid ISO date\n', 1]);
+  expect(run(dir, ['task', 'add', '--note', 'projects/shop.md', '--text', 'Pay']).status).toBe(2);
+  // An option of one value given twice would lose the first.
+  expect(run(dir, ['task', 'add', '--note', 'projects/shop.md', '--text', 'Pay', '--text', 'Bill', '--source', 'chat']).status).toBe(2);
+  expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Tasks\n\n${printed.text}\n`);
+});
+
+test('task add: a value that starts with a dash after its option, as in --text -1', () => {
+  const dir = home();
+  const result = run(dir, ['task', 'add', '--note', 'projects/shop.md', '--text', '-1 on the draft', '--source', 'chat']);
+  expect([ids(result.stdout), result.stderr, result.status]).toEqual(['added projects/shop.md:5 ^tid\n', '', 0]);
+  expect(ids(note(dir, 'projects/shop.md'))).toBe('# Shop\n\n## Tasks\n\n- [ ] -1 on the draft (source: chat) ^tid\n');
+});
+
+test('record commands: commitment add', () => {
+  const dir = home();
+  const result = run(dir, ['commitment', 'add', '--note', 'projects/shop.md', '--text', 'Review the draft', '--owe', 'Sam Lee', '--source', 'chat']);
+  expect([ids(result.stdout), result.stderr, result.status]).toEqual(['added projects/shop.md:5 ^cid\n', '', 0]);
+  expect(ids(note(dir, 'projects/shop.md'))).toBe('# Shop\n\n## Commitments\n\n- [ ] Review the draft [owe:: Sam Lee] (source: chat) ^cid\n');
+});
+
+test('record commands: decision add', () => {
+  const dir = home();
+  const result = run(dir, ['decision', 'add', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', 'Ship on Friday', '--source', 'chat']);
+  expect([ids(result.stdout), result.stderr, result.status]).toEqual(['added projects/shop.md:5 ^did\n', '', 0]);
+  expect(ids(note(dir, 'projects/shop.md'))).toBe('# Shop\n\n## Decisions\n\n- 2026-12-13 Ship on Friday [status:: accepted] (source: chat) ^did\n');
+});
+
+test('record commands: log add', () => {
+  const dir = home();
+  const result = run(dir, ['log', 'add', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', 'Deployed', '--project', 'shop', '--source', 'chat']);
+  expect([ids(result.stdout), result.stderr, result.status]).toEqual(['added projects/shop.md:5 ^lid\n', '', 0]);
+  expect(ids(note(dir, 'projects/shop.md'))).toBe('# Shop\n\n## Log\n\n- 2026-12-13 Deployed [project:: shop] (source: chat) ^lid\n');
+});
+
+test('record commands: achievement add, with a field given twice', () => {
+  const dir = home();
+  const result = run(dir, [
+    'achievement', 'add', '--note', 'daily/2026-12-13.md', '--date', '2026-12-13', '--text', 'Shipped the shop', '--kind', 'delivery',
+    '--seen', 'Sam Lee', '--seen', 'Ana', '--criterion', 'Impact', '--source', 'chat',
+  ]);
+  expect([ids(result.stdout), result.stderr, result.status]).toEqual(['added daily/2026-12-13.md:5 ^aid\n', '', 0]);
+  expect(ids(note(dir, 'daily/2026-12-13.md'))).toBe('# 2026-12-13\n\n## Wins\n\n- 2026-12-13 Shipped the shop [type:: win] ' +
+    '[kind:: delivery] [seen:: Sam Lee] [seen:: Ana] [criterion:: Impact] (source: chat) ^aid\n');
+});
+
+test('record commands: meeting add', () => {
+  const dir = home();
+  const result = run(dir, ['meeting', 'add', '--note', 'daily/2026-12-13.md', '--time', '09:30', '--title', 'Shop review', '--json']);
+  expect([ids(result.stdout), result.stderr, result.status]).toEqual([
+    '{"note":"daily/2026-12-13.md","id":"mid","line":5,"text":"### 09:30 Shop review ^mid"}\n', '', 0,
+  ]);
+  expect(ids(note(dir, 'daily/2026-12-13.md'))).toBe('# 2026-12-13\n\n## Meetings\n\n### 09:30 Shop review ^mid\n');
+});
+
+test('get by id: prints the line record of a block id, with or without its caret', () => {
+  const dir = home();
+  writeFileSync(join(dir, 'vault', 'projects', 'shop.md'), '# Shop\n\n## Tasks\n\n- [ ] Send the invoice [due:: 2026-12-20] (source: chat) ^t1a2b3\n');
+  // A note that is not valid UTF-8 is skipped, not the end of the search.
+  writeFileSync(join(dir, 'vault', 'projects', 'old.md'), Buffer.from([0x23, 0x20, 0xe9, 0x0a]));
+  const text = run(dir, ['get', '^t1a2b3']);
+  expect([text.stdout, text.stderr, text.status]).toEqual([
+    'projects/shop.md:5 - [ ] Send the invoice [due:: 2026-12-20] (source: chat) ^t1a2b3\n',
+    'sb get: skipped projects/old.md: projects/old.md is not valid UTF-8\n', 0,
+  ]);
+  const json = run(dir, ['get', 't1a2b3', '--json']);
+  expect([JSON.parse(json.stdout), json.status]).toEqual([{
+    note: 'projects/shop.md', line: 5, text: '- [ ] Send the invoice [due:: 2026-12-20] (source: chat) ^t1a2b3',
+    record: { kind: 'task', id: 't1a2b3', source: 'chat', state: 'open', text: 'Send the invoice [due:: 2026-12-20]', fields: { due: '2026-12-20' } },
+  }, 0]);
+  const missing = run(dir, ['get', 't000000']);
+  expect([missing.stdout, missing.stderr.split('\n').at(-2), missing.status]).toEqual(['', 'sb get: no line holds ^t000000', 1]);
+  expect(run(dir, ['get', 'shop']).status).toBe(2);
+});
+
+test('doctor: prints the crontab line of the daily run with its config folder, allowing Bash(sb *) and no node', () => {
+  const dir = home();
+  const result = run(dir, ['doctor']);
+  expect([result.stdout, result.stderr, result.status]).toEqual([
+    '0 7 * * * cd "$HOME/vault" && PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" SECOND_BRAIN_HOME="$HOME/config" ' +
+      'claude -p "/second-brain:daily" --permission-mode acceptEdits --add-dir "$HOME/config" --allowedTools "Bash(sb *)" Read ' +
+      '>> /tmp/second-brain-daily.log 2>&1\n',
+    '', 0,
+  ]);
+});

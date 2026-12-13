@@ -1,0 +1,127 @@
+// `sb <kind> add --note <path> ... [--json]`: adds one line record to a note of the configured vault through the record
+// operations of packages/core, which screen, check and write it. `--note` is the note's path in the vault; the note
+// must exist. It prints `added <note>:<line> ^<id>`, or `in the vault at <note>:<line>` for a line whose twin the note
+// holds; with --json the core's result as JSON: `id`, `note`, `line` and `text`, plus `skipped` for a twin. An option
+// other than --seen and --criterion is given once. Exit 0 when the line was written or its twin is in the note, 1 when
+// the core refuses it by its shape or a rule, 2 on a bad call or another error. After an error such as a failed commit
+// the line can stand in the note: a second run finds it as the twin.
+import { parseArgs } from 'node:util';
+import {
+  addAchievement, addCommitment, addDecision, addLog, addMeeting, addTask, type Options, read, type Result, RuleError,
+  ShapeError, type Snapshot,
+} from '@second-brain/core';
+import { configHome, configuredVault } from './config.ts';
+
+// The writer the commits, audit lines and events name.
+const client = 'sb';
+
+type Values = Record<string, string | string[] | boolean | undefined>;
+// A command group: its options besides --note and --json, the required ones, and the core operation it calls.
+type Group = {
+  options: Record<string, { multiple?: true }>;
+  required: string[];
+  add: (home: string, snapshot: Snapshot, values: Values, options: Options) => Promise<Result>;
+};
+
+// Each option is a string the core checks. Strings and lists are passed as given; the cast only names the input type.
+const groups: Record<string, Group> = {
+  task: {
+    options: { text: {}, source: {}, due: {}, created: {}, ref: {}, reopens: {} },
+    required: ['text', 'source'],
+    add: (home, snapshot, v, o) => addTask(home, snapshot, v as Parameters<typeof addTask>[2], o),
+  },
+  commitment: {
+    options: { text: {}, source: {}, owe: {}, wait: {}, due: {}, project: {} },
+    required: ['text', 'source'],
+    add: (home, snapshot, v, o) => addCommitment(home, snapshot, v as Parameters<typeof addCommitment>[2], o),
+  },
+  decision: {
+    options: { date: {}, text: {}, source: {}, ref: {} },
+    required: ['date', 'text', 'source'],
+    add: (home, snapshot, v, o) => addDecision(home, snapshot, v as Parameters<typeof addDecision>[2], o),
+  },
+  log: {
+    options: { date: {}, text: {}, source: {}, project: {} },
+    required: ['date', 'text', 'source'],
+    add: (home, snapshot, v, o) => addLog(home, snapshot, v as Parameters<typeof addLog>[2], o),
+  },
+  achievement: {
+    options: {
+      date: {}, text: {}, source: {}, kind: {}, effect: {}, part: {}, seen: { multiple: true },
+      criterion: { multiple: true }, goal: {}, project: {},
+    },
+    required: ['date', 'text', 'source', 'kind'],
+    add: (home, snapshot, { criterion, ...v }, o) =>
+      addAchievement(home, snapshot, { ...v, criteria: criterion } as Parameters<typeof addAchievement>[2], o),
+  },
+  meeting: {
+    options: { time: {}, title: {} },
+    required: ['time', 'title'],
+    add: (home, snapshot, v, o) => addMeeting(home, snapshot, v as Parameters<typeof addMeeting>[2], o),
+  },
+};
+
+function usage(kind: string) {
+  const { options, required } = groups[kind];
+  const flags = Object.entries(options).map(([name, { multiple }]) => {
+    const flag = `--${name} <${name}>${multiple ? '...' : ''}`;
+    return required.includes(name) ? flag : `[${flag}]`;
+  });
+  return `usage: sb ${kind} add --note <path> ${flags.join(' ')} [--json]`;
+}
+
+// parseArgs reads a value that starts with `-` after its option, as in `--text -1`, as a missing value: join such a value
+// to its string option, as `--text=-1`. A value that starts with `--` stays an option, so a missing value and an unknown
+// option stay errors; `--text=--x` passes it.
+function joinDashValues(args: string[], strings: Set<string>) {
+  const joined: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const [arg, next] = [args[i], args[i + 1]];
+    if (arg === '--') return [...joined, ...args.slice(i)];
+    if (strings.has(arg) && next?.startsWith('-') && !next.startsWith('--')) joined.push(`${arg}=${args[++i]}`);
+    else joined.push(arg);
+  }
+  return joined;
+}
+
+// The command of a group, as `sb` registers it.
+function command(kind: string) {
+  return async (args: string[]): Promise<number> => {
+    const group = groups[kind];
+    let values;
+    try {
+      const options = Object.fromEntries(Object.entries(group.options).map(([name, { multiple }]) =>
+        [name, { type: 'string' as const, ...(multiple && { multiple }) }]));
+      const all = { ...options, note: { type: 'string' as const }, json: { type: 'boolean' as const } };
+      const strings = new Set(Object.entries(all).flatMap(([name, { type }]) => (type === 'string' ? [`--${name}`] : [])));
+      const parsed = parseArgs({ args: joinDashValues(args.slice(1), strings), options: all, tokens: true });
+      // parseArgs keeps the last value of an option given twice: refuse it, so no value is lost.
+      const names = parsed.tokens.flatMap((token) => (token.kind === 'option' ? [token.name] : []));
+      if (names.some((name, i) => names.indexOf(name) !== i && !group.options[name]?.multiple)) throw new Error('repeated option');
+      values = parsed.values as Values & { note?: string; json?: boolean };
+    } catch {
+      console.error(usage(kind));
+      return 2;
+    }
+    if (args[0] !== 'add' || values.note === undefined || group.required.some((name) => values[name] === undefined)) {
+      console.error(usage(kind));
+      return 2;
+    }
+    const { note, json, ...input } = values;
+    let result;
+    try {
+      const vault = configuredVault();
+      result = await group.add(configHome(), read(vault, note), input, { client });
+    } catch (error) {
+      console.error(`sb ${kind} add: ${(error as Error).message}`);
+      return error instanceof ShapeError || error instanceof RuleError ? 1 : 2;
+    }
+    if (json) console.log(JSON.stringify(result));
+    else if (result.skipped) console.log(`in the vault at ${result.note}:${result.line}`);
+    else if (!result.dryRun) console.log(`added ${result.note}:${result.line} ^${result.id}`);
+    return 0;
+  };
+}
+
+// The record command groups, by name.
+export const recordCommands = Object.keys(groups).map((kind) => [kind, command(kind)] as const);
