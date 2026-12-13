@@ -68,6 +68,16 @@ export function prepare(root: string, path: string, text: string): Base | { unco
   return { root, path, head, mode: entry[1], blob: entry[2] };
 }
 
+// The commit after `head` on the current branch whose subject starts with `subject`, or undefined when there is none.
+// Throws when git cannot walk from `head`, such as when the history no longer holds it.
+export function findCommit(root: string, head: string, subject: string) {
+  for (const line of git(root, ['log', '--format=%H %s', `${head}..HEAD`, '--']).split('\n')) {
+    const space = line.indexOf(' ');
+    if (space > 0 && line.slice(space + 1).startsWith(subject)) return line.slice(0, space);
+  }
+  return undefined;
+}
+
 // Commits `text` as the note of `base` on top of its head and returns the commit. The tree is the head's with only the
 // note changed, built in a temporary index, so the user's staged changes stay staged. The user's index then takes the
 // note as committed, so the next commit keeps the batch's lines. As git does, the new index is written to the index's

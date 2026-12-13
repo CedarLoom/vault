@@ -1,26 +1,31 @@
 import { spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync,
-  writeFileSync,
+  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync,
+  symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { type Addition, append, read, type VaultEvent } from '../src/index.ts';
 
-// A test sets `fault.writeSync` to stand in for the gateway's writeSync, `real` being node's, and `fault.openSync` to
-// run before each openSync.
+// A test sets `fault.writeSync` or `fault.renameSync` to stand in for the gateway's, `real` being node's, and
+// `fault.openSync` to run before each openSync.
 type WriteSync = (fd: number, buffer: Uint8Array, offset?: number, length?: number) => number;
 type Fault = (real: WriteSync, ...args: Parameters<WriteSync>) => number;
+type RenameSync = (from: string, to: string) => void;
 const fault = vi.hoisted(() => ({
-  writeSync: undefined as Fault | undefined, openSync: undefined as ((path: unknown) => void) | undefined,
+  writeSync: undefined as Fault | undefined,
+  renameSync: undefined as ((real: RenameSync, from: string, to: string) => void) | undefined,
+  openSync: undefined as ((path: unknown) => void) | undefined,
 }));
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
   const real = fs.writeSync as WriteSync;
+  const rename = fs.renameSync as RenameSync;
   return {
     ...fs,
     writeSync: (...args: Parameters<WriteSync>) => (fault.writeSync ? fault.writeSync(real, ...args) : real(...args)),
+    renameSync: (from: string, to: string) => (fault.renameSync ? fault.renameSync(rename, from, to) : rename(from, to)),
     openSync: (...args: Parameters<typeof fs.openSync>) => {
       fault.openSync?.(args[0]);
       return fs.openSync(...args);
@@ -56,6 +61,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   fault.writeSync = undefined;
+  fault.renameSync = undefined;
   fault.openSync = undefined;
   vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
@@ -96,6 +102,7 @@ test('one batch gives one audit line without note text, one commit naming the cl
   expect(readFileSync(note, 'utf8')).toBe(`${plain}- 2026-12-12 Sent the invoices (source: chat) ^${id}\n`);
   expect(git(vault, 'status', '--porcelain')).toBe('');
   expect(events).toEqual([{ type: 'item.added', id, kind: 'log', note: path, client: 'cli', at: entry.at }]);
+  expect(readdirSync(home)).toEqual(['audit.jsonl']);
 });
 
 test('a note whose name has decomposed accents gets its commit', async () => {
@@ -325,26 +332,212 @@ test('an audit.jsonl hard-linked to a vault file is refused before any write', a
   expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
 });
 
-test('an audit line that fails midway leaves no torn line, and the events and the error name the written ids', async () => {
-  repository();
-  writeFileSync(join(home, 'audit.jsonl'), '{"old":true}\n');
-  // The log takes 10 bytes, then reports a full disk.
+// The log takes 10 bytes, then reports a full disk.
+function fullDisk() {
   let calls = 0;
   fault.writeSync = (real, fd, buffer, offset) => {
     if (calls++ === 0) return real(fd, buffer, offset, 10);
     throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
   };
+}
+const journal = () => join(home, 'audit.pending');
+const readJournal = () => JSON.parse(readFileSync(journal(), 'utf8'));
+
+test('journal on failed append: no torn line, the journal keeps the full record, the error names the ids', async () => {
+  repository();
+  writeFileSync(join(home, 'audit.jsonl'), '{"old":true}\n');
+  fullDisk();
   const events: VaultEvent[] = [];
   const error = await append(home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) })
     .catch((error: Error) => error);
   expect(events).toHaveLength(1);
-  const { id } = events[0];
+  const { id, at } = events[0];
   const head = git(vault, 'rev-parse', 'HEAD').trim();
-  expect((error as Error).message).toBe(`projects/billing.md: ${id} were written but without its audit line ` +
-    `{"at":"${events[0].at}","client":"cli","op":"append","ids":["${id}"],"commit":"${head}"}: ` +
-    'ENOSPC: no space left on device, write');
+  const record = `{"at":"${at}","client":"cli","op":"append","ids":["${id}"],"commit":"${head}"}`;
+  expect((error as Error).message).toBe(`projects/billing.md: ${id} were written but without its audit line ${record}, ` +
+    `which ${journal()} keeps for the next write: ENOSPC: no space left on device, write`);
   expect(readFileSync(join(home, 'audit.jsonl'), 'utf8')).toBe('{"old":true}\n');
+  expect(readFileSync(journal(), 'utf8')).toBe(`{"record":${record}}\n`);
+  expect(statSync(journal()).mode & 0o777).toBe(0o600);
   expect(readFileSync(note, 'utf8')).toContain(` ^${id}\n`);
+});
+
+test('journal recovery: the next write appends the kept record before its own and removes the journal', async () => {
+  repository();
+  fullDisk();
+  const first = await append(home, read(vault, path), [log], { client: 'cli' }).catch(() => readJournal().record);
+  fault.writeSync = undefined;
+  const { id } = await write('mcp');
+  const lines = auditLines();
+  expect(lines).toHaveLength(3);
+  expect(JSON.parse(lines[0])).toEqual(first);
+  expect(JSON.parse(lines[1])).toMatchObject({ client: 'mcp', ids: [id] });
+  expect(existsSync(journal())).toBe(false);
+});
+
+test('journal recovery waits for the lock: a held lock leaves the journal and the log as they were', async () => {
+  const kept = '{"record":{"at":"2026-12-12T09:00:00.000Z","client":"cli","op":"append","ids":["l000001"],"commit":null,"uncommitted":"no-repository"}}\n';
+  writeFileSync(journal(), kept);
+  writeFileSync(join(home, 'vault.lock'), `${JSON.stringify({ pid: process.pid, host: hostname() })}\n`);
+  await expect(append(home, read(vault, path), [log], { client: 'cli', wait: 50 })).rejects.toThrow(/is held by process/);
+  expect(readFileSync(journal(), 'utf8')).toBe(kept);
+  expect(existsSync(join(home, 'audit.jsonl'))).toBe(false);
+  expect(readFileSync(note, 'utf8')).toBe(plain);
+  rmSync(join(home, 'vault.lock'));
+  await write();
+  expect(JSON.parse(auditLines()[0]).ids).toEqual(['l000001']);
+});
+
+test('journal recovery: a record already in the log is not appended again, and a torn line stays on its own', async () => {
+  const record = '{"at":"2026-12-12T09:00:00.000Z","client":"cli","op":"append","ids":["l000001"],"commit":null,"uncommitted":"no-repository"}';
+  writeFileSync(journal(), `{"record":${record}}\n`);
+  writeFileSync(join(home, 'audit.jsonl'), `${record}\n{"at":"2026-12-12T09:0`);
+  const { id } = await write();
+  const lines = auditLines();
+  expect(lines.slice(0, 2)).toEqual([record, '{"at":"2026-12-12T09:0']);
+  expect(JSON.parse(lines[2])).toMatchObject({ ids: [id], uncommitted: 'no-repository' });
+  expect(lines).toHaveLength(4);
+  expect(existsSync(journal())).toBe(false);
+});
+
+test('journal recovery: a torn copy of the kept record does not count as logged', async () => {
+  const record = '{"at":"2026-12-12T09:00:00.000Z","client":"cli","op":"append","ids":["l000001"],"commit":null,"uncommitted":"no-repository"}';
+  writeFileSync(journal(), `{"record":${record}}\n`);
+  writeFileSync(join(home, 'audit.jsonl'), record.slice(0, 80));
+  await write();
+  expect(auditLines().slice(0, 2)).toEqual([record.slice(0, 80), record]);
+});
+
+test('journal recovery: the kept record without its newline gets only the newline, not a second copy', async () => {
+  const record = '{"at":"2026-12-12T09:00:00.000Z","client":"cli","op":"append","ids":["l000001"],"commit":null,"uncommitted":"no-repository"}';
+  writeFileSync(journal(), `{"record":${record}}\n`);
+  writeFileSync(join(home, 'audit.jsonl'), `{"old":true}\n${record}`);
+  const { id } = await write();
+  const lines = auditLines();
+  expect(lines.slice(0, 2)).toEqual(['{"old":true}', record]);
+  expect(JSON.parse(lines[2])).toMatchObject({ ids: [id], uncommitted: 'no-repository' });
+  expect(lines).toHaveLength(4);
+  expect(existsSync(journal())).toBe(false);
+});
+
+test('journal unknown commit: a pending batch is matched to its commit by the subject', async () => {
+  const start = repository();
+  writeFileSync(note, `${plain}- 2026-12-12 Earlier (source: chat) ^l000001\n`);
+  git(vault, 'commit', '-q', '-am', 'cli: add l000001 to projects/billing.md');
+  const sha = git(vault, 'rev-parse', 'HEAD').trim();
+  writeFileSync(journal(), JSON.stringify({ pending: { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: ['l000001'], head: start } }));
+  await write();
+  expect(JSON.parse(auditLines()[0])).toEqual({ at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: ['l000001'], commit: sha });
+  expect(existsSync(journal())).toBe(false);
+});
+
+test.each<[string, string | null, Record<string, string>]>([
+  ['a commit that never happened', 'commit-failed', {}],
+  ['a batch without a commit', 'no-repository', { uncommitted: 'no-repository' }],
+])('journal unknown commit: %s whose block id is in a note is logged without a commit', async (_, reason, extra) => {
+  const start = extra.uncommitted ? null : repository();
+  writeFileSync(note, `${plain}- 2026-12-12 Earlier (source: chat) ^l000001\n`);
+  writeFileSync(journal(), JSON.stringify({ pending: { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: ['l000001'], head: start, ...extra } }));
+  await append(home, read(vault, path), [log], { client: 'cli' }).catch(() => {});
+  expect(JSON.parse(auditLines()[0])).toEqual({ at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: ['l000001'], commit: null, uncommitted: reason });
+  expect(existsSync(journal())).toBe(false);
+});
+
+test('journal unknown commit: a batch found neither in a commit nor in a note is reported and kept, and the write refused', async () => {
+  const start = repository();
+  const pending = JSON.stringify({ pending: { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: ['l000001'], head: start } });
+  writeFileSync(journal(), pending);
+  await expect(write()).rejects.toThrow(`the audit journal ${journal()} holds a batch whose note write is unknown: ` +
+    `{"at":"2026-12-12T09:00:00.000Z","client":"cli","op":"append","ids":["l000001"],"head":"${start}"}. No commit after ` +
+    'its head and no note holds its block ids. If a note held them, append its record with "commit" set to the commit ' +
+    'that holds them, or to null, to audit.jsonl; then remove the journal');
+  expect(readFileSync(journal(), 'utf8')).toBe(pending);
+  expect(readFileSync(note, 'utf8')).toBe(plain);
+  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
+  expect(readFileSync(join(home, 'audit.jsonl'), 'utf8')).toBe('');
+});
+
+test.each<[string, () => void]>([
+  ['not a journal', () => writeFileSync(join(home, 'audit.pending'), '{"pending":{"ids":["l000001"],"path":"people/sam.md"}}')],
+  ['a record with note text for its time', () => writeFileSync(join(home, 'audit.pending'), JSON.stringify({
+    record: { at: 'Sam is ill', client: 'cli', op: 'append', ids: ['l000001'], commit: null, uncommitted: 'no-repository' },
+  }))],
+  ['a symbolic link', () => symlinkSync(join(dir, 'elsewhere'), join(home, 'audit.pending'))],
+  ['a second hard link', () => linkSync(join(dir, 'elsewhere'), join(home, 'audit.pending'))],
+])('journal recovery: a journal that is %s refuses the write and stays, and the error holds none of it', async (_, make) => {
+  writeFileSync(join(dir, 'elsewhere'), JSON.stringify({
+    record: { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: ['l000001'], commit: null, uncommitted: 'no-repository' },
+  }));
+  make();
+  const error = await write().catch((error: Error) => error);
+  expect((error as Error).message).toMatch(/^the audit journal .*audit\.pending (is not a journal|cannot be read)/);
+  expect((error as Error).message).not.toMatch(/sam|Sam|l000001/);
+  expect(readFileSync(note, 'utf8')).toBe(plain);
+  expect(lstatSync(journal())).toBeTruthy();
+  expect(existsSync(join(home, 'audit.jsonl')) ? readFileSync(join(home, 'audit.jsonl'), 'utf8') : '').toBe('');
+});
+
+test('journal unknown commit: a batch whose block id is in an inbox note is logged without a commit', async () => {
+  mkdirSync(join(vault, 'inbox'));
+  writeFileSync(join(vault, 'inbox', 'today.md'), '- 2026-12-12 Earlier (source: chat) ^l000001\n');
+  writeFileSync(journal(), JSON.stringify({ pending: { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: ['l000001'], head: null, uncommitted: 'no-repository' } }));
+  await write();
+  expect(JSON.parse(auditLines()[0])).toEqual({ at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: ['l000001'], commit: null, uncommitted: 'no-repository' });
+  expect(existsSync(journal())).toBe(false);
+});
+
+test('journal unknown commit: a head git cannot walk is reported with the journal, unless the log holds the batch', async () => {
+  repository();
+  const record = '{"at":"2026-12-12T09:00:00.000Z","client":"cli","op":"append","ids":["l000001"],"commit":null,"uncommitted":"commit-failed"}';
+  const pending = JSON.stringify({ pending: { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: ['l000001'], head: 'a'.repeat(40) } });
+  writeFileSync(journal(), pending);
+  await expect(write()).rejects.toThrow(new RegExp(`^the audit journal ${journal()} cannot be completed: git log failed`));
+  expect(readFileSync(journal(), 'utf8')).toBe(pending);
+  writeFileSync(join(home, 'audit.jsonl'), `${record}\n`);
+  await write();
+  expect(auditLines()[0]).toBe(record);
+  expect(auditLines()).toHaveLength(3);
+  expect(existsSync(journal())).toBe(false);
+});
+
+test('journal recovery: a recovered append that fails refuses the write and keeps the journal', async () => {
+  const kept = '{"record":{"at":"2026-12-12T09:00:00.000Z","client":"cli","op":"append","ids":["l000001"],"commit":null,"uncommitted":"no-repository"}}\n';
+  writeFileSync(journal(), kept);
+  fullDisk();
+  await expect(write()).rejects.toThrow(/ENOSPC/);
+  expect(readFileSync(journal(), 'utf8')).toBe(kept);
+  expect(readFileSync(note, 'utf8')).toBe(plain);
+  expect(readFileSync(join(home, 'audit.jsonl'), 'utf8')).toBe('');
+});
+
+test('journal: the pending record is on disk before the note write, and a failed note write removes it', async () => {
+  const start = repository();
+  let seen;
+  fault.renameSync = (real, from, to) => {
+    if (String(to) !== note) return real(from, to);
+    seen = readJournal();
+    throw Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' });
+  };
+  await expect(write()).rejects.toThrow(/EIO/);
+  expect(seen).toEqual({ pending: { at: expect.stringMatching(/Z$/), client: 'cli', op: 'append', ids: [expect.stringMatching(/^l[0-9a-z]{6}$/)], head: start } });
+  expect(readFileSync(note, 'utf8')).toBe(plain);
+  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
+  expect(readdirSync(home).sort()).toEqual(['audit.jsonl']);
+});
+
+test('a journal whose config folder sync fails after its rename is removed, and the next write goes through', async () => {
+  const start = repository();
+  fault.openSync = (file) => {
+    if (file !== home) return;
+    fault.openSync = undefined;
+    throw Object.assign(new Error('EIO: i/o error, open'), { code: 'EIO' });
+  };
+  await expect(write()).rejects.toThrow(/^EIO: i\/o error, open$/);
+  expect(readFileSync(note, 'utf8')).toBe(plain);
+  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
+  expect(readdirSync(home).sort()).toEqual(['audit.jsonl']);
+  const { id } = await write();
+  expect(auditLines().map((line) => line && JSON.parse(line).ids)).toEqual([[id], '']);
 });
 
 test('a listener that throws still gets the audit failure to the caller', async () => {
@@ -359,7 +552,7 @@ test('a listener that throws still gets the audit failure to the caller', async 
     },
   }).catch((error: Error) => error);
   expect((error as Error).message).toMatch(
-    /were written but without its audit line \{.*\}: ENOSPC: no space left on device, write; an event handler failed: listener broke$/);
+    /were written but without its audit line \{.*\}, which .*audit\.pending keeps for the next write: ENOSPC: no space left on device, write; an event handler failed: listener broke$/);
 });
 
 test('a listener that throws null still gets the written ids and the audit failure to the caller', async () => {
@@ -374,14 +567,14 @@ test('a listener that throws null still gets the written ids and the audit failu
     },
   }).catch((error: Error) => error);
   expect((error as Error).message).toMatch(
-    /^projects\/billing\.md: l[0-9a-z]{6} were written but without its audit line \{.*\}: ENOSPC: no space left on device, write; an event handler failed: null$/);
+    /^projects\/billing\.md: l[0-9a-z]{6} were written but without its audit line \{.*\}, which .*audit\.pending keeps for the next write: ENOSPC: no space left on device, write; an event handler failed: null$/);
 });
 
 test('a FIFO at audit.jsonl refuses the batch at once, before any write', async () => {
   const start = repository();
   const fifo = join(home, 'audit.jsonl');
   expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
-  await expect(write()).rejects.toThrow(/ENXIO/);
+  await expect(write()).rejects.toThrow(/audit\.jsonl is not a regular file with one link$/);
   expect(readFileSync(note, 'utf8')).toBe(plain);
   expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
 }, 5000);
