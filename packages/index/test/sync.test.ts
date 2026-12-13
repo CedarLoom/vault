@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { append, read as readNote } from '@second-brain/core';
 import { afterEach, expect, test } from 'vitest';
-import { rebuild } from '../src/index.ts';
+import { apply, rebuild, sync } from '../src/index.ts';
 
 const golden = fileURLToPath(new URL('../../../test/golden/', import.meta.url));
 
@@ -195,4 +196,141 @@ test.each(['index.sqlite', 'index.sqlite-wal', 'index.sqlite-shm'])('a symbolic 
   expect(readdirSync(home)).toEqual([name]);
   expect(statSync(join(source, 'projects/cart.md')).mode).toBe(mode);
   expect(readFileSync(join(source, 'projects/cart.md'), 'utf8')).toBe(note);
+});
+
+// Every row of the index, in key order, so an incremental index and a rebuild compare by content.
+function dump(db: DatabaseSync) {
+  const order: Record<string, string> = {
+    notes: 'path', aliases: 'alias, path', items: 'id', links: 'src, dst, rel', fts: 'id', meta: 'key', daily_counts: 'date',
+  };
+  return Object.fromEntries(Object.entries(order).map(([table, by]) => [table, rows(db, `SELECT * FROM ${table} ORDER BY ${by}`)]));
+}
+
+test('one note changed: sync updates only its own rows', () => {
+  const source = vault({
+    'projects/a.md': '## Tasks\n\n- [ ] Pay the rent (source: chat) ^t1abc\n',
+    'projects/b.md': '## Tasks\n\n- [ ] Call the bank (source: chat) ^t2abc\n',
+  });
+  const home = folder();
+  rebuild(source, home);
+  // A mark in b's row that only a rewrite of the row would remove.
+  const db = new DatabaseSync(join(home, 'index.sqlite'));
+  db.prepare("UPDATE items SET text = 'untouched' WHERE id = 't2abc'").run();
+  db.close();
+  writeFileSync(join(source, 'projects/a.md'), '## Tasks\n\n- [x] Pay the rent (source: chat) ^t1abc\n- [ ] Buy milk\n');
+  sync(source, home);
+  expect(rows(read(home), 'SELECT id, note, text, state FROM items ORDER BY line, note')).toEqual([
+    { id: 't1abc', note: 'projects/a.md', text: 'Pay the rent', state: 'done' },
+    { id: 't2abc', note: 'projects/b.md', text: 'untouched', state: 'open' },
+    { id: 'h:55b62048584c4418fcafd9d02c60a950316417ea', note: 'projects/a.md', text: 'Buy milk', state: 'open' },
+  ]);
+});
+
+test('event sync: a gateway write shows in the index through its event, without a rescan', async () => {
+  const source = vault({
+    'projects/shop.md': '# Shop\n\n## Tasks\n\n- [ ] Order boxes (source: chat) ^t1abc\n',
+    'projects/cart.md': '## Tasks\n\n- [ ] Fix the cart (source: chat) ^t2abc\n',
+  });
+  const home = folder();
+  rebuild(source, home);
+  // A change that only a rescan would find.
+  writeFileSync(join(source, 'projects/cart.md'), '## Tasks\n\n- [ ] Rename the cart (source: chat) ^t2abc\n');
+  const added = await append(home, readNote(source, 'projects/shop.md'),
+    [{ kind: 'task', text: '- [ ] Print labels (source: chat 2026-12-13)' }],
+    { client: 'cli', onEvent: (event) => apply(source, home, event) });
+  expect(added).toHaveLength(1);
+  expect(rows(read(home), 'SELECT id, note, line, text, recorded_at FROM items ORDER BY id')).toEqual([
+    { id: 't1abc', note: 'projects/shop.md', line: 5, text: 'Order boxes', recorded_at: null },
+    { id: 't2abc', note: 'projects/cart.md', line: 3, text: 'Fix the cart', recorded_at: null },
+    { id: added[0].id, note: 'projects/shop.md', line: 6, text: 'Print labels', recorded_at: '2026-12-13' },
+  ].sort((a, b) => (a.id < b.id ? -1 : 1)));
+});
+
+// A path through a symbolic link to a folder of the vault, and on a case-insensitive volume a path in another case: the
+// gateway writes the note there and names it so in its event.
+const otherCase = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'Case-'));
+  const insensitive = existsSync(dir.toLowerCase());
+  rmSync(dir, { recursive: true });
+  return insensitive;
+})();
+async function eventThrough(path: string) {
+  const source = vault({ 'projects/shop.md': '## Tasks\n\n- [ ] Order boxes (source: chat) ^t1abc\n' });
+  symlinkSync(join(source, 'projects'), join(source, 'link'));
+  const home = folder();
+  rebuild(source, home);
+  const added = await append(home, readNote(source, path), [{ kind: 'task', text: '- [ ] Print labels (source: chat)' }],
+    { client: 'cli', onEvent: (event) => apply(source, home, event) });
+  expect(rows(read(home), 'SELECT id, note FROM items ORDER BY line')).toEqual([
+    { id: 't1abc', note: 'projects/shop.md' }, { id: added[0].id, note: 'projects/shop.md' },
+  ]);
+}
+test('event sync through a linked folder indexes the note under its path on disk', () => eventThrough('link/shop.md'));
+test.skipIf(!otherCase)('event sync in another case indexes the note under its path on disk',
+  () => eventThrough('Projects/Shop.md'));
+
+test('a deleted note loses its rows, and links to it fall back to the name', () => {
+  const source = vault({
+    'people/Sam Lee.md': '---\naliases: [Sam]\n---\n# Sam Lee\n\n## Log\n\n- 2026-12-01 Joined (source: chat) ^l1abc\n',
+    'projects/shop.md': '# Shop\n\nWith [[Sam]].\n',
+  });
+  const home = folder();
+  rebuild(source, home);
+  rmSync(join(source, 'people/Sam Lee.md'));
+  sync(source, home);
+  const db = read(home);
+  expect(rows(db, 'SELECT path FROM notes')).toEqual([{ path: 'projects/shop.md' }]);
+  expect(rows(db, 'SELECT * FROM items')).toEqual([]);
+  expect(rows(db, 'SELECT * FROM fts')).toEqual([]);
+  expect(rows(db, 'SELECT * FROM aliases')).toEqual([]);
+  expect(rows(db, 'SELECT * FROM links')).toEqual([{ src: 'projects/shop.md', dst: 'Sam', rel: 'links_to' }]);
+});
+
+test('sync gives the rows of a rebuild after changes that reach unchanged notes', () => {
+  const decision = (date: string, what: string, id: string, supersedes?: string) =>
+    `- ${date}: ${what}${supersedes ? ` [supersedes:: ${supersedes}]` : ''} (source: chat) ^${id}\n`;
+  const source = vault({
+    'projects/a.md': '## Tasks\n\n- [ ] Pay the rent (source: chat) ^t1abc\n',
+    'projects/b.md': '## Tasks\n\n- [ ] Pay the rent (source: chat) ^t1abc\n',
+    'projects/c.md': `## Decisions\n\n${decision('2026-12-01', 'Ship by train', 'd2abc', 'd1abc')}`,
+    'projects/d.md': '## Tasks\n\n- [ ] Order boxes (source: chat) ^t3abc\n',
+    'projects/e.md': `## Decisions\n\n${decision('2026-11-15', 'Walk', 'd5abc', 'd6abc')}`,
+    'projects/f.md': `## Decisions\n\n${decision('2026-11-10', 'Drive', 'd6abc')}`,
+    'projects/g.md': `## Decisions\n\n${decision('2026-11-01', 'Ship by van', 'd1abc')}${
+      decision('2026-11-02', 'Ship by bike', 'd4abc')}`,
+    'projects/h.md': 'See [[Riya]] and [[Store]].\n',
+    'projects/shop.md': '---\naliases: [Store]\n---\n# Shop\n',
+  });
+  const home = folder();
+  rebuild(source, home);
+  // Each change reaches a note that stays as it was: a drops the block id that b copied; c's decision supersedes
+  // another of g's, and c claims d's block id; f's decision, which e supersedes, changes; a new person note takes a name
+  // that h links; shop drops the alias that h links.
+  writeFileSync(join(source, 'projects/a.md'), '## Tasks\n\n- [ ] Pay the rent today (source: chat)\n');
+  writeFileSync(join(source, 'projects/c.md'), `## Tasks\n\n- [ ] Order boxes (source: chat) ^t3abc\n\n## Decisions\n\n${
+    decision('2026-12-01', 'Ship by train', 'd2abc')}${decision('2026-12-02', 'Ship by ship', 'd3abc', 'd4abc')}`);
+  writeFileSync(join(source, 'projects/f.md'), `## Decisions\n\n${decision('2026-11-10', 'Drive slowly', 'd6abc')}`);
+  mkdirSync(join(source, 'people'));
+  writeFileSync(join(source, 'people/Riya.md'), '# Riya\n');
+  writeFileSync(join(source, 'projects/shop.md'), '# Shop\n');
+  writeFileSync(join(home, 'tasks.csv'), '2026-12-12,4,1\n');
+  sync(source, home);
+  const fresh = folder();
+  writeFileSync(join(fresh, 'tasks.csv'), '2026-12-12,4,1\n');
+  rebuild(source, fresh);
+  expect(dump(read(home))).toEqual(dump(read(fresh)));
+  expect(rows(read(home), "SELECT id, note, valid_to FROM items WHERE kind = 'decision' ORDER BY id")).toEqual([
+    { id: 'd1abc', note: 'projects/g.md', valid_to: null },
+    { id: 'd2abc', note: 'projects/c.md', valid_to: null },
+    { id: 'd3abc', note: 'projects/c.md', valid_to: null },
+    { id: 'd4abc', note: 'projects/g.md', valid_to: '2026-12-02' },
+    { id: 'd5abc', note: 'projects/e.md', valid_to: null },
+    { id: 'd6abc', note: 'projects/f.md', valid_to: '2026-11-15' },
+  ]);
+  expect(rows(read(home), "SELECT id, note FROM items WHERE id IN ('t1abc', 't3abc') ORDER BY id")).toEqual([
+    { id: 't1abc', note: 'projects/b.md' }, { id: 't3abc', note: 'projects/c.md' },
+  ]);
+  expect(rows(read(home), "SELECT dst, rel FROM links WHERE src = 'projects/h.md' ORDER BY dst")).toEqual([
+    { dst: 'Store', rel: 'links_to' }, { dst: 'people/Riya.md', rel: 'links_to' },
+  ]);
 });

@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE INDEX IF NOT EXISTS items_kind_state ON items(kind, state);
 CREATE INDEX IF NOT EXISTS items_dates ON items(occurred_on, due);
+CREATE INDEX IF NOT EXISTS items_note ON items(note);
 
 CREATE TABLE IF NOT EXISTS links (
   src TEXT NOT NULL, dst TEXT NOT NULL, rel TEXT NOT NULL,
