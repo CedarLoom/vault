@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import {
-  addAchievement, addCommitment, addDecision, addLog, addMeeting, addTask, ConflictError, read, RuleError, type VaultEvent,
+  addAchievement, addCommitment, addDecision, addLog, addMeeting, addTask, ConflictError, read, RuleError, ShapeError,
+  type VaultEvent,
 } from '../src/index.ts';
 
 // A scratch config folder and vault per test: never the real ones.
@@ -274,4 +275,32 @@ test('each add emits one item.added event naming its kind', async () => {
   expect(events.map(({ type, id, kind, note, client }) => ({ type, id, kind, note, client }))).toEqual(
     ['decision', 'log', 'achievement', 'meeting'].map((kind, i) => ({ type: 'item.added', id: ids[i], kind, note: daily, client: 'test' })),
   );
+});
+
+test('a dry run returns the line it would write and writes nothing', async () => {
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n### Health\n\nSkip line: diagnosis\n');
+  const text = '# Billing\n\n## Wins\n\n- 2026-12-01 Shipped (source: chat) ^a0b1c2\n';
+  writeFileSync(join(vault, path), text);
+  const broken = 'projects/broken.md';
+  writeFileSync(join(vault, broken), '---\ndate: [\n---\n# Broken\n');
+  const events: VaultEvent[] = [];
+  const options = { client: 'test', dryRun: true, onEvent: (event: VaultEvent) => events.push(event) };
+  expect(await addAchievement(home, read(vault, path), {
+    date: '2026-12-09', text: 'Shipped the billing page', kind: 'delivery', seen: ['my manager'], source: 'chat',
+  }, options)).toEqual({
+    note: path, dryRun: true, line: 6,
+    text: '- 2026-12-09 Shipped the billing page [type:: win] [kind:: delivery] [seen:: my manager] (source: chat)',
+  });
+  expect(await addTask(home, read(vault, path), { text: 'Pay', source: 'chat' }, options))
+    .toEqual({ note: path, dryRun: true, line: 9, text: '- [ ] Pay (source: chat)' });
+  await expect(addLog(home, read(vault, path), { date: '2026-12-10', text: 'Booked diagnosis', source: 'chat' }, options))
+    .rejects.toThrow(RuleError);
+  await expect(addLog(home, read(vault, path), { date: '2026-12-32', text: 'Moved', source: 'chat' }, options))
+    .rejects.toThrow(ShapeError);
+  // The checks of the write itself: a note whose front matter is broken takes no line, in a dry run too.
+  await expect(addLog(home, read(vault, broken), { date: '2026-12-10', text: 'Moved', source: 'chat' }, options))
+    .rejects.toThrow('projects/broken.md: its front matter is broken');
+  expect(note()).toBe(text);
+  expect(events).toEqual([]);
+  expect(readdirSync(home)).toEqual([]);
 });

@@ -39,7 +39,8 @@ export type VaultEvent =
   | { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
 // The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit, the audit line and the events.
-export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void };
+// `dryRun` runs every check of the batch and returns its lines without writing anything (append).
+export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean };
 // What a later write compares: any change of the file, its replacement included, changes one of these.
 type Stat = { dev: bigint; ino: bigint; mode: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 // A note as read: `path` is relative to `vault`, with `/` between its parts.
@@ -547,6 +548,24 @@ async function refuse(
   throw new RuleError(rule, failures.length === 0 ? reason : `${reason}, but ${failures.join('; ')}`);
 }
 
+// The note as read now, which must still be the snapshot, with the additions inserted. Throws ConflictError when the
+// note changed after the snapshot was read, and an error for a note the lines cannot go into or, for a write, a
+// read-only one.
+function inserted(file: string, snapshot: Snapshot, items: Addition[], write: boolean) {
+  const note = snapshot.path;
+  const now = load(file, note);
+  if (!same(now.stat, snapshot.stat) || now.text !== snapshot.text) {
+    throw new ConflictError(`${note} changed after it was read; read it again`);
+  }
+  // The rename needs no write access to the note, so a note the user made read-only is refused here.
+  try {
+    if (write) accessSync(file, constants.W_OK);
+  } catch {
+    throw new Error(`${note} is read-only`);
+  }
+  return { now, ...insert(now.text, note, items) };
+}
+
 // Appends the lines to the note of the snapshot, each under its kind's heading with a new block id, and returns them.
 // `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock, the audit log and its journal. Inside
 // the lock, a journal an earlier batch left behind is completed first (recover). The batch's record goes to the
@@ -556,9 +575,11 @@ async function refuse(
 // when a line breaks a rule of the screen (refuse); ConflictError, and writes nothing, when the note changed after the
 // snapshot was read; LockError when the lock stays held for `wait` ms; an error, and writes nothing, when a journal
 // left behind cannot be completed; an error that names the written ids when their commit, their git index entry or
-// their audit line failed, after their events.
+// their audit line failed, after their events. A dry run runs the checks of the lines and the note without the lock and
+// returns the lines with block ids they would get. It checks no write access (lock, audit log, a read-only note) and
+// writes no note, journal, audit line, commit or event; a line the screen refuses throws its RuleError without them.
 export async function append(
-  home: string, snapshot: Snapshot, additions: Addition[], { client, wait = WAIT_MS, onEvent }: Options,
+  home: string, snapshot: Snapshot, additions: Addition[], { client, wait = WAIT_MS, onEvent, dryRun }: Options,
 ) {
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(client)) {
     throw new Error(`a client is a name of lowercase letters, digits and dashes: ${JSON.stringify(client)}`);
@@ -573,22 +594,14 @@ export async function append(
   if (config === root || config.startsWith(root + sep)) throw new Error(`the config folder ${home} lies inside the vault`);
   // Before the validation, whose errors quote the text.
   const blocked = screen(rules(root), items.map((item) => item.text));
+  if (blocked && dryRun) throw new RuleError(blocked.rule, blocked.reason);
   if (blocked) return refuse(home, blocked, client, wait, onEvent);
   for (const item of items) validate(item);
+  if (dryRun) return inserted(file, snapshot, items, false).added;
   const release = await lock(home, wait);
   let result;
   try {
-    const now = load(file, note);
-    if (!same(now.stat, snapshot.stat) || now.text !== snapshot.text) {
-      throw new ConflictError(`${note} changed after it was read; read it again`);
-    }
-    // The rename needs no write access to the note, so a note the user made read-only is refused here.
-    try {
-      accessSync(file, constants.W_OK);
-    } catch {
-      throw new Error(`${note} is read-only`);
-    }
-    const { text, added } = insert(now.text, note, items);
+    const { now, text, added } = inserted(file, snapshot, items, true);
     // The note's path in the repository: through the real folders, as git does not follow a symbolic link.
     const path = relative(root, file).split(sep).join('/');
     // Before the write, so an error of the audit log, of its journal or of git writes nothing.

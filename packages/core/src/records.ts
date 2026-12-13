@@ -55,7 +55,7 @@ export const normalized = ({ text, source }: Line) =>
   withoutTicks(`${text}${source === undefined ? '' : ` (source: ${source})`}`).replace(/\s+/g, ' ').trim();
 
 // The text outside the `[key:: value]` fields, by the bracket depth parseLine reads them with.
-function outsideFields(text: string) {
+export function outsideFields(text: string) {
   let outside = '';
   let from = 0;
   for (let i = text.indexOf('['); i !== -1; i = text.indexOf('[', i + 1)) {

@@ -26,9 +26,17 @@ export type AchievementInput = {
 };
 // A new meeting of the daily note's date: its `HH:MM` time and its title.
 export type MeetingInput = { time: string; title: string };
-// The line as written, or for a skipped line its twin: the twin's block id when it has one, its line and text.
-export type Result = (Added & { note: string; skipped?: undefined }) |
-  { note: string; skipped: 'duplicate'; id?: string; line: number; text: string };
+// The line as written, or for a skipped line its twin: the twin's block id when it has one, its line and text; or for a
+// dry run (Options) the line it would write, without its block id, and its line number.
+export type Result = (Added & { note: string; skipped?: undefined; dryRun?: undefined }) |
+  { note: string; skipped: 'duplicate'; id?: string; line: number; text: string } |
+  { note: string; skipped?: undefined; dryRun: true; line: number; text: string };
+
+// A record the operation refuses by its own input: a line that breaks its kind's shape or schema, or a note it may not
+// go into. It writes nothing.
+export class ShapeError extends Error {
+  name = 'ShapeError';
+}
 
 type ListKind = Exclude<Kind, 'claim' | 'meeting'>;
 type Fields = [string, string | string[] | undefined][];
@@ -52,13 +60,13 @@ function check(kind: ListKind | 'meeting', record: unknown) {
   const checked = schemas[kind].safeParse(record);
   if (checked.error) {
     const issues = checked.error.issues.map((issue) => [...issue.path.map(String), issue.message].join(': '));
-    throw new Error(`${article(kind)} ${issues.join('; ')}`);
+    throw new ShapeError(`${article(kind)} ${issues.join('; ')}`);
   }
 }
 
 function unchanged(kind: Kind, lost: string[]) {
   if (lost.length > 0) {
-    throw new Error(`${article(kind)} line would not read back as given: its ${lost.join(', ')} would change, such as by a ` +
+    throw new ShapeError(`${article(kind)} line would not read back as given: its ${lost.join(', ')} would change, such as by a ` +
       'line break, a field in the text or a parenthesis in the source');
   }
 }
@@ -100,7 +108,7 @@ async function add(home: string, snapshot: Snapshot, kind: Kind, { line, verify 
   // By the real folders, as append writes through them: a symbolic link into inbox/ is inbox/.
   const root = realpathSync(snapshot.vault);
   const top = relative(root, realpathSync(join(root, dirname(note)))).split(sep)[0].toLowerCase();
-  if (top === 'inbox' || top === 'archive') throw new Error(`${article(kind)} goes into a note, not into ${top}/: ${note}`);
+  if (top === 'inbox' || top === 'archive') throw new ShapeError(`${article(kind)} goes into a note, not into ${top}/: ${note}`);
   const addition = [{ kind, text: line }];
   if (screen(rules(root), [line])) return { note, ...(await append(home, snapshot, addition, options))[0] };
   const found = records(parse(snapshot.text), note).find(verify());
@@ -116,7 +124,8 @@ async function add(home: string, snapshot: Snapshot, kind: Kind, { line, verify 
       text: snapshot.text.split(/\r?\n/)[found.line - 1],
     };
   }
-  return { note, ...(await append(home, snapshot, addition, options))[0] };
+  const [added] = await append(home, snapshot, addition, options);
+  return options.dryRun ? { note, dryRun: true, line: added.line, text: line } : { note, ...added };
 }
 
 // `task add`: `- [ ] <text> [due:: …] [created:: …] [ref:: …] [reopens:: ^…] (source: …) ^t…` under `## Tasks`.
@@ -162,7 +171,7 @@ export async function addAchievement(home: string, snapshot: Snapshot, input: Ac
 export async function addMeeting(home: string, snapshot: Snapshot, input: MeetingInput, options: Options) {
   const { time, title } = input;
   const date = dailyNote.exec(snapshot.path)?.[1];
-  if (date === undefined) throw new Error(`a meeting goes into a daily note, daily/<YYYY-MM-DD>.md: ${snapshot.path}`);
+  if (date === undefined) throw new ShapeError(`a meeting goes into a daily note, daily/<YYYY-MM-DD>.md: ${snapshot.path}`);
   const line = `### ${time} ${title}`;
   const verify = () => {
     const items = records(parse(`## ${kinds.meeting.heading}\n${line}\n`), snapshot.path);
@@ -172,7 +181,7 @@ export async function addMeeting(home: string, snapshot: Snapshot, input: Meetin
       ...(back?.time === time ? [] : ['time']), ...(back?.title === title && back.id === undefined ? [] : ['title']),
     ]);
     // The gateway takes no heading that ends in `#`, which a closing run of `#` would drop.
-    if (title.endsWith('#')) throw new Error('a meeting title must not end in #');
+    if (title.endsWith('#')) throw new ShapeError('a meeting title must not end in #');
     return (item: Item) => item.kind === 'meeting' && item.record.time === time && item.record.title === title;
   };
   return add(home, snapshot, 'meeting', { line, verify }, options);
