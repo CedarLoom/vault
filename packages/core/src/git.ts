@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 // Why a batch has no commit.
-export type Uncommitted = 'no-repository' | 'detached-head' | 'note-not-clean' | 'commit-failed';
+export type Uncommitted = 'no-repository' | 'detached-head' | 'note-not-clean' | 'commit-failed' | 'private';
 // The branch moved to `sha`, but the user's index kept the note before the batch, so it stages the batch's removal.
 export class IndexError extends Error {
   name = 'IndexError';
@@ -18,8 +18,8 @@ export class IndexError extends Error {
     this.sha = sha;
   }
 }
-// A note that can take the batch's commit: the branch head and the note's mode and blob in it.
-export type Base = { root: string; path: string; head: string; mode: string; blob: string };
+// A note that can take the batch's commit: the branch head and the note's mode and blob in it, or for a new note no blob.
+export type Base = { root: string; path: string; head: string; mode: string; blob: string | null };
 
 // Variables that point git at another repository, index or object store, as `git rev-parse --local-env-vars` lists
 // them. A caller such as a git hook sets them; the vault's repository must not depend on them.
@@ -29,13 +29,15 @@ const local = [
   'GIT_REPLACE_REF_BASE', 'GIT_PREFIX', 'GIT_SHALLOW_FILE', 'GIT_COMMON_DIR',
 ];
 
-// Runs git in the vault `root`, never in a repository above it, and returns its exit status and output.
-function run(root: string, args: string[], { input, index }: { input?: string; index?: string } = {}) {
+// Runs git in the vault `root`, never in a repository above it, and returns its exit status and output. Paths are
+// literal pathspecs, except for a command that takes no pathspec magic (`literal: false`), such as check-ignore, which
+// reads its paths as names.
+function run(root: string, args: string[], { input, index, literal = true }: { input?: string; index?: string; literal?: boolean } = {}) {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const name of local) delete env[name];
   Object.assign(env, { GIT_CEILING_DIRECTORIES: dirname(root), GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
   if (index) env.GIT_INDEX_FILE = index;
-  const result = spawnSync('git', ['--literal-pathspecs', '-C', root, ...args], {
+  const result = spawnSync('git', [...(literal ? ['--literal-pathspecs'] : []), '-C', root, ...args], {
     env, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
   });
   if (result.error) throw result.error;
@@ -49,9 +51,11 @@ function git(root: string, args: string[], options?: Parameters<typeof run>[2]) 
 }
 
 // The base of the note's commit, or why the batch gets none. `root` is the vault's real path, `path` the note's path
-// in it and `text` the note as the gateway read it. A note with changes that are not in HEAD, staged or not, gets no
-// commit: the commit would carry them. So does a note that HEAD holds under another case or in a submodule.
-export function prepare(root: string, path: string, text: string): Base | { uncommitted: Uncommitted } {
+// in it and `text` the note as the gateway read it, or undefined for a note the batch creates. A note with changes that
+// are not in HEAD, staged or not, gets no commit: the commit would carry them. So does a note that HEAD holds under
+// another case or in a submodule. A new note gets one only where HEAD and the index hold nothing at its path and no
+// ignore rule matches it: a commit would carry a file the user keeps out of the repository.
+export function prepare(root: string, path: string, text: string | undefined): Base | { uncommitted: Uncommitted } {
   if (!existsSync(join(root, '.git'))) return { uncommitted: 'no-repository' };
   if (run(root, ['symbolic-ref', '-q', 'HEAD']).status !== 0) return { uncommitted: 'detached-head' };
   // Nothing staged and nothing untracked or ignored at the note's path.
@@ -59,7 +63,15 @@ export function prepare(root: string, path: string, text: string): Base | { unco
     return { uncommitted: 'note-not-clean' };
   }
   const head = git(root, ['rev-parse', '--verify', 'HEAD^{commit}']);
-  const entry = /^(100644|100755) blob ([0-9a-f]+)\t([^\0]*)\0$/.exec(run(root, ['ls-tree', '-z', head, '--', path]).stdout);
+  const listed = run(root, ['ls-tree', '-z', head, '--', path]).stdout;
+  if (text === undefined) {
+    const ignored = run(root, ['check-ignore', '-q', '--no-index', '--', path], { literal: false });
+    if (ignored.status === 0) return { uncommitted: 'note-not-clean' };
+    if (ignored.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${ignored.stderr.trim()}`);
+    if (listed !== '' || git(root, ['ls-files', '-z', '--', path]) !== '') return { uncommitted: 'note-not-clean' };
+    return { root, path, head, mode: '100644', blob: null };
+  }
+  const entry = /^(100644|100755) blob ([0-9a-f]+)\t([^\0]*)\0$/.exec(listed);
   // The text read, not the working tree as status sees it: status skips a note marked assume-unchanged or
   // skip-worktree. Git on macOS lists a name with decomposed accents composed, so names compare in NFC.
   if (!entry || entry[3].normalize('NFC') !== path.normalize('NFC') || git(root, ['hash-object', `--path=${path}`, '--stdin'], { input: text }) !== entry[2]) {
@@ -91,7 +103,7 @@ export function commit({ root, path, head, mode, blob: before }: Base, text: str
   try {
     const index = join(dir, 'index');
     git(root, ['read-tree', head], { index });
-    git(root, ['update-index', '--cacheinfo', `${mode},${blob},${path}`], { index });
+    git(root, ['update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], { index });
     const tree = git(root, ['write-tree'], { index });
     sha = git(root, ['commit-tree', tree, '-p', head, '-F', '-'], { input: message });
   } finally {
@@ -122,12 +134,15 @@ export function commit({ root, path, head, mode, blob: before }: Base, text: str
     } finally {
       closeSync(fd);
     }
-    // A user may have staged the note since `prepare`: their entry stays, and the batch gets no commit.
-    const staged = /^(\d+) ([0-9a-f]+) 0\t([^\0]*)\0$/.exec(run(root, ['ls-files', '-s', '-z', '--', path], { index: lock }).stdout);
-    if (!staged || staged[1] !== mode || staged[2] !== before || staged[3].normalize('NFC') !== path.normalize('NFC')) {
+    // A user may have staged the note since `prepare`: their entry stays, and the batch gets no commit. A new note has
+    // no entry to keep.
+    const listed = run(root, ['ls-files', '-s', '-z', '--', path], { index: lock }).stdout;
+    const staged = /^(\d+) ([0-9a-f]+) 0\t([^\0]*)\0$/.exec(listed);
+    if (before === null ? listed !== '' :
+      !staged || staged[1] !== mode || staged[2] !== before || staged[3].normalize('NFC') !== path.normalize('NFC')) {
       throw new Error(`${path} was staged while the batch was written`);
     }
-    git(root, ['update-index', '--cacheinfo', `${mode},${blob},${path}`], { index: lock });
+    git(root, ['update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], { index: lock });
     git(root, ['update-ref', '-m', message, 'HEAD', sha, head]);
   } catch (error) {
     rmSync(lock, { force: true });

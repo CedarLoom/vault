@@ -1,9 +1,12 @@
 // The record operations of the write gateway: each writes one line in its kind's shape of docs/architecture/data-model.md
-// §2 under its heading, through append, and skips a line whose twin the note holds.
-import { realpathSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
-import { Achievement, Commitment, Decision, Log, Meeting, Task } from '@second-brain/schema';
-import { type Added, append, ConflictError, type Kind, kinds, type Options, read, type Snapshot } from './gateway.ts';
+// §2 under its heading, through append, and skips a line whose twin the note holds. A derived note and the review
+// criteria of goals.md go through create and fill.
+import { existsSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { Achievement, Commitment, Decision, Goals, Log, Meeting, Task } from '@second-brain/schema';
+import {
+  type Added, append, breaksSection, ConflictError, create, fill, type Kind, kinds, type Options, read, type Snapshot,
+} from './gateway.ts';
 import { parse } from './note.ts';
 import { type Item, normalized, records } from './records.ts';
 import { rules, screen } from './screen.ts';
@@ -185,4 +188,168 @@ export async function addMeeting(home: string, snapshot: Snapshot, input: Meetin
     return (item: Item) => item.kind === 'meeting' && item.record.time === time && item.record.title === title;
   };
   return add(home, snapshot, 'meeting', { line, verify }, options);
+}
+
+// A derived note (data-model.md §1): a document rendered from records, never truth, at `path` under career/ or views/.
+// `derivedFrom` names what it was rendered from; `private` gives it mode 0600.
+export type DerivedInput = { path: string; body: string; derivedFrom: string; private?: boolean };
+
+// The top folder of the vault that a note path lands in by the real folders, or undefined when it lands outside the
+// vault: a symbolic link to career/ that points into inbox/ lands in inbox/.
+function landsIn(vault: string, path: string) {
+  const root = realpathSync(vault);
+  let dir = dirname(path);
+  while (dir !== '.' && !existsSync(join(root, dir))) dir = dirname(dir);
+  const rel = relative(root, realpathSync(join(root, dir)));
+  if (rel.startsWith('..') || isAbsolute(rel)) return undefined;
+  return rel === '' ? path.split('/')[0] : rel.split(sep)[0];
+}
+
+// `derived add`: a new note `---\nderived_from: <derivedFrom>\n---\n<body>` (create). A note there with the same bytes is
+// skipped; any other file there is a ConflictError and stays as it is.
+export async function addDerived(home: string, vault: string, input: DerivedInput, options: Options) {
+  const { path, body, derivedFrom } = input;
+  const top = /^[^/]+\/./.test(path) ? landsIn(vault, path) : undefined;
+  if (top !== 'career' && top !== 'views') throw new ShapeError(`a derived note goes into career/ or views/: ${path}`);
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9 ._/-]*[A-Za-z0-9])?$/.test(derivedFrom)) {
+    throw new ShapeError(`derived_from is a name of letters, digits, blanks and . _ / -: ${JSON.stringify(derivedFrom)}`);
+  }
+  if (/^﻿?---/.test(body)) throw new ShapeError(`${path}: its text starts with front matter of its own`);
+  const text = `---\nderived_from: ${derivedFrom}\n---\n${body}`;
+  let existing;
+  try {
+    existing = read(vault, path).text;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw new ConflictError(`${path} exists and is no note to compare: ${(error as Error).message}`);
+    }
+  }
+  if (existing !== undefined) {
+    if (existing === text) return { note: path, skipped: 'duplicate' as const };
+    throw new ConflictError(`${path} exists with other text`);
+  }
+  await create(home, vault, path, text, { ...options, private: input.private });
+  return { note: path, ...(options.dryRun && { dryRun: true as const }) };
+}
+
+export type ReviewCriteria = Goals['reviewCriteria'];
+// An item of the review criteria and where it stands: written by this call, held by goals.md with the same text, in
+// conflict with the goals.md line of the same key, or absent from review criteria goals.md already holds. `line` is
+// its line in goals.md: where it was written or the line it compares with.
+export type CriteriaItem = { label: string; state: 'written' | 'same' | 'conflict' | 'absent'; line?: number };
+
+// Renders the review criteria as the subsections of `## Review criteria` (skills/employer/SKILL.md): each item with
+// its subsection, its key within it and its lines. An empty subsection is left out.
+function criteriaItems(criteria: ReviewCriteria) {
+  const { levels, scale, reviewDates, criteria: list, sources } = criteria;
+  const items: { sub: string; key: string; label: string; lines: string[] }[] = [];
+  if (levels.current !== undefined) items.push({ sub: 'Levels', key: 'current', label: 'level Current', lines: [`Current: ${levels.current}`] });
+  if (levels.target !== undefined) items.push({ sub: 'Levels', key: 'target', label: 'level Target', lines: [`Target: ${levels.target}`] });
+  if (scale.length > 0) items.push({ sub: 'Scale', key: 'scale', label: 'scale', lines: scale.map((step) => `- ${step}`) });
+  for (const { date, text } of reviewDates) {
+    items.push({ sub: 'Review dates', key: date, label: `review date ${date}`, lines: [text === undefined ? date : `- ${date}: ${text}`] });
+  }
+  for (const { name, current, target, source } of list) {
+    if (breaksSection(name)) throw new ShapeError(`the criterion name ${name} would end or break the section`);
+    const at = (level: string | undefined, which: string, expectation: string | undefined) => {
+      if (expectation === undefined) return [];
+      if (level === undefined) throw new ShapeError(`the criterion ${name} has a ${which} expectation, but Levels has no ${which} level`);
+      return [`at ${level}: ${expectation}`];
+    };
+    const parts = [...at(levels.current, 'Current', current), ...at(levels.target, 'Target', target)];
+    const line = `- ${name}${parts.length > 0 ? `: ${parts.join('; ')}` : ''}${source === undefined ? '' : ` (source: ${source})`}`;
+    items.push({ sub: 'Criteria', key: name.toLowerCase(), label: `criterion ${name}`, lines: [line] });
+  }
+  for (const source of sources) {
+    const name = sourceName(source);
+    items.push({ sub: 'Sources', key: name.toLowerCase(), label: `source ${name}`, lines: [`- ${source}`] });
+  }
+  for (const line of items.flatMap((item) => item.lines)) {
+    if (breaksSection(line)) throw new ShapeError(`the line ${line} would end or break ## Review criteria`);
+  }
+  return items;
+}
+
+// A criterion's name on its line: up to its first colon or its source. A source's name: up to its first colon, else the
+// source without the read date the import adds.
+const criterionName = (text: string) => /^(.+?)(?::|\s+\(source:|$)/.exec(text)![1].trim();
+const sourceName = (text: string) => (/^([^:]+):/.exec(text)?.[1] ?? text.replace(/, read \d{4}-\d\d-\d\d$/, '')).trim();
+
+// The key of a line under a subsection of `## Review criteria`, as criteriaItems gives it, or undefined.
+function lineKey(sub: string, line: string) {
+  if (sub === 'Levels') return /^(current|target)\s*:/i.exec(line)?.[1].toLowerCase();
+  if (sub === 'Scale') return 'scale';
+  if (sub === 'Review dates') return /^(?:[-*] )?(\d{4}-\d\d-\d\d)\b/.exec(line)?.[1];
+  const item = /^[-*] (.+)$/.exec(line)?.[1];
+  if (item !== undefined && sub === 'Criteria') return criterionName(item).toLowerCase();
+  if (item !== undefined && sub === 'Sources') return sourceName(item).toLowerCase();
+  return undefined;
+}
+// The steps of a scale as `Below, Meets` or as one `- Below` line per step.
+const steps = (lines: string[]) => lines.flatMap((line) => line.replace(/^[-*] /, '').split(',')).map((s) => s.trim()).filter(Boolean);
+
+// The lines of the first `## Review criteria` section of goals.md and its subsections, with their line numbers: the
+// lines that are not blank, by subsection title ('' before the first).
+function heldCriteria(text: string) {
+  const note = parse(text);
+  let at = (note.front?.lines.length ?? 0) + note.lines.length;
+  const held = new Map<string, { line: number; text: string }[]>();
+  let inside = false;
+  let any = false;
+  for (const section of note.sections) {
+    const start = at;
+    at += 1 + section.lines.length;
+    if (section.level <= 2) {
+      if (inside) break;
+      inside = section.level === 2 && section.title === 'Review criteria';
+      if (!inside) continue;
+    } else if (!inside) continue;
+    else any = true;
+    const sub = section.level === 2 ? '' : section.title;
+    const lines = held.get(sub) ?? [];
+    section.lines.forEach((line, i) => {
+      if (line.trim() !== '') lines.push({ line: start + 2 + i, text: line.trim() });
+    });
+    held.set(sub, lines);
+  }
+  return { held, filled: any || [...held.values()].some((lines) => lines.length > 0) };
+}
+
+// `criteria set`: the review criteria into `## Review criteria` of goals.md, with the subsections `### Levels`,
+// `### Scale`, `### Review dates`, `### Criteria` and `### Sources`, through fill. When the section already holds lines,
+// it writes nothing and returns each item as the section holds it: the same, in conflict or absent. Criteria are never
+// merged into criteria goals.md holds.
+export async function setReviewCriteria(home: string, snapshot: Snapshot, criteria: ReviewCriteria, options: Options) {
+  if (snapshot.path !== 'goals.md') throw new ShapeError(`review criteria go into goals.md: ${snapshot.path}`);
+  const checked = Goals.shape.reviewCriteria.safeParse(criteria);
+  if (checked.error) {
+    throw new ShapeError(`review criteria ${checked.error.issues.map((issue) => [...issue.path.map(String), issue.message].join(': ')).join('; ')}`);
+  }
+  const items = criteriaItems(checked.data);
+  if (items.length === 0) return { note: snapshot.path, items: [] as CriteriaItem[] };
+  const { held, filled } = heldCriteria(snapshot.text);
+  if (filled) {
+    return {
+      note: snapshot.path,
+      items: items.map(({ sub, key, label, lines }): CriteriaItem => {
+        const own = (held.get(sub) ?? []).filter((line) => lineKey(sub, line.text) === key);
+        if (own.length === 0) return { label, state: 'absent' };
+        const same = sub === 'Scale' ? JSON.stringify(steps(own.map((line) => line.text))) === JSON.stringify(steps(lines)) :
+          own.length === 1 && own[0].text === lines[0];
+        return { label, state: same ? 'same' : 'conflict', line: own[0].line };
+      }),
+    };
+  }
+  const block: string[] = [];
+  const at = new Map<(typeof items)[number], number>();
+  for (const item of items) {
+    if (block.length === 0 || items[items.indexOf(item) - 1].sub !== item.sub) block.push(...(block.length > 0 ? [''] : []), `### ${item.sub}`);
+    at.set(item, block.length);
+    block.push(...item.lines);
+  }
+  const { line } = await fill(home, snapshot, 'Review criteria', block, options);
+  return {
+    note: snapshot.path, ...(options.dryRun && { dryRun: true as const }),
+    items: items.map((item): CriteriaItem => ({ label: item.label, state: 'written', line: line + at.get(item)! })),
+  };
 }

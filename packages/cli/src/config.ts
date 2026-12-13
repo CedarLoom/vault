@@ -1,5 +1,6 @@
 // The config folder ($SECOND_BRAIN_HOME) and the vault its config.json names, for the commands of `sb`.
-import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { Config } from '@second-brain/schema';
@@ -36,4 +37,48 @@ export function configuredVault() {
     throw new Error(`${file}: the vault must be a folder of its own, not your home folder or one above it: ${raw}`);
   }
   return vault;
+}
+
+// Rewrites $SECOND_BRAIN_HOME/config.json with `change` applied to its keys as stored; the other keys keep their values.
+// `backup` names a file of the config folder that first takes the config's bytes, created only where no file is, with
+// the config's mode. The config is written through its real path, so a symlinked config stays a symlink, by a temporary
+// file of its mode and a rename, after a check that it did not change since it was read. The changed config must pass
+// the schema.
+export function updateConfig(change: (data: Record<string, unknown>) => void, backup: string) {
+  const file = realpathSync(join(configHome(), 'config.json'));
+  // One descriptor gives the stat and the bytes, so both describe the same file.
+  const fd = openSync(file, 'r');
+  let before, raw;
+  try {
+    before = fstatSync(fd);
+    raw = readFileSync(fd, 'utf8');
+  } finally {
+    closeSync(fd);
+  }
+  const data = JSON.parse(raw);
+  change(data);
+  const checked = Config.safeParse(data);
+  if (!checked.success) throw new Error(`${file}: ${issueText('', checked.error.issues[0])}`);
+  const mode = before.mode & 0o777;
+  try {
+    writeFileSync(join(configHome(), backup), raw, { flag: 'wx', mode });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${join(configHome(), backup)} exists: move it away first`);
+    throw error;
+  }
+  const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(data, null, 2)}\n`, { flag: 'wx', mode });
+    const now = lstatSync(file);
+    if (now.ino !== before.ino || now.size !== before.size || now.mtimeMs !== before.mtimeMs) {
+      throw new Error(`${file} changed while it was written; run the command again`);
+    }
+    renameSync(temp, file);
+  } catch (error) {
+    // The config stayed as it was, so its backup goes: a backup left behind would refuse the next run.
+    rmSync(join(configHome(), backup), { force: true });
+    throw error;
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }

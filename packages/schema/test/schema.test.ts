@@ -76,6 +76,12 @@ test('config today: the config vault.mjs init writes validates', () => {
   }
 });
 
+test('config reminders: review takes true or false only', () => {
+  expect(Config.safeParse({ vault: '~/brain', reminders: { review: false } }).success).toBe(true);
+  expect(Config.safeParse({ vault: '~/brain', reminders: { review: 'no' } }).success).toBe(false);
+  expect(Config.safeParse({ vault: '~/brain', reminders: false }).success).toBe(false);
+});
+
 // The praise and ask lines of data-model.md's line records table, as records. Its win line is the achievement of the
 // data-model examples above.
 test.each([

@@ -1,12 +1,14 @@
 // The write gateway: appends agent lines to a vault note under the vault lock, refuses a note that changed after the
-// caller read it, and gives each new line a block id. Every other line of the note stays byte for byte. Each batch
-// commits to the vault's git repository, appends one audit line in the config folder and emits one event per line. A
-// batch whose new text breaks a rule of the screen (screen.ts) writes nothing to the vault: its refusal gets an audit
-// line and a `rule.blocked` event that name the rule, never the text.
-import { randomBytes, randomInt } from 'node:crypto';
+// caller read it, and gives each new line a block id. Every other line of the note stays byte for byte. It also creates
+// a note at a path no file holds (create), and fills an empty section of a note (fill). Each batch commits to the
+// vault's git repository and appends one audit line in the config folder; an append emits one event per line. A batch
+// whose new text breaks a rule of the screen (screen.ts) writes nothing to the vault: its refusal gets an audit line and
+// a `rule.blocked` event that name the rule, never the text.
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import {
   accessSync, type BigIntStats, closeSync, constants, fchmodSync, fstatSync, fsyncSync, ftruncateSync, linkSync, lstatSync,
-  openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync,
+  mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync,
+  writeFileSync, writeSync,
 } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -41,6 +43,8 @@ export type VaultEvent =
 // The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit, the audit line and the events.
 // `dryRun` runs every check of the batch and returns its lines without writing anything (append).
 export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean };
+// The kinds of batch: lines added under their headings, a new note, or an empty section filled.
+type Op = 'append' | 'create' | 'fill';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
 type Stat = { dev: bigint; ino: bigint; mode: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 // A note as read: `path` is relative to `vault`, with `/` between its parts.
@@ -76,18 +80,47 @@ const same = (a: Stat, b: Stat) =>
   a.ctimeNs === b.ctimeNs;
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
-// The absolute path of a note: a relative `.md` path without a hidden, empty, `.` or `..` part, in a folder whose real
-// path lies inside the vault's.
-function locate(vault: string, path: string) {
+// The parts of a note path: a relative `.md` path without a hidden, empty, `.` or `..` part, in a vault given by its
+// absolute path.
+function noteParts(vault: string, path: string) {
   if (!isAbsolute(vault)) throw new Error(`the vault must be an absolute path: ${vault}`);
   const parts = path.split('/');
   if (!path.endsWith('.md') || /[\\\0]/.test(path) || parts.some((part) => part === '' || part.startsWith('.'))) {
     throw new Error(`not a note path inside the vault: ${path}`);
   }
+  return parts;
+}
+
+// The absolute path of a note, by noteParts, in a folder whose real path lies inside the vault's.
+function locate(vault: string, path: string) {
+  noteParts(vault, path);
   const root = realpathSync(vault);
   const folder = realpathSync(join(root, dirname(path)));
   if (folder !== root && !folder.startsWith(root + sep)) throw new Error(`${path} lies outside the vault`);
   return join(folder, basename(path));
+}
+
+// Where a new note goes: the vault's real path, the real path of the deepest folder of the note's path that exists, the
+// folders below it that do not, and the file name, by noteParts. Each folder that exists must have its real path inside
+// the vault's. A folder is taken by its name on disk, so on a file system that ignores case, `career/` that is
+// `Career/` on disk lands in the repository as `Career/`, not as a second folder.
+function locateNew(vault: string, path: string) {
+  const parts = noteParts(vault, path);
+  const root = realpathSync(vault);
+  let folder = root;
+  const missing = [];
+  for (const part of parts.slice(0, -1)) {
+    if (missing.length === 0 && lstatSync(join(folder, part), { throwIfNoEntry: false }) !== undefined) {
+      const names = readdirSync(folder);
+      const fold = (name: string) => name.normalize('NFC').toLowerCase();
+      const onDisk = names.find((name) => name.normalize('NFC') === part.normalize('NFC')) ??
+        names.find((name) => fold(name) === fold(part)) ?? part;
+      folder = realpathSync(join(folder, onDisk));
+      if (folder !== root && !folder.startsWith(root + sep)) throw new Error(`${path} lies outside the vault`);
+      if (!lstatSync(folder).isDirectory()) throw new Error(`${path}: ${relative(root, folder)} is not a folder`);
+    } else missing.push(part);
+  }
+  return { root, folder, missing, name: parts.at(-1)! };
 }
 
 // The note's text and stat. A symlink or a second hard link is refused: the write replaces the file by a rename, which
@@ -373,19 +406,24 @@ function writeAudit(fd: number, size: number, text: string) {
   }
 }
 
-// The audit record of a batch: its client, ids and commit, never a note's text or path, as a path can name a person.
-type AuditRecord = { at: string; client: string; op: 'append'; ids: string[]; commit: string | null; uncommitted?: Uncommitted };
+// The audit record of a batch: its client, op, the ids of an append and its commit, never a note's text or path, as a
+// path can name a person.
+type Batch = { at: string; client: string } & ({ op: 'append'; ids: string[] } | { op: 'create' | 'fill' });
+type AuditRecord = Batch & { commit: string | null; uncommitted?: Uncommitted };
 // The audit record of a batch the screen refused: the rule it broke, and no ids, as the batch wrote nothing.
-type BlockedRecord = { at: string; client: string; op: 'append'; blocked: string };
-// The audit journal `audit.pending` in the config folder holds the record of the batch in flight, with no more than
-// the record holds. Pending: written before the note write, with the branch head the commit builds on, or why the
-// batch gets no commit. Complete: the whole record, written when its audit line failed.
-type Pending = Omit<AuditRecord, 'commit' | 'uncommitted'> & { head: string | null; uncommitted?: Uncommitted };
+type BlockedRecord = { at: string; client: string; op: Op; blocked: string };
+// The audit journal `audit.pending` in the config folder holds the record of the batch in flight. Pending: written
+// before the note write, with the branch head the commit builds on, or why the batch gets no commit; a create or fill
+// adds `written`, the SHA-256 of the note's path in the vault, a NUL and its bytes after the write: the only sign of its
+// write without block ids, bound to its path without naming it.
+// Complete: the whole record, written when its audit line failed.
+type Pending = Batch & { head: string | null; uncommitted?: Uncommitted; written?: string };
 type Journal = { pending: Pending } | { record: AuditRecord };
 
 const journalFile = (home: string) => join(home, 'audit.pending');
 // The start of the commit subject of a batch; the note's path follows it.
-const subject = (client: string, ids: string[]) => `${client}: add ${ids.join(' ')} to `;
+const subject = (batch: Batch) => batch.op === 'append' ? `${batch.client}: add ${batch.ids.join(' ')} to ` : `${batch.client}: ${batch.op} `;
+const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 // Writes the journal whole: a synced temporary file renamed over it, then the config folder synced, so the journal is
 // on disk before the note write that follows.
@@ -412,13 +450,21 @@ function writeJournal(home: string, journal: Journal) {
   }
 }
 
-const reasons: readonly Uncommitted[] = ['no-repository', 'detached-head', 'note-not-clean', 'commit-failed'];
+const reasons: readonly Uncommitted[] = ['no-repository', 'detached-head', 'note-not-clean', 'commit-failed', 'private'];
 const isIds = (ids: unknown): ids is string[] =>
   Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === 'string' && /^[a-z][0-9a-z]{6}$/.test(id));
 const isBatch = (value: Record<string, unknown>) =>
   typeof value.at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value.at) && typeof value.client === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value.client) &&
-  value.op === 'append' && isIds(value.ids) &&
+  (value.op === 'append' ? isIds(value.ids) : (value.op === 'create' || value.op === 'fill') && value.ids === undefined) &&
   (value.uncommitted === undefined || reasons.includes(value.uncommitted as Uncommitted));
+// The known fields of a batch, so nothing else reaches the log.
+const batchOf = (value: Record<string, unknown>): Batch => {
+  const { at, client } = value as { at: string; client: string };
+  return value.op === 'append' ? { at, client, op: 'append', ids: value.ids as string[] } : { at, client, op: value.op as 'create' | 'fill' };
+};
+// A pending create or fill holds the hash of its write; an append holds none.
+const isWritten = (value: Record<string, unknown>) =>
+  value.op === 'append' ? value.written === undefined : typeof value.written === 'string' && /^[0-9a-f]{64}$/.test(value.written);
 const isSha = (value: unknown): value is string => typeof value === 'string' && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 
 // The journal a batch left behind, or undefined when there is none. A journal that is not a regular file or not of
@@ -447,24 +493,27 @@ function readJournal(home: string): Journal | undefined {
   } catch {}
   const { pending: p, record: r } = journal ?? {};
   // Rebuilt from the known fields, so nothing else reaches the log.
-  if (p && isBatch(p) && (p.head === null ? p.uncommitted !== undefined : isSha(p.head) && p.uncommitted === undefined)) {
-    return { pending: { at: p.at, client: p.client, op: 'append', ids: p.ids, head: p.head, ...(p.uncommitted && { uncommitted: p.uncommitted }) } };
+  if (p && isBatch(p) && isWritten(p) && (p.head === null ? p.uncommitted !== undefined : isSha(p.head) && p.uncommitted === undefined)) {
+    return { pending: { ...batchOf(p), head: p.head, ...(p.uncommitted && { uncommitted: p.uncommitted }), ...(p.written && { written: p.written }) } };
   }
-  if (r && isBatch(r) && (r.commit === null ? r.uncommitted !== undefined : isSha(r.commit) && r.uncommitted === undefined)) {
-    return { record: { at: r.at, client: r.client, op: 'append', ids: r.ids, commit: r.commit, ...(r.uncommitted && { uncommitted: r.uncommitted }) } };
+  if (r && isBatch(r) && r.written === undefined && (r.commit === null ? r.uncommitted !== undefined : isSha(r.commit) && r.uncommitted === undefined)) {
+    return { record: { ...batchOf(r), commit: r.commit, ...(r.uncommitted && { uncommitted: r.uncommitted }) } };
   }
   // Its content stays out of the error, which a client may pass on.
   throw new Error(`the audit journal ${file} is not a journal; ` +
     'check it, append its record to audit.jsonl if it holds one, then remove it');
 }
 
-// Where the log holds a record of these ids: 'line' on a whole line, 'unterminated' on a last line that is a whole
-// record without its newline, as a crash during its append can leave it, else undefined. A torn line never counts.
-function logged(home: string, ids: string[]) {
-  const key = JSON.stringify(ids);
+// Where the log holds a record of the batch: 'line' on a whole line, 'unterminated' on a last line that is a whole
+// record without its newline, as a crash during its append can leave it, else undefined. A torn line never counts. An
+// append is found by its ids; a create or fill, which has none, by its time, client and op.
+function logged(home: string, batch: Batch) {
+  const key = (record: Record<string, unknown>) =>
+    batch.op === 'append' ? JSON.stringify(record.ids) : JSON.stringify([record.at, record.client, record.op, record.ids]);
+  const want = key(batch);
   const holds = (line: string) => {
     try {
-      return JSON.stringify(JSON.parse(line).ids) === key;
+      return key(JSON.parse(line)) === want;
     } catch {
       return false;
     }
@@ -485,29 +534,33 @@ function recover(home: string, root: string, log: number) {
   const file = journalFile(home);
   const batch = 'record' in journal ? journal.record : journal.pending;
   // A crash between the synced audit line and the removal leaves a journal the log already holds.
-  const found = logged(home, batch.ids);
+  const found = logged(home, batch);
   if (found === 'unterminated') writeAudit(log, fstatSync(log).size, '\n');
   else if (!found) appendAudit(log, 'record' in journal ? journal.record : complete(file, root, journal.pending));
   unlinkSync(file);
 }
 
 // The record of a pending batch: with its commit, found by its subject after its head, or without a commit when a
-// note holds one of its block ids. Else an error that names the journal: the batch's note write is unknown.
-function complete(file: string, root: string, { head, uncommitted, ...batch }: Pending): AuditRecord {
-  const fix = 'check it, append its record to audit.jsonl if a note holds its block ids, then remove it';
+// note holds one of its block ids or, for a create or fill, a Markdown file has the bytes of its write. Else an error
+// that names the journal: the batch's note write is unknown.
+function complete(file: string, root: string, { head, uncommitted, written, ...batch }: Pending): AuditRecord {
+  const sign = batch.op === 'append' ? 'its block ids' : 'the bytes of its write';
+  const fix = `check it, append its record to audit.jsonl if a note holds ${sign}, then remove it`;
   let found;
   try {
-    const sha = head === null ? undefined : findCommit(root, head, subject(batch.client, batch.ids));
+    const sha = head === null ? undefined : findCommit(root, head, subject(batch));
     if (sha) return { ...batch, commit: sha };
-    const ids = new RegExp(` \\^(${batch.ids.join('|')})[ \\t]*\\r?$`, 'm');
-    found = markdown(root).some((path) => ids.test(readFileSync(join(root, path), 'utf8')));
+    if (batch.op === 'append') {
+      const ids = new RegExp(` \\^(${batch.ids.join('|')})[ \\t]*\\r?$`, 'm');
+      found = markdown(root).some((path) => ids.test(readFileSync(join(root, path), 'utf8')));
+    } else found = markdown(root).some((path) => sha256(Buffer.concat([Buffer.from(`${path}\0`), readFileSync(join(root, path))])) === written);
   } catch (error) {
     throw new Error(`the audit journal ${file} cannot be completed: ${(error as Error).message}; ${fix}`, { cause: error });
   }
   if (found) return { ...batch, commit: null, uncommitted: uncommitted ?? 'commit-failed' };
   throw new Error(`the audit journal ${file} holds a batch whose note write is unknown: ` +
     `${JSON.stringify({ ...batch, head, ...(uncommitted && { uncommitted }) })}. No commit after its head and no note ` +
-    'holds its block ids. If a note held them, append its record with "commit" set to the commit that holds them, or ' +
+    `holds ${sign}. If a note held them, append its record with "commit" set to the commit that holds them, or ` +
     'to null, to audit.jsonl; then remove the journal');
 }
 
@@ -520,7 +573,7 @@ function markdown(root: string) {
 // Records a batch the screen refused, by an audit line under the vault lock and a `rule.blocked` event after it, and
 // throws its RuleError. A failure of the lock, the audit line or the event joins the error's message.
 async function refuse(
-  home: string, { rule, reason }: { rule: string; reason: string }, client: string, wait: number,
+  home: string, { rule, reason }: { rule: string; reason: string }, client: string, op: Op, wait: number,
   onEvent: Options['onEvent'],
 ): Promise<never> {
   const at = new Date().toISOString();
@@ -530,7 +583,7 @@ async function refuse(
     try {
       const log = openAudit(home);
       try {
-        appendAudit(log, { at, client, op: 'append', blocked: rule });
+        appendAudit(log, { at, client, op, blocked: rule });
       } finally {
         closeSync(log);
       }
@@ -548,10 +601,9 @@ async function refuse(
   throw new RuleError(rule, failures.length === 0 ? reason : `${reason}, but ${failures.join('; ')}`);
 }
 
-// The note as read now, which must still be the snapshot, with the additions inserted. Throws ConflictError when the
-// note changed after the snapshot was read, and an error for a note the lines cannot go into or, for a write, a
-// read-only one.
-function inserted(file: string, snapshot: Snapshot, items: Addition[], write: boolean) {
+// The note as read now, which must still be the snapshot. Throws ConflictError when the note changed after the
+// snapshot was read, and for a write an error for a read-only note.
+function current(file: string, snapshot: Snapshot, write: boolean) {
   const note = snapshot.path;
   const now = load(file, note);
   if (!same(now.stat, snapshot.stat) || now.text !== snapshot.text) {
@@ -563,58 +615,55 @@ function inserted(file: string, snapshot: Snapshot, items: Addition[], write: bo
   } catch {
     throw new Error(`${note} is read-only`);
   }
-  return { now, ...insert(now.text, note, items) };
+  return now;
 }
 
-// Appends the lines to the note of the snapshot, each under its kind's heading with a new block id, and returns them.
-// `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock, the audit log and its journal. Inside
-// the lock, a journal an earlier batch left behind is completed first (recover). The batch's record goes to the
-// journal before the note write; the batch is committed to the vault's git repository when the note was clean there
-// (git.ts), one audit line records it and the journal goes. After the lock, `onEvent` gets one `item.added` per line;
-// its error propagates, inside the error below when there is one. Throws RuleError, and writes nothing to the vault,
-// when a line breaks a rule of the screen (refuse); ConflictError, and writes nothing, when the note changed after the
-// snapshot was read; LockError when the lock stays held for `wait` ms; an error, and writes nothing, when a journal
-// left behind cannot be completed; an error that names the written ids when their commit, their git index entry or
-// their audit line failed, after their events. A dry run runs the checks of the lines and the note without the lock and
-// returns the lines with block ids they would get. It checks no write access (lock, audit log, a read-only note) and
-// writes no note, journal, audit line, commit or event; a line the screen refuses throws its RuleError without them.
-export async function append(
-  home: string, snapshot: Snapshot, additions: Addition[], { client, wait = WAIT_MS, onEvent, dryRun }: Options,
+// The change of a batch, checked against the note as it is: the note's path in the repository, through the real
+// folders as git does not follow a symbolic link; its text before, undefined for a new note, and after; the lines it
+// adds; `put`, the write itself, which runs after the journal; and `keep`, why the batch gets no commit when that is
+// known before git is asked.
+type Step = { path: string; before: string | undefined; text: string; added: Added[]; put: () => void; keep?: Uncommitted };
+
+// Runs a batch on the note `note` of the vault. `texts` are the new lines the screen reads; `validate` throws for a
+// change the gateway refuses by its shape; `step(write)` checks the note and returns the change. Inside the lock, a
+// journal an earlier batch left behind is completed first (recover). The batch's record goes to the journal before the
+// write; the batch is committed to the vault's git repository when the note was clean there (git.ts), one audit line
+// records it and the journal goes. After the lock, `onEvent` gets the events `eventsOf` gives; its error propagates,
+// inside the error below when there is one. Throws RuleError, and writes nothing to the vault, when a line breaks a rule
+// of the screen (refuse); ConflictError, and writes nothing, when the note changed after it was read or, for a create,
+// exists; LockError when the lock stays held for `wait` ms; an error, and writes nothing, when a journal left behind
+// cannot be completed; an error that names the note when its commit, its git index entry or its audit line failed,
+// after its events. A dry run runs the checks of the lines and the note without the lock and returns the step's lines.
+// It checks no write access (lock, audit log, a read-only note) and writes no note, folder, journal, audit line, commit
+// or event; a line the screen refuses throws its RuleError without them.
+async function batch(
+  home: string, vault: string, note: string, op: Op, texts: string[], { client, wait = WAIT_MS, onEvent, dryRun }: Options,
+  validate: () => void, step: (write: boolean) => Step, eventsOf: (added: Added[], at: string) => VaultEvent[],
 ) {
-  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(client)) {
-    throw new Error(`a client is a name of lowercase letters, digits and dashes: ${JSON.stringify(client)}`);
-  }
-  // Copies: a later change to the caller's objects, such as by a listener, changes neither the lines nor the events.
-  const items = additions.map(({ kind, text }): Addition => ({ kind, text }));
-  const note = snapshot.path;
-  if (items.length === 0) return [];
-  const file = locate(snapshot.vault, note);
-  const root = realpathSync(snapshot.vault);
+  const root = realpathSync(vault);
   const config = realpathSync(home);
   if (config === root || config.startsWith(root + sep)) throw new Error(`the config folder ${home} lies inside the vault`);
   // Before the validation, whose errors quote the text.
-  const blocked = screen(rules(root), items.map((item) => item.text));
+  const blocked = screen(rules(root), texts);
   if (blocked && dryRun) throw new RuleError(blocked.rule, blocked.reason);
-  if (blocked) return refuse(home, blocked, client, wait, onEvent);
-  for (const item of items) validate(item);
-  if (dryRun) return inserted(file, snapshot, items, false).added;
+  if (blocked) return refuse(home, blocked, client, op, wait, onEvent);
+  validate();
+  if (dryRun) return step(false).added;
   const release = await lock(home, wait);
   let result;
   try {
-    const { now, text, added } = inserted(file, snapshot, items, true);
-    // The note's path in the repository: through the real folders, as git does not follow a symbolic link.
-    const path = relative(root, file).split(sep).join('/');
+    const { path, before, text, added, put, keep } = step(true);
     // Before the write, so an error of the audit log, of its journal or of git writes nothing.
     const log = openAudit(home);
     try {
       recover(home, root, log);
-      const base = prepare(root, path, now.text);
-      const ids = added.map((entry) => entry.id);
+      const base = keep ? { uncommitted: keep } : prepare(root, path, before);
       const at = new Date().toISOString();
-      const batch = { at, client, op: 'append' as const, ids };
+      const record: Batch = op === 'append' ? { at, client, op, ids: added.map((entry) => entry.id) } : { at, client, op };
+      const written = op === 'append' ? {} : { written: sha256(`${path}\0${text}`) };
       try {
-        writeJournal(home, { pending: { ...batch, ...('uncommitted' in base ? { head: null, uncommitted: base.uncommitted } : { head: base.head }) } });
-        replace(file, note, text, now.stat);
+        writeJournal(home, { pending: { ...record, ...('uncommitted' in base ? { head: null, uncommitted: base.uncommitted } : { head: base.head }), ...written } });
+        put();
       } catch (error) {
         // The note stays as it was, so its batch needs no audit line, and a journal left for it would refuse every
         // later write. The caller gets the write's error, such as a ConflictError.
@@ -633,7 +682,7 @@ export async function append(
         uncommitted = base.uncommitted;
       } else {
         try {
-          sha = commit(base, text, `${subject(client, ids)}${path}`);
+          sha = commit(base, text, `${subject(record)}${path}`);
         } catch (error) {
           if (error instanceof IndexError) {
             sha = error.sha;
@@ -644,16 +693,16 @@ export async function append(
           }
         }
       }
-      const record: AuditRecord = { ...batch, commit: sha, ...(uncommitted && { uncommitted }) };
+      const audit: AuditRecord = { ...record, commit: sha, ...(uncommitted && { uncommitted }) };
       let logged = false;
       try {
-        appendAudit(log, record);
+        appendAudit(log, audit);
         logged = true;
       } catch (error) {
         // The next write appends the record from the journal.
-        const missing = `without its audit line ${JSON.stringify(record)}`;
+        const missing = `without its audit line ${JSON.stringify(audit)}`;
         try {
-          writeJournal(home, { record });
+          writeJournal(home, { record: audit });
           failures.push({ error: error as Error, what: `${missing}, which ${journalFile(home)} keeps for the next write` });
         } catch (journalError) {
           failures.push({ error: error as Error, what: missing });
@@ -667,15 +716,14 @@ export async function append(
           failures.push({ error: error as Error, what: `the audit journal ${journalFile(home)} stayed` });
         }
       }
-      const events = added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: items[i].kind, note, client, at }));
-      result = { added, ids, events, failures };
+      result = { added, events: eventsOf(added, at), failures };
     } finally {
       closeSync(log);
     }
   } finally {
     release();
   }
-  const { added, ids, events, failures } = result;
+  const { added, events, failures } = result;
   try {
     for (const event of events) onEvent?.(event);
   } catch (error) {
@@ -688,7 +736,166 @@ export async function append(
   }
   if (failures.length > 0) {
     const what = failures.map(({ error, what }) => `${what}: ${error.message}`).join('; ');
-    throw new Error(`${note}: ${ids.join(' ')} were written but ${what}`, { cause: failures[0].error });
+    const done = op === 'append' ? `${added.map((entry) => entry.id).join(' ')} were written` : `the ${op} was written`;
+    throw new Error(`${note}: ${done} but ${what}`, { cause: failures[0].error });
   }
   return added;
+}
+
+const checkClient = (client: string) => {
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(client)) {
+    throw new Error(`a client is a name of lowercase letters, digits and dashes: ${JSON.stringify(client)}`);
+  }
+};
+
+// Appends the lines to the note of the snapshot, each under its kind's heading with a new block id, and returns them.
+// `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock, the audit log and its journal. One
+// `item.added` event per line follows the batch. The rest is the batch's (batch).
+export async function append(home: string, snapshot: Snapshot, additions: Addition[], options: Options) {
+  checkClient(options.client);
+  // Copies: a later change to the caller's objects, such as by a listener, changes neither the lines nor the events.
+  const items = additions.map(({ kind, text }): Addition => ({ kind, text }));
+  const note = snapshot.path;
+  if (items.length === 0) return [];
+  const file = locate(snapshot.vault, note);
+  return batch(home, snapshot.vault, note, 'append', items.map((item) => item.text), options,
+    () => items.forEach(validate),
+    (write) => {
+      const now = current(file, snapshot, write);
+      const { text, added } = insert(now.text, note, items);
+      const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
+      return { path, before: now.text, text, added, put: () => replace(file, note, text, now.stat) };
+    },
+    (added, at) => added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: items[i].kind, note, client: options.client, at })));
+}
+
+// The lines of a text that the screen reads, and its check: one line of well-formed text each.
+const textLines = (text: string) => text.split(/\r?\n/);
+function wellFormed(what: string, text: string) {
+  // A lone surrogate would reach the note as U+FFFD, unlike the text written.
+  if (!text.isWellFormed()) throw new Error(`${what} holds a lone surrogate`);
+}
+
+// Creates the note `path` of the vault with `text`, where no file is: the folders of its path that do not exist are
+// made, each inside the vault, and the file appears by an exclusive create, so no file is ever replaced. Its mode is
+// 0600 when `private`, else 0644. A private note gets no commit (`uncommitted: private`): git stores its objects
+// readable by others whatever the file's mode. The rest is the batch's (batch); a create emits no event.
+export async function create(home: string, vault: string, path: string, text: string, options: Options & { private?: boolean }) {
+  checkClient(options.client);
+  locateNew(vault, path);
+  const mode = options.private ? 0o600 : 0o644;
+  await batch(home, vault, path, 'create', textLines(text), options, () => wellFormed(path, text), () => {
+    const { root, folder, missing, name } = locateNew(vault, path);
+    const file = join(folder, ...missing, name);
+    if (lstatSync(file, { throwIfNoEntry: false }) !== undefined) throw new ConflictError(`${path} exists`);
+    const put = () => {
+      const made: string[] = [];
+      let fd: number | undefined;
+      try {
+        for (const part of missing) {
+          const dir = join(made.at(-1) ?? folder, part);
+          // Fails on a folder another process made meanwhile, which could be a symbolic link.
+          mkdirSync(dir, 0o755);
+          made.push(dir);
+        }
+        fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+        try {
+          fchmodSync(fd, mode);
+          writeFileSync(fd, text);
+          fsyncSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+      } catch (error) {
+        // Only what this write made: its file and its folders.
+        if (fd !== undefined) rmSync(file, { force: true });
+        for (const dir of made.reverse()) {
+          try {
+            rmdirSync(dir);
+          } catch {}
+        }
+        if (code(error) === 'EEXIST') throw new ConflictError(`${path} or a folder of its path appeared while it was written`);
+        throw error;
+      }
+    };
+    return {
+      path: relative(root, file).split(sep).join('/'), before: undefined, text, added: [], put,
+      ...(options.private && { keep: 'private' as const }),
+    };
+  }, () => []);
+}
+
+// A line a filled section may hold: no heading of level 1 or 2, which would end the section; no fence, which could
+// run past it; no setext underline or thematic break, which would turn the line above into a heading or end a list.
+export const breaksSection = (line: string) =>
+  /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line) || /^ {0,3}(`{3,}|~{3,})/.test(line) || /^ {0,3}([-=*_])(?:[ \t]*\1)*[ \t]*$/.test(line);
+
+// The note's text with the lines under its level-2 heading `## <heading>`, after the heading's first blank line, or with
+// the heading and the lines at its end when it has no such heading; and the 1-based line number of the first line.
+// Throws ConflictError when a section of that heading holds a line that is not blank or a subsection.
+function filled(text: string, path: string, heading: string, block: string[]) {
+  const lines: string[] = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const eol = /\r?\n/.exec(text)?.[0] ?? '\n';
+  const note = parse(text);
+  if (note.front && 'error' in note.front) throw new Error(`${path}: its front matter is broken: ${note.front.error}`);
+  let at = (note.front?.lines.length ?? 0) + note.lines.length;
+  const sections = note.sections.map((section) => {
+    const start = at;
+    at += 1 + section.lines.length;
+    return { ...section, start };
+  });
+  const own = sections.flatMap((section, i) => (section.level === 2 && section.title === heading ? [i] : []));
+  if (own.some((i) => sections[i].lines.some((line) => !blank(line)) || (sections[i + 1]?.level ?? 0) > 2)) {
+    throw new ConflictError(`${path}: ## ${heading} already holds lines`);
+  }
+  let pos;
+  let chunk;
+  const body = block.map((line) => line + eol);
+  if (own.length === 0) {
+    pos = lines.length;
+    chunk = [...(pos > 0 && !blank(lines[pos - 1]) ? [eol] : []), `## ${heading}${eol}`, eol, ...body];
+  } else {
+    const section = sections[own[0]];
+    pos = section.start + 1;
+    // After the heading's first blank line, or a blank line of its own.
+    const gap = section.lines.length > 0 ? (pos++, []) : [eol];
+    chunk = [...gap, ...body, ...(pos < lines.length && !blank(lines[pos]) ? [eol] : [])];
+  }
+  // A code block that never closes runs past every heading, so a line after the last heading would be code.
+  if (note.fence && sections.every((section) => section.start < pos)) {
+    throw new Error(`${path} ends inside a code block that never closes: close it first`);
+  }
+  // A last line without a line ending gets one before a line follows it.
+  if (pos === lines.length && pos > 0 && !lines[pos - 1].endsWith('\n')) lines[pos - 1] += eol;
+  const first = pos + chunk.indexOf(body[0]) + 1;
+  return { text: [...lines.slice(0, pos), ...chunk, ...lines.slice(pos)].join(''), line: first };
+}
+
+// Fills the empty section `## <heading>` of the snapshot's note with the lines, which may hold headings of level 3 to 6
+// and blank lines, and returns the line number of the first. A note without the heading gets it at its end. Every other
+// line of the note stays byte for byte. Throws ConflictError, and writes nothing, when the section holds a line. The
+// rest is the batch's (batch); a fill emits no event.
+export async function fill(home: string, snapshot: Snapshot, heading: string, block: string[], options: Options) {
+  checkClient(options.client);
+  const note = snapshot.path;
+  const file = locate(snapshot.vault, note);
+  let line = 0;
+  await batch(home, snapshot.vault, note, 'fill', block, options, () => {
+    if (!/^[^\s#](?:[^\r\n#]*[^\s#])?$/.test(heading)) throw new Error(`not a heading: ${JSON.stringify(heading)}`);
+    if (block.length === 0 || blank(block[0]) || blank(block.at(-1)!)) {
+      throw new Error('a filled section starts and ends with a line that is not blank');
+    }
+    for (const text of block) {
+      if (/[\r\n]/.test(text)) throw new Error(`a line of ## ${heading} holds a line break: ${JSON.stringify(text)}`);
+      wellFormed(`a line of ## ${heading}`, text);
+      if (breaksSection(text)) throw new Error(`a line of ## ${heading} would end or break the section: ${text}`);
+    }
+  }, (write) => {
+    const now = current(file, snapshot, write);
+    const result = filled(now.text, note, heading, block);
+    line = result.line;
+    const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
+    return { path, before: now.text, text: result.text, added: [], put: () => replace(file, note, result.text, now.stat) };
+  }, () => []);
+  return { line };
 }
