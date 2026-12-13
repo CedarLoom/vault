@@ -246,6 +246,20 @@ test('event sync: a gateway write shows in the index through its event, without 
   ].sort((a, b) => (a.id < b.id ? -1 : 1)));
 });
 
+test('event sync: a batch the rules screen refuses leaves the index unchanged', async () => {
+  const source = vault({
+    'rules.md': '# Rules\n\n## Your rules\n\n### Pay\n\nSkip line: salary\n',
+    'projects/shop.md': '## Tasks\n\n- [ ] Order boxes (source: chat) ^t1abc\n',
+  });
+  const home = folder();
+  rebuild(source, home);
+  const error = await append(home, readNote(source, 'projects/shop.md'),
+    [{ kind: 'task', text: '- [ ] Ask about the salary (source: chat)' }],
+    { client: 'cli', onEvent: (event) => apply(source, home, event) }).then(() => undefined, (error: Error) => error);
+  expect(error?.message).toBe('refused by the rule "Pay" in rules.md');
+  expect(rows(read(home), 'SELECT id, note FROM items')).toEqual([{ id: 't1abc', note: 'projects/shop.md' }]);
+});
+
 // A path through a symbolic link to a folder of the vault, and on a case-insensitive volume a path in another case: the
 // gateway writes the note there and names it so in its event.
 const otherCase = (() => {
