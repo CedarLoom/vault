@@ -1,0 +1,134 @@
+// The batch commit of the write gateway: commits the text it wrote to one note, and nothing else, into the vault's own
+// git repository. It never creates a repository and never changes another path of the user's index.
+import { spawnSync } from 'node:child_process';
+import {
+  closeSync, existsSync, fstatSync, futimesSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+
+// Why a batch has no commit.
+export type Uncommitted = 'no-repository' | 'detached-head' | 'note-not-clean' | 'commit-failed';
+// The branch moved to `sha`, but the user's index kept the note before the batch, so it stages the batch's removal.
+export class IndexError extends Error {
+  name = 'IndexError';
+  sha: string;
+  constructor(message: string, sha: string, options?: ErrorOptions) {
+    super(message, options);
+    this.sha = sha;
+  }
+}
+// A note that can take the batch's commit: the branch head and the note's mode and blob in it.
+export type Base = { root: string; path: string; head: string; mode: string; blob: string };
+
+// Variables that point git at another repository, index or object store, as `git rev-parse --local-env-vars` lists
+// them. A caller such as a git hook sets them; the vault's repository must not depend on them.
+const local = [
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_OBJECT_DIRECTORY',
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_GRAFT_FILE', 'GIT_INDEX_FILE', 'GIT_NO_REPLACE_OBJECTS',
+  'GIT_REPLACE_REF_BASE', 'GIT_PREFIX', 'GIT_SHALLOW_FILE', 'GIT_COMMON_DIR',
+];
+
+// Runs git in the vault `root`, never in a repository above it, and returns its exit status and output.
+function run(root: string, args: string[], { input, index }: { input?: string; index?: string } = {}) {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const name of local) delete env[name];
+  Object.assign(env, { GIT_CEILING_DIRECTORIES: dirname(root), GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
+  if (index) env.GIT_INDEX_FILE = index;
+  const result = spawnSync('git', ['--literal-pathspecs', '-C', root, ...args], {
+    env, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  if (result.error) throw result.error;
+  return result;
+}
+
+function git(root: string, args: string[], options?: Parameters<typeof run>[2]) {
+  const result = run(root, args, options);
+  if (result.status !== 0) throw new Error(`git ${args[0]} failed in ${root}: ${result.stderr.trim()}`);
+  return result.stdout.trim();
+}
+
+// The base of the note's commit, or why the batch gets none. `root` is the vault's real path, `path` the note's path
+// in it and `text` the note as the gateway read it. A note with changes that are not in HEAD, staged or not, gets no
+// commit: the commit would carry them. So does a note that HEAD holds under another case or in a submodule.
+export function prepare(root: string, path: string, text: string): Base | { uncommitted: Uncommitted } {
+  if (!existsSync(join(root, '.git'))) return { uncommitted: 'no-repository' };
+  if (run(root, ['symbolic-ref', '-q', 'HEAD']).status !== 0) return { uncommitted: 'detached-head' };
+  // Nothing staged and nothing untracked or ignored at the note's path.
+  if (git(root, ['status', '--porcelain=v1', '-z', '--ignored', '--untracked-files=all', '--', path]) !== '') {
+    return { uncommitted: 'note-not-clean' };
+  }
+  const head = git(root, ['rev-parse', '--verify', 'HEAD^{commit}']);
+  const entry = /^(100644|100755) blob ([0-9a-f]+)\t([^\0]*)\0$/.exec(run(root, ['ls-tree', '-z', head, '--', path]).stdout);
+  // The text read, not the working tree as status sees it: status skips a note marked assume-unchanged or
+  // skip-worktree. Git on macOS lists a name with decomposed accents composed, so names compare in NFC.
+  if (!entry || entry[3].normalize('NFC') !== path.normalize('NFC') || git(root, ['hash-object', `--path=${path}`, '--stdin'], { input: text }) !== entry[2]) {
+    return { uncommitted: 'note-not-clean' };
+  }
+  return { root, path, head, mode: entry[1], blob: entry[2] };
+}
+
+// Commits `text` as the note of `base` on top of its head and returns the commit. The tree is the head's with only the
+// note changed, built in a temporary index, so the user's staged changes stay staged. The user's index then takes the
+// note as committed, so the next commit keeps the batch's lines. As git does, the new index is written to the index's
+// lock file and renamed over the index; the lock holds off every other git command from the staging to the branch
+// move. The branch moves only if it still points at the head and the index still stages the note as in the head; else
+// the lock goes and the index stays as it was.
+export function commit({ root, path, head, mode, blob: before }: Base, text: string, message: string) {
+  const blob = git(root, ['hash-object', '-w', `--path=${path}`, '--stdin'], { input: text });
+  const dir = mkdtempSync(join(tmpdir(), 'sb-index-'));
+  let sha;
+  try {
+    const index = join(dir, 'index');
+    git(root, ['read-tree', head], { index });
+    git(root, ['update-index', '--cacheinfo', `${mode},${blob},${path}`], { index });
+    const tree = git(root, ['write-tree'], { index });
+    sha = git(root, ['commit-tree', tree, '-p', head, '-F', '-'], { input: message });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const index = resolve(root, git(root, ['rev-parse', '--git-path', 'index']));
+  const lock = `${index}.lock`;
+  let fd;
+  try {
+    fd = openSync(lock, 'wx', 0o666);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`the git index is locked: ${lock} exists`);
+    throw error;
+  }
+  try {
+    try {
+      // The bytes and the time of one open index.
+      const source = openSync(index, 'r');
+      try {
+        const { atimeMs, mtimeMs } = fstatSync(source);
+        writeFileSync(fd, readFileSync(source));
+        // The index's time, rounded down: git reads again each file that changed in or after that second (racy git).
+        // The copy's own time would hide a staged file that the user changed again in the second it was staged.
+        futimesSync(fd, Math.floor(atimeMs / 1000), Math.floor(mtimeMs / 1000));
+      } finally {
+        closeSync(source);
+      }
+    } finally {
+      closeSync(fd);
+    }
+    // A user may have staged the note since `prepare`: their entry stays, and the batch gets no commit.
+    const staged = /^(\d+) ([0-9a-f]+) 0\t([^\0]*)\0$/.exec(run(root, ['ls-files', '-s', '-z', '--', path], { index: lock }).stdout);
+    if (!staged || staged[1] !== mode || staged[2] !== before || staged[3].normalize('NFC') !== path.normalize('NFC')) {
+      throw new Error(`${path} was staged while the batch was written`);
+    }
+    git(root, ['update-index', '--cacheinfo', `${mode},${blob},${path}`], { index: lock });
+    git(root, ['update-ref', '-m', message, 'HEAD', sha, head]);
+  } catch (error) {
+    rmSync(lock, { force: true });
+    throw error;
+  }
+  try {
+    renameSync(lock, index);
+  } catch (error) {
+    rmSync(lock, { force: true });
+    throw new IndexError(`${sha} holds the batch, but the git index kept ${path} without it: ${(error as Error).message}`,
+      sha, { cause: error });
+  }
+  return sha;
+}

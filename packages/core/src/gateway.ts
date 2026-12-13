@@ -1,13 +1,15 @@
 // The write gateway: appends agent lines to a vault note under the vault lock, refuses a note that changed after the
-// caller read it, and gives each new line a block id. Every other line of the note stays byte for byte.
+// caller read it, and gives each new line a block id. Every other line of the note stays byte for byte. Each batch
+// commits to the vault's git repository, appends one audit line in the config folder and emits one event per line.
 import { randomBytes, randomInt } from 'node:crypto';
 import {
-  accessSync, type BigIntStats, closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync,
-  realpathSync, renameSync, rmSync, unlinkSync, writeFileSync,
+  accessSync, type BigIntStats, closeSync, constants, fchmodSync, fstatSync, fsyncSync, ftruncateSync, linkSync, lstatSync,
+  openSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { hostname } from 'node:os';
-import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { commit, IndexError, prepare, type Uncommitted } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 
@@ -27,6 +29,10 @@ export type Kind = keyof typeof kinds;
 export type Addition = { kind: Kind; text: string };
 // A line as written: its block id without the caret, its 1-based line number in the note and its text with the id.
 export type Added = { id: string; line: number; text: string };
+// The event of data-model.md §9 for each line a batch adds, emitted after the batch's commit and audit line.
+export type VaultEvent = { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string };
+// The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit, the audit line and the events.
+export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void };
 // What a later write compares: any change of the file, its replacement included, changes one of these.
 type Stat = { dev: bigint; ino: bigint; mode: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 // A note as read: `path` is relative to `vault`, with `/` between its parts.
@@ -303,29 +309,135 @@ function replace(file: string, path: string, text: string, read: Stat) {
   }
 }
 
-// Appends the lines to the note of the snapshot, each under its kind's heading with a new block id, and returns them.
-// `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock. Throws ConflictError, and writes
-// nothing, when the note changed after the snapshot was read; LockError when the lock stays held for `wait` ms.
-export async function append(home: string, snapshot: Snapshot, additions: Addition[], { wait = WAIT_MS } = {}) {
-  for (const addition of additions) validate(addition);
-  if (additions.length === 0) return [];
-  const file = locate(snapshot.vault, snapshot.path);
-  const release = await lock(home, wait);
+// Opens `audit.jsonl` in the config folder for one line, readable only by the user, also when an earlier version made
+// it readable by others. Opened before the note is written, so a log that cannot take the batch's line refuses it. A
+// second hard link is refused: it could be a vault note, which would take the mode and the line. Nonblocking, so a
+// FIFO there fails at once instead of holding the lock until a reader comes.
+function openAudit(home: string) {
+  const file = join(home, 'audit.jsonl');
+  const flags = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const fd = openSync(file, flags, 0o600);
   try {
-    const now = load(file, snapshot.path);
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.nlink !== 1n) throw new Error(`${file} is not a regular file with one link`);
+    fchmodSync(fd, 0o600);
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+  return fd;
+}
+
+// Appends the record as one whole line. On a failure the log is cut back to its size before, so no torn line stays
+// for the next line to join.
+function appendAudit(fd: number, record: object) {
+  const bytes = Buffer.from(`${JSON.stringify(record)}\n`);
+  const size = fstatSync(fd).size;
+  try {
+    for (let done = 0; done < bytes.length;) {
+      const written = writeSync(fd, bytes, done);
+      if (written === 0) throw new Error('the audit log took no bytes');
+      done += written;
+    }
+  } catch (error) {
+    ftruncateSync(fd, size);
+    throw error;
+  }
+}
+
+// Appends the lines to the note of the snapshot, each under its kind's heading with a new block id, and returns them.
+// `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock and the audit log. Inside the lock, the
+// batch is committed to the vault's git repository when the note was clean there (git.ts), and one audit line records
+// it. After the lock, `onEvent` gets one `item.added` per line; its error propagates, inside the error below when there
+// is one. Throws ConflictError, and writes
+// nothing, when the note changed after the snapshot was read; LockError when the lock stays held for `wait` ms; an
+// error that names the written ids when their commit, their git index entry or their audit line failed, after their
+// events.
+export async function append(
+  home: string, snapshot: Snapshot, additions: Addition[], { client, wait = WAIT_MS, onEvent }: Options,
+) {
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(client)) {
+    throw new Error(`a client is a name of lowercase letters, digits and dashes: ${JSON.stringify(client)}`);
+  }
+  // Copies: a later change to the caller's objects, such as by a listener, changes neither the lines nor the events.
+  const items = additions.map(({ kind, text }): Addition => ({ kind, text }));
+  const note = snapshot.path;
+  for (const item of items) validate(item);
+  if (items.length === 0) return [];
+  const file = locate(snapshot.vault, note);
+  const root = realpathSync(snapshot.vault);
+  const config = realpathSync(home);
+  if (config === root || config.startsWith(root + sep)) throw new Error(`the config folder ${home} lies inside the vault`);
+  const release = await lock(home, wait);
+  let result;
+  try {
+    const now = load(file, note);
     if (!same(now.stat, snapshot.stat) || now.text !== snapshot.text) {
-      throw new ConflictError(`${snapshot.path} changed after it was read; read it again`);
+      throw new ConflictError(`${note} changed after it was read; read it again`);
     }
     // The rename needs no write access to the note, so a note the user made read-only is refused here.
     try {
       accessSync(file, constants.W_OK);
     } catch {
-      throw new Error(`${snapshot.path} is read-only`);
+      throw new Error(`${note} is read-only`);
     }
-    const { text, added } = insert(now.text, snapshot.path, additions);
-    replace(file, snapshot.path, text, now.stat);
-    return added;
+    const { text, added } = insert(now.text, note, items);
+    // The note's path in the repository: through the real folders, as git does not follow a symbolic link.
+    const path = relative(root, file).split(sep).join('/');
+    // Before the write, so an error of the audit log or of git writes nothing.
+    const log = openAudit(home);
+    try {
+      const base = prepare(root, path, now.text);
+      replace(file, note, text, now.stat);
+      const ids = added.map((entry) => entry.id);
+      let sha = null;
+      let uncommitted: Uncommitted | undefined;
+      const failures = [];
+      if ('uncommitted' in base) {
+        uncommitted = base.uncommitted;
+      } else {
+        try {
+          sha = commit(base, text, `${client}: add ${ids.join(' ')} to ${path}`);
+        } catch (error) {
+          if (error instanceof IndexError) {
+            sha = error.sha;
+            failures.push({ error, what: 'not staged' });
+          } else {
+            uncommitted = 'commit-failed';
+            failures.push({ error: error as Error, what: 'not committed' });
+          }
+        }
+      }
+      const at = new Date().toISOString();
+      // The batch's client, ids and commit, never a note's text or path: a path can name a person.
+      const record = { at, client, op: 'append', ids, commit: sha, ...(uncommitted && { uncommitted }) };
+      try {
+        appendAudit(log, record);
+      } catch (error) {
+        failures.push({ error: error as Error, what: `without its audit line ${JSON.stringify(record)}` });
+      }
+      const events = added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: items[i].kind, note, client, at }));
+      result = { added, ids, events, failures };
+    } finally {
+      closeSync(log);
+    }
   } finally {
     release();
   }
+  const { added, ids, events, failures } = result;
+  try {
+    for (const event of events) onEvent?.(event);
+  } catch (error) {
+    if (failures.length === 0) throw error;
+    // A listener can throw any value; the message below needs an Error.
+    failures.push({
+      error: error instanceof Error ? error : new Error(String(error), { cause: error }),
+      what: 'an event handler failed',
+    });
+  }
+  if (failures.length > 0) {
+    const what = failures.map(({ error, what }) => `${what}: ${error.message}`).join('; ');
+    throw new Error(`${note}: ${ids.join(' ')} were written but ${what}`, { cause: failures[0].error });
+  }
+  return added;
 }

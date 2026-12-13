@@ -53,7 +53,7 @@ test('user lines stay byte-identical and new lines carry their kind\'s prefix', 
     { kind: 'claim', text: '- [claim:: Fees drop above 10k] [status:: hypothesis] (source: dig 2026-12-12)' },
     { kind: 'meeting', text: '### 10:00 Billing sync' },
   ];
-  const added = await append(home, read(vault, path), additions);
+  const added = await append(home, read(vault, path), additions, { client: 'test' });
   const [t, c, d, l, a, k, m] = added.map((entry) => entry.id);
   expect([t, c, d, l, a, k, m].map((id) => id.replace(/[0-9a-z]{6}$/, '#'))).toEqual(['t#', 'c#', 'd#', 'l#', 'a#', 'k#', 'm#']);
   expect(readFileSync(note, 'utf8')).toBe(crlf([
@@ -92,7 +92,8 @@ test('two writers lose no line', async () => {
   expect(keys).toEqual(['a', 'b'].flatMap((tag) => Array.from({ length: 200 }, (_, i) => `${tag}${i}`)).sort());
   expect(new Set(written.map((match) => match![3])).size).toBe(400);
   expect(lines.at(-1)).toBe('');
-  expect(readdirSync(home)).toEqual([]);
+  expect(readdirSync(home)).toEqual(['audit.jsonl']);
+  expect(readFileSync(join(home, 'audit.jsonl'), 'utf8').split('\n')).toHaveLength(401);
   expect(readdirSync(join(vault, 'projects'))).toEqual(['billing.md']);
 }, 120_000);
 
@@ -112,7 +113,7 @@ test.each([
   const snapshot = read(vault, path);
   change();
   const changed = readFileSync(note);
-  await expect(append(home, snapshot, [log])).rejects.toThrow(ConflictError);
+  await expect(append(home, snapshot, [log], { client: 'test' })).rejects.toThrow(ConflictError);
   expect(readFileSync(note)).toEqual(changed);
   expect(readdirSync(join(vault, 'projects'))).toEqual(['billing.md']);
   expect(readdirSync(home)).toEqual([]);
@@ -123,9 +124,9 @@ const holder = (pid: number, host = hostname()) => writeFileSync(lockFile(), `${
 test('stale lock: a dead process\'s lock is taken over', async () => {
   const { pid } = spawnSync(process.execPath, ['-e', '']);
   holder(pid!);
-  await append(home, read(vault, path), [log]);
+  await append(home, read(vault, path), [log], { client: 'test' });
   expect(readFileSync(note, 'utf8')).toMatch(/\(source: chat\)\n- 2026-12-12 Sent the invoices \(source: chat\) \^l[0-9a-z]{6}\n$/);
-  expect(readdirSync(home)).toEqual([]);
+  expect(readdirSync(home)).toEqual(['audit.jsonl']);
 });
 
 test.each([
@@ -135,7 +136,7 @@ test.each([
   holder(pid, host);
   const lock = readFileSync(lockFile());
   const start = Date.now();
-  await expect(append(home, read(vault, path), [log], { wait: 300 }))
+  await expect(append(home, read(vault, path), [log], { client: 'test', wait: 300 }))
     .rejects.toThrow(new LockError(`the vault lock ${lockFile()} is held by ${who}; remove it if no write runs`));
   expect(Date.now() - start).toBeGreaterThanOrEqual(300);
   expect(readFileSync(note, 'utf8')).toBe(plain);
@@ -145,9 +146,9 @@ test.each([
 test('stale lock: a live lock released while waiting is taken', async () => {
   holder(process.pid);
   setTimeout(() => unlinkSync(lockFile()), 200);
-  await append(home, read(vault, path), [log], { wait: 5000 });
+  await append(home, read(vault, path), [log], { client: 'test', wait: 5000 });
   expect(readFileSync(note, 'utf8')).toMatch(/\^l[0-9a-z]{6}\n$/);
-  expect(readdirSync(home)).toEqual([]);
+  expect(readdirSync(home)).toEqual(['audit.jsonl']);
 });
 
 test.each<[string, Addition]>([
@@ -165,7 +166,7 @@ test.each<[string, Addition]>([
   ['a meeting with a block id', { kind: 'meeting', text: '### 10:00 Sync ^m1' }],
   ['an unknown kind', { kind: 'note' as Kind, text: '- 2026-12-12 a (source: chat)' }],
 ])('refuses a line with %s', async (_, addition) => {
-  await expect(append(home, read(vault, path), [log, addition])).rejects.toThrow();
+  await expect(append(home, read(vault, path), [log, addition], { client: 'test' })).rejects.toThrow();
   expect(readFileSync(note, 'utf8')).toBe(plain);
   expect(readdirSync(home)).toEqual([]);
 });
@@ -176,13 +177,13 @@ test.each([
   ['a code block that never closes in the last section', '## Log\n\n- a (source: chat)\n\n```\ncode\n', /code block/],
 ])('refuses a note with %s', async (_, text, error) => {
   writeFileSync(note, text);
-  await expect(append(home, read(vault, path), [log])).rejects.toThrow(error);
+  await expect(append(home, read(vault, path), [log], { client: 'test' })).rejects.toThrow(error);
   expect(readFileSync(note, 'utf8')).toBe(text);
 });
 
 test('refuses a read-only note', async () => {
   chmodSync(note, 0o444);
-  await expect(append(home, read(vault, path), [log])).rejects.toThrow(`${path} is read-only`);
+  await expect(append(home, read(vault, path), [log], { client: 'test' })).rejects.toThrow(`${path} is read-only`);
   expect(readFileSync(note, 'utf8')).toBe(plain);
   expect(statSync(note).mode & 0o777).toBe(0o444);
   expect(readdirSync(home)).toEqual([]);
