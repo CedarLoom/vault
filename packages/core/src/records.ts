@@ -28,7 +28,31 @@ const meetingTitle = /^(\d{2}:\d{2}) (.*?)(?: \^([A-Za-z0-9-]+))?$/;
 const fenceMarker = /^ {0,3}(`{3,}|~{3,})/;
 // The fields a tick or cancel in the Tasks plugin's Dataview format adds to a line, with their leading blanks.
 const tickField = /^[ \t]+\[(?:completion|cancelled)::[^\]]*\]$/;
+const tickKey = /\[(?:completion|cancelled)::/y;
 const fieldKey = /\[[\w-]+::/y;
+
+// The text without its tick fields, each from its key to the first `]` after it. A loop, as one regex retries each
+// key that no `]` closes up to the end of the text.
+function withoutTicks(text: string) {
+  let outside = '';
+  let from = 0;
+  for (let i = text.indexOf('['); i !== -1; i = text.indexOf('[', i + 1)) {
+    tickKey.lastIndex = i;
+    if (!tickKey.test(text)) continue;
+    const end = text.indexOf(']', tickKey.lastIndex);
+    if (end === -1) break;
+    outside += text.slice(from, i);
+    from = end + 1;
+    i = end;
+  }
+  return outside + text.slice(from);
+}
+
+// The normalized text of a list record by data-model.md §4: its text and source without the tick fields, with runs of
+// blanks as one blank. `parts` is a record's as `records` reads it, so the marker, checkbox, Tasks plugin fields and
+// block id are already out. A tick in the emoji or the Dataview format keeps it.
+export const normalized = ({ text, source }: Line) =>
+  withoutTicks(`${text}${source === undefined ? '' : ` (source: ${source})`}`).replace(/\s+/g, ' ').trim();
 
 // The text outside the `[key:: value]` fields, by the bracket depth parseLine reads them with.
 function outsideFields(text: string) {

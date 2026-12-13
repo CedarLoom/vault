@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { parse, records } from '../src/index.ts';
+import { normalized, parse, parseLine, records } from '../src/index.ts';
 
 const note = [
   '---', 'date: 2026-12-01', '---', '# 2026-12-01',
@@ -73,4 +73,13 @@ test('records maps the lines of a note to records', () => {
 
 test('records reads no meeting outside a daily note', () => {
   expect(records(parse('## Meetings\n### 10:00 Billing sync\n'), 'projects/shop.md')).toEqual([]);
+});
+
+test('normalized drops the closed tick fields in time linear in a line of unclosed ones', () => {
+  const open = '[cancelled::'.repeat(40000);
+  const line = parseLine(`- [x] Pay  the bill [completion:: 2026-12-03] ${open}`);
+  if (!line) throw new Error('no list line');
+  const start = performance.now();
+  expect(normalized(line)).toBe(`Pay the bill ${open}`);
+  expect(performance.now() - start).toBeLessThan(500);
 });

@@ -7,7 +7,7 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { type Item, noteKind, notePaths, parse, records, unfenced, type VaultEvent } from '@second-brain/core';
+import { type Item, normalized, noteKind, notePaths, parse, records, unfenced, type VaultEvent } from '@second-brain/core';
 import { SCHEMA, SCHEMA_VERSION, TABLES } from './schema.ts';
 
 type Fields = Record<string, string[]>;
@@ -24,8 +24,6 @@ const isoDate = /\d{4}-\d{2}-\d{2}/;
 const leadingDate = /^(\d{4}-\d{2}-\d{2})(?!\d)/;
 const wikilink = /\[\[([^[\]]+)\]\]/g;
 const dailyRow = /^(\d{4}-\d{2}-\d{2}),(\d+),(\d+)$/;
-// The fields a tick or cancel in the Tasks plugin's Dataview format adds to a line.
-const tickFields = /\[(?:completion|cancelled)::[^\]]*\]/g;
 
 const sha = (algorithm: string, data: string | Buffer) => createHash(algorithm).update(data).digest('hex');
 const strings = (value: unknown) =>
@@ -58,10 +56,7 @@ function item(path: string, { kind, heading, line, parts, record }: Item): Raw {
     kind, note: path, heading, line, text: parts.text.trim(), state,
     occurred_on: leadingDate.exec(parts.text)?.[1] ?? fields.due?.[0] ?? fields.completion?.[0] ?? null,
     recorded_at: source?.match(isoDate)?.[0] ?? null,
-    fields, json, source: source ?? null, author: parts.author, block: parts.id,
-    // Without the fields of a tick, which in the Dataview format stand in the text.
-    normalized: `${parts.text}${source === undefined ? '' : ` (source: ${source})`}`.replace(tickFields, '')
-      .replace(/\s+/g, ' ').trim(),
+    fields, json, source: source ?? null, author: parts.author, block: parts.id, normalized: normalized(parts),
   };
 }
 
