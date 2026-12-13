@@ -1,6 +1,8 @@
 // The write gateway: appends agent lines to a vault note under the vault lock, refuses a note that changed after the
 // caller read it, and gives each new line a block id. Every other line of the note stays byte for byte. Each batch
-// commits to the vault's git repository, appends one audit line in the config folder and emits one event per line.
+// commits to the vault's git repository, appends one audit line in the config folder and emits one event per line. A
+// batch whose new text breaks a rule of the screen (screen.ts) writes nothing to the vault: its refusal gets an audit
+// line and a `rule.blocked` event that name the rule, never the text.
 import { randomBytes, randomInt } from 'node:crypto';
 import {
   accessSync, type BigIntStats, closeSync, constants, fchmodSync, fstatSync, fsyncSync, ftruncateSync, linkSync, lstatSync,
@@ -12,6 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { commit, IndexError, prepare, type Uncommitted } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
+import { rules, screen } from './screen.ts';
 
 // The line records by data-model.md §2: the block id prefix of each and the level-2 heading its lines go under.
 export const kinds = {
@@ -29,8 +32,11 @@ export type Kind = keyof typeof kinds;
 export type Addition = { kind: Kind; text: string };
 // A line as written: its block id without the caret, its 1-based line number in the note and its text with the id.
 export type Added = { id: string; line: number; text: string };
-// The event of data-model.md §9 for each line a batch adds, emitted after the batch's commit and audit line.
-export type VaultEvent = { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string };
+// The events of data-model.md §9: one for each line a batch adds, emitted after the batch's commit and audit line, or one
+// for a batch the screen refuses, after its audit line.
+export type VaultEvent =
+  | { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string }
+  | { type: 'rule.blocked'; rule: string; client: string; at: string };
 // The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit, the audit line and the events.
 export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void };
 // What a later write compares: any change of the file, its replacement included, changes one of these.
@@ -43,6 +49,16 @@ export class ConflictError extends Error {
 }
 export class LockError extends Error {
   name = 'LockError';
+}
+// A batch the screen refused. `rule` is the rule's heading in `rules.md`, or `secret: <kind>`; the message names it
+// and, when they failed, the refusal's audit line or event, never the text.
+export class RuleError extends Error {
+  name = 'RuleError';
+  readonly rule: string;
+  constructor(rule: string, message: string) {
+    super(message);
+    this.rule = rule;
+  }
 }
 
 // How long append waits for a lock that a running process holds, and how often it looks again.
@@ -345,14 +361,45 @@ function appendAudit(fd: number, record: object) {
   }
 }
 
+// Records a batch the screen refused, by an audit line under the vault lock and a `rule.blocked` event after it, and
+// throws its RuleError. A failure of the lock, the audit line or the event joins the error's message.
+async function refuse(
+  home: string, { rule, reason }: { rule: string; reason: string }, client: string, wait: number,
+  onEvent: Options['onEvent'],
+): Promise<never> {
+  const at = new Date().toISOString();
+  const failures = [];
+  try {
+    const release = await lock(home, wait);
+    try {
+      const log = openAudit(home);
+      try {
+        appendAudit(log, { at, client, op: 'append', blocked: rule });
+      } finally {
+        closeSync(log);
+      }
+    } finally {
+      release();
+    }
+  } catch (error) {
+    failures.push(`its audit line failed: ${(error as Error).message}`);
+  }
+  try {
+    onEvent?.({ type: 'rule.blocked', rule, client, at });
+  } catch (error) {
+    failures.push(`an event handler failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  throw new RuleError(rule, failures.length === 0 ? reason : `${reason}, but ${failures.join('; ')}`);
+}
+
 // Appends the lines to the note of the snapshot, each under its kind's heading with a new block id, and returns them.
 // `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock and the audit log. Inside the lock, the
 // batch is committed to the vault's git repository when the note was clean there (git.ts), and one audit line records
 // it. After the lock, `onEvent` gets one `item.added` per line; its error propagates, inside the error below when there
-// is one. Throws ConflictError, and writes
-// nothing, when the note changed after the snapshot was read; LockError when the lock stays held for `wait` ms; an
-// error that names the written ids when their commit, their git index entry or their audit line failed, after their
-// events.
+// is one. Throws RuleError, and writes nothing to the vault, when a line breaks a rule of the screen (refuse);
+// ConflictError, and writes nothing, when the note changed after the snapshot was read; LockError when the lock stays
+// held for `wait` ms; an error that names the written ids when their commit, their git index entry or their audit line
+// failed, after their events.
 export async function append(
   home: string, snapshot: Snapshot, additions: Addition[], { client, wait = WAIT_MS, onEvent }: Options,
 ) {
@@ -362,12 +409,15 @@ export async function append(
   // Copies: a later change to the caller's objects, such as by a listener, changes neither the lines nor the events.
   const items = additions.map(({ kind, text }): Addition => ({ kind, text }));
   const note = snapshot.path;
-  for (const item of items) validate(item);
   if (items.length === 0) return [];
   const file = locate(snapshot.vault, note);
   const root = realpathSync(snapshot.vault);
   const config = realpathSync(home);
   if (config === root || config.startsWith(root + sep)) throw new Error(`the config folder ${home} lies inside the vault`);
+  // Before the validation, whose errors quote the text.
+  const blocked = screen(rules(root), items.map((item) => item.text));
+  if (blocked) return refuse(home, blocked, client, wait, onEvent);
+  for (const item of items) validate(item);
   const release = await lock(home, wait);
   let result;
   try {
