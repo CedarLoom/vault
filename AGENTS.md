@@ -4,9 +4,9 @@
 
 - `pnpm install`: installs the dev dependencies of the tests.
 - `pnpm -r build`: builds the TypeScript packages in `packages/` to their `dist/`. The commands of the `sb` cli register in `packages/cli/src/index.ts`.
-- `pnpm test`: the changed-files check, the manifest lint and the tests of the scripts and packages, under Vitest. CI builds the packages and runs it in `.github/workflows/checks.yml` on Node.js 24, on Linux for every pull request and push to main. No CI job runs on macOS.
+- `pnpm test`: the manifest lint and the tests of the scripts and packages, under Vitest. CI builds the packages and runs it in `.github/workflows/checks.yml` on Node.js 26, on Linux for every pull request and push to main. No CI job runs on macOS.
 - `pnpm vt <path> '<name>'`: runs the tests whose file path contains `<path>` and whose name contains `<name>`, and fails unless a test passed and none failed. Check a single test with it: `vitest run -t` exits 0 when no test matches.
-- Before every push, after your last edit: run the changed-files check that Commands names. Never use `--no-verify`.
+- Before every push, after your last edit: run `pnpm -r build`, then `pnpm test`, as CI does. Never use `--no-verify`.
 - Don't poll CI: wait with `gh pr checks --watch --interval 30`.
 
 - Repo rules names what is critical or elevated here beyond the generic risk classes.
@@ -39,7 +39,7 @@
 ## Every change considers
 
 - Targets: the plugin installs alone in Claude Code, Codex, Antigravity and Copilot CLI. `.claude-plugin/` holds the Claude Code manifest and the marketplace, `.codex-plugin/` the Codex manifest, `.antigravity-plugin/` the Antigravity manifest, `.github/plugin/` the Copilot CLI manifest. `hooks/hooks.json` loads in Claude Code, `hooks/codex.json` in Codex, `hooks.json` at the root in Antigravity, which reads hooks from no other path, and `hooks/copilot.json` in Copilot CLI. Copilot CLI reads `.github/plugin/plugin.json` before `.claude-plugin/plugin.json`; without its `hooks` field it would load another host's hooks file.
-- Targets: Node.js 24 or later on Linux and macOS. Windows is untested.
+- Targets: Node.js 26 or later on Linux and macOS. Windows is untested.
 - The plugin uses CedarLoom when present and never requires it.
 - Only the install steps of brain-setup install software, each right after the user's yes; the plugin installs nothing at run time.
 - The CedarLoom brand tokens and fonts are an unchanged copy in `brand/`, from the CedarLoom/cedarloom commit that `brand/README.md` names.
