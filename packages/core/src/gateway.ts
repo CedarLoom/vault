@@ -1,10 +1,12 @@
 // The write gateway: appends agent lines to a vault note under the vault lock, refuses a note that changed after the
 // caller read it, and gives each new line a block id. Every other line of the note stays byte for byte; a people note
 // also gets the `consent` key in its front matter when it has none (people.ts). It also creates a note at a path no
-// file holds (create), and fills an empty section of a note (fill). Each batch commits to the vault's git repository
-// and appends one audit line in the config folder; an append emits one event per line. A batch whose new text breaks a
-// rule of the screen (screen.ts), or that the people policy (people.ts) refuses, writes nothing to the vault: its
+// file holds (create), fills an empty section of a note (fill), and gives the agent lines of a note's records that
+// have none a block id in place, for `sb migrate vault` (addIds). Each batch commits to the vault's git repository
+// and appends one audit line in the config folder; an append emits one event per line. A batch whose new text breaks
+// a rule of the screen (screen.ts), or that the people policy (people.ts) refuses, writes nothing to the vault: its
 // refusal gets an audit line and a `rule.blocked` event that name the rule, never the text or the note.
+// startRepository starts the vault's git repository under the vault lock.
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import {
   accessSync, type BigIntStats, closeSync, constants, fchmodSync, fstatSync, fsyncSync, ftruncateSync, linkSync, lstatSync,
@@ -14,24 +16,14 @@ import {
 import { hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { commit, findCommit, IndexError, prepare, type Uncommitted } from './git.ts';
-import { parseLine } from './line.ts';
+import { commit, findCommit, first, IndexError, prepare, type Uncommitted } from './git.ts';
+import { type Kind, kinds } from './kinds.ts';
+import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
 import { noteLines, noteRefusal, personNote, policy, rewrite, withConsent } from './people.ts';
+import { records } from './records.ts';
 import { rules, screen } from './screen.ts';
-
-// The line records by data-model.md §2: the block id prefix of each and the level-2 heading its lines go under.
-export const kinds = {
-  task: { prefix: 't', heading: 'Tasks' },
-  commitment: { prefix: 'c', heading: 'Commitments' },
-  decision: { prefix: 'd', heading: 'Decisions' },
-  log: { prefix: 'l', heading: 'Log' },
-  achievement: { prefix: 'a', heading: 'Wins' },
-  claim: { prefix: 'k', heading: 'Claims' },
-  meeting: { prefix: 'm', heading: 'Meetings' },
-} as const;
-export type Kind = keyof typeof kinds;
 
 // A new line without its block id: a list line with its `(source: ...)`, or for a meeting its `### HH:MM title` line.
 export type Addition = { kind: Kind; text: string };
@@ -43,10 +35,11 @@ export type VaultEvent =
   | { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
 // The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit, the audit line and the events.
-// `dryRun` runs every check of the batch and returns its lines without writing anything (append).
+// `dryRun` runs every check of the batch and returns its lines without writing anything (append, addIds).
 export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean };
-// The kinds of batch: lines added under their headings, a new note, or an empty section filled.
-type Op = 'append' | 'create' | 'fill';
+// The kinds of batch: lines added under their headings, a new note, an empty section filled, or block ids added to
+// lines in place.
+type Op = 'append' | 'create' | 'fill' | 'ids';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
 type Stat = { dev: bigint; ino: bigint; mode: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 // A note as read: `path` is relative to `vault`, with `/` between its parts.
@@ -291,19 +284,35 @@ async function lock(home: string, wait: number) {
 
 const blank = (line: string) => line.trim() === '';
 
+// The vault's real path, after a check that the config folder lies outside the vault.
+function outsideVault(home: string, vault: string) {
+  const root = realpathSync(vault);
+  const config = realpathSync(home);
+  if (config === root || config.startsWith(root + sep)) throw new Error(`the config folder ${home} lies inside the vault`);
+  return root;
+}
+
+// The block ids of a note's text.
+const noteIds = (text: string) => new Set(Array.from(text.matchAll(/ \^([A-Za-z0-9-]+)[ \t]*\r?$/gm), (match) => match[1]));
+// A new block id of the prefix that `ids` does not hold, added to `ids`.
+function newId(prefix: string, ids: Set<string>) {
+  let id;
+  do {
+    id = prefix + Array.from({ length: ID_LENGTH }, () => randomInt(36).toString(36)).join('');
+  } while (ids.has(id));
+  ids.add(id);
+  return id;
+}
+
 // The note's text with the additions under their headings, and each added line with its id and line number.
 function insert(text: string, path: string, additions: Addition[]) {
   let lines: string[] = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const eol = /\r?\n/.exec(text)?.[0] ?? '\n';
-  const ids = new Set(Array.from(text.matchAll(/ \^([A-Za-z0-9-]+)[ \t]*\r?$/gm), (match) => match[1]));
+  const ids = noteIds(text);
   const added: { id: string; at: number; text: string }[] = [];
   for (const { kind, text: body } of additions) {
     const { prefix, heading } = kinds[kind];
-    let id;
-    do {
-      id = prefix + Array.from({ length: ID_LENGTH }, () => randomInt(36).toString(36)).join('');
-    } while (ids.has(id));
-    ids.add(id);
+    const id = newId(prefix, ids);
     const note = parse(lines.join(''));
     if (note.front && 'error' in note.front) throw new Error(`${path}: its front matter is broken: ${note.front.error}`);
     // Each section's heading index in `lines`.
@@ -414,9 +423,11 @@ function writeAudit(fd: number, size: number, text: string) {
   }
 }
 
-// The audit record of a batch: its client, op, the ids of an append and its commit, never a note's text or path, as a
-// path can name a person.
-type Batch = { at: string; client: string } & ({ op: 'append'; ids: string[] } | { op: 'create' | 'fill' });
+// The audit record of a batch: its client, op, the ids of an append or an ids batch and its commit, never a note's
+// text or path, as a path can name a person.
+type Batch = { at: string; client: string } & ({ op: 'append' | 'ids'; ids: string[] } | { op: 'create' | 'fill' });
+// The ops whose batch names its block ids.
+const withIds = (op: unknown) => op === 'append' || op === 'ids';
 type AuditRecord = Batch & { commit: string | null; uncommitted?: Uncommitted };
 // The audit record of a batch the screen or the people policy refused: the rule it broke, and no ids, as the batch
 // wrote nothing.
@@ -431,7 +442,8 @@ type Journal = { pending: Pending } | { record: AuditRecord };
 
 const journalFile = (home: string) => join(home, 'audit.pending');
 // The start of the commit subject of a batch; the note's path follows it.
-const subject = (batch: Batch) => batch.op === 'append' ? `${batch.client}: add ${batch.ids.join(' ')} to ` : `${batch.client}: ${batch.op} `;
+const subject = (batch: Batch) => batch.op === 'append' ? `${batch.client}: add ${batch.ids.join(' ')} to ` :
+  batch.op === 'ids' ? `${batch.client}: id ${batch.ids.join(' ')} in ` : `${batch.client}: ${batch.op} `;
 const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 // Writes the journal whole: a synced temporary file renamed over it, then the config folder synced, so the journal is
@@ -464,16 +476,16 @@ const isIds = (ids: unknown): ids is string[] =>
   Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === 'string' && /^[a-z][0-9a-z]{6}$/.test(id));
 const isBatch = (value: Record<string, unknown>) =>
   typeof value.at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value.at) && typeof value.client === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value.client) &&
-  (value.op === 'append' ? isIds(value.ids) : (value.op === 'create' || value.op === 'fill') && value.ids === undefined) &&
+  (withIds(value.op) ? isIds(value.ids) : (value.op === 'create' || value.op === 'fill') && value.ids === undefined) &&
   (value.uncommitted === undefined || reasons.includes(value.uncommitted as Uncommitted));
 // The known fields of a batch, so nothing else reaches the log.
 const batchOf = (value: Record<string, unknown>): Batch => {
   const { at, client } = value as { at: string; client: string };
-  return value.op === 'append' ? { at, client, op: 'append', ids: value.ids as string[] } : { at, client, op: value.op as 'create' | 'fill' };
+  return withIds(value.op) ? { at, client, op: value.op as 'append' | 'ids', ids: value.ids as string[] } : { at, client, op: value.op as 'create' | 'fill' };
 };
-// A pending create or fill holds the hash of its write; an append holds none.
+// A pending create or fill holds the hash of its write; an append or ids batch holds none.
 const isWritten = (value: Record<string, unknown>) =>
-  value.op === 'append' ? value.written === undefined : typeof value.written === 'string' && /^[0-9a-f]{64}$/.test(value.written);
+  withIds(value.op) ? value.written === undefined : typeof value.written === 'string' && /^[0-9a-f]{64}$/.test(value.written);
 const isSha = (value: unknown): value is string => typeof value === 'string' && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 
 // The journal a batch left behind, or undefined when there is none. A journal that is not a regular file or not of
@@ -515,10 +527,10 @@ function readJournal(home: string): Journal | undefined {
 
 // Where the log holds a record of the batch: 'line' on a whole line, 'unterminated' on a last line that is a whole
 // record without its newline, as a crash during its append can leave it, else undefined. A torn line never counts. An
-// append is found by its ids; a create or fill, which has none, by its time, client and op.
+// append or ids batch is found by its ids; a create or fill, which has none, by its time, client and op.
 function logged(home: string, batch: Batch) {
   const key = (record: Record<string, unknown>) =>
-    batch.op === 'append' ? JSON.stringify(record.ids) : JSON.stringify([record.at, record.client, record.op, record.ids]);
+    withIds(batch.op) ? JSON.stringify(record.ids) : JSON.stringify([record.at, record.client, record.op, record.ids]);
   const want = key(batch);
   const holds = (line: string) => {
     try {
@@ -553,13 +565,13 @@ function recover(home: string, root: string, log: number) {
 // note holds one of its block ids or, for a create or fill, a Markdown file has the bytes of its write. Else an error
 // that names the journal: the batch's note write is unknown.
 function complete(file: string, root: string, { head, uncommitted, written, ...batch }: Pending): AuditRecord {
-  const sign = batch.op === 'append' ? 'its block ids' : 'the bytes of its write';
+  const sign = withIds(batch.op) ? 'its block ids' : 'the bytes of its write';
   const fix = `check it, append its record to audit.jsonl if a note holds ${sign}, then remove it`;
   let found;
   try {
     const sha = head === null ? undefined : findCommit(root, head, subject(batch));
     if (sha) return { ...batch, commit: sha };
-    if (batch.op === 'append') {
+    if ('ids' in batch) {
       const ids = new RegExp(` \\^(${batch.ids.join('|')})[ \\t]*\\r?$`, 'm');
       found = markdown(root).some((path) => ids.test(readFileSync(join(root, path), 'utf8')));
     } else found = markdown(root).some((path) => sha256(Buffer.concat([Buffer.from(`${path}\0`), readFileSync(join(root, path))])) === written);
@@ -652,9 +664,7 @@ async function batch(
   { client, wait = WAIT_MS, onEvent, dryRun }: Options,
   validate: () => void, step: (write: boolean) => Step, eventsOf: (added: Added[], at: string) => VaultEvent[],
 ) {
-  const root = realpathSync(vault);
-  const config = realpathSync(home);
-  if (config === root || config.startsWith(root + sep)) throw new Error(`the config folder ${home} lies inside the vault`);
+  const root = outsideVault(home, vault);
   // Before the validation, whose errors quote the text.
   const screened = texts(root);
   const blocked = Array.isArray(screened) ? screen(rules(root), screened) : screened;
@@ -672,8 +682,9 @@ async function batch(
       recover(home, root, log);
       const base = keep ? { uncommitted: keep } : prepare(root, path, before);
       const at = new Date().toISOString();
-      const record: Batch = op === 'append' ? { at, client, op, ids: added.map((entry) => entry.id) } : { at, client, op };
-      const written = op === 'append' ? {} : { written: sha256(`${path}\0${text}`) };
+      const record: Batch = withIds(op) ? { at, client, op: op as 'append' | 'ids', ids: added.map((entry) => entry.id) } :
+        { at, client, op: op as 'create' | 'fill' };
+      const written = withIds(op) ? {} : { written: sha256(`${path}\0${text}`) };
       try {
         writeJournal(home, { pending: { ...record, ...('uncommitted' in base ? { head: null, uncommitted: base.uncommitted } : { head: base.head }), ...written } });
         put();
@@ -749,7 +760,7 @@ async function batch(
   }
   if (failures.length > 0) {
     const what = failures.map(({ error, what }) => `${what}: ${error.message}`).join('; ');
-    const done = op === 'append' ? `${added.map((entry) => entry.id).join(' ')} were written` : `the ${op} was written`;
+    const done = withIds(op) ? `${added.map((entry) => entry.id).join(' ')} were written` : `the ${op} was written`;
     throw new Error(`${note}: ${done} but ${what}`, { cause: failures[0].error });
   }
   return added;
@@ -810,6 +821,54 @@ export async function append(home: string, snapshot: Snapshot, additions: Additi
       return { path, before: now.text, text, added, put: () => replace(file, note, text, now.stat) };
     },
     (added, at) => added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: items[i].kind, note, client: options.client, at })));
+}
+
+// The note's text with a new block id on each agent line of its records that has none, and those lines: a list line
+// of a record (records.ts) that ends in a source, a tick of the Tasks plugin after it included. The id goes before
+// the line's trailing blanks and line ending, with the prefix of the record's kind; every other byte stays. A line
+// that would read back otherwise with the id keeps its bytes and gets none.
+function withBlockIds(text: string, path: string) {
+  const lines: string[] = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const ids = noteIds(text);
+  const added: Added[] = [];
+  for (const { kind, line, parts } of records(parse(text), path)) {
+    if (parts?.source === undefined || parts.id !== undefined) continue;
+    const before = lines[line - 1];
+    const raw = parseLine(before);
+    if (raw === undefined) continue;
+    const id = newId(kinds[kind].prefix, ids);
+    const after = serializeLine({ ...raw, id });
+    const back = parseLine(after);
+    if (back?.id !== id || serializeLine({ ...back, id: undefined }) !== before) {
+      ids.delete(id);
+      continue;
+    }
+    lines[line - 1] = after;
+    added.push({ id, line, text: after.slice(0, after.length - raw.end.length) });
+  }
+  return { text: lines.join(''), added };
+}
+
+// Gives each agent line of the snapshot's note that has no block id one, in place (withBlockIds), for `sb migrate vault`,
+// and returns those lines; [] without a batch when no line needs one. The people policy of config.json in `home`
+// holds: a note it refuses throws RuleError and gets no id. The batch adds no text, so the policy rewrites no line, a
+// people note gets no `consent` key and the screen reads nothing. The batch, op `ids`, emits no event; the rest is
+// the batch's (batch), its commit holding the note alone.
+export async function addIds(home: string, snapshot: Snapshot, options: Options) {
+  checkClient(options.client);
+  const note = snapshot.path;
+  const file = locate(snapshot.vault, note);
+  if (withBlockIds(snapshot.text, note).added.length === 0) return [];
+  return batch(home, snapshot.vault, note, 'ids',
+    (root) => noteRefusal(policyPaths(root, note, file, realpathSync.native(file)), policy(home)) ?? [],
+    options, () => {},
+    (write) => {
+      const now = current(file, snapshot, write);
+      const { text, added } = withBlockIds(now.text, note);
+      const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
+      return { path, before: now.text, text, added, put: () => replace(file, note, text, now.stat) };
+    },
+    () => []);
 }
 
 // The lines of a text that the screen reads, and its check: one line of well-formed text each.
@@ -976,4 +1035,30 @@ export async function fill(home: string, snapshot: Snapshot, given: string, line
     return { path, before: now.text, text: result.text, added: [], put: () => replace(file, note, result.text, now.stat) };
   }, () => []);
   return { line };
+}
+
+// Starts the git repository of the vault, which must have none, under the vault lock, with a first commit that holds
+// the notes of the snapshots as read and nothing else (git.ts first). `sb migrate vault` runs it after the user's yes,
+// with the notes it is about to give block ids, so each later commit of theirs can be reverted. A note that group or
+// others cannot read stays out, as git stores its objects readable by others; with no note left, the first commit holds
+// none. Throws ConflictError, and starts nothing, when a note changed after it was read. It writes no note, so it has
+// no audit line, journal or event. Returns the commit.
+export async function startRepository(
+  home: string, vault: string, snapshots: Snapshot[], { client, wait = WAIT_MS }: Pick<Options, 'client' | 'wait'>,
+) {
+  checkClient(client);
+  const root = outsideVault(home, vault);
+  const release = await lock(home, wait);
+  try {
+    const files = snapshots.flatMap((snapshot) => {
+      if (realpathSync(snapshot.vault) !== root) throw new Error(`${snapshot.path} is not a note of ${vault}`);
+      const file = locate(vault, snapshot.path);
+      const { text, stat: now } = current(file, snapshot, false);
+      if ((now.mode & 0o044n) !== 0o044n) return [];
+      return [{ path: relative(root, file).split(sep).join('/'), text, mode: (now.mode & 0o100n) === 0n ? '100644' : '100755' }];
+    });
+    return first(root, files, (count) => `${client}: start the repository with ${count} notes`);
+  } finally {
+    release();
+  }
 }

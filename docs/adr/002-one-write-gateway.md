@@ -10,7 +10,7 @@ Agents write vault files directly by a 16 KB prose contract in `templates/core.m
 
 - A typed TypeScript core library owns every read and write of the vault. The CLI, the MCP server and the HTTP API call the same core functions.
 - Each write through the core runs these steps: parse, validate against the schema, screen the new text by `rules.md`, check people consent, write additively under a lock, assign a block id to each new line record and require its `(source: ...)`, append an entry to `audit.jsonl` and commit the batch to the vault's git repository.
-- Writes are additive. The only in-place edits are the ones `core.md` already allows (tick, supersede, alias add, forget, health fix). Edits a human must approve need a `confirmation_token` from a preceding `preview` call.
+- Writes are additive. The only in-place edits are the ones `core.md` already allows (tick, supersede, alias add, forget, health fix), and the block ids `sb migrate vault` adds to agent lines once ([migration-plan.md §3](../architecture/migration-plan.md) M1). Edits a human must approve need a `confirmation_token` from a preceding `preview` call.
 - No tool deletes or overwrites a user line. `forget_person` is the only deletion and needs a preview and a token.
 - The core never calls a language model. Mechanical rules (formats, ids, dedup, screening) move into code; judgement (what a mail means, which project it belongs to) stays in skill prose.
 - A `PreToolUse` guard hook denies the hosts' file-edit tools on vault paths and points the agent to the tools.

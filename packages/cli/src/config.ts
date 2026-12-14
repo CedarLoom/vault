@@ -39,6 +39,9 @@ export function configuredVault() {
   return vault;
 }
 
+// The text of config.json that updateConfig writes for its keys.
+export const configJson = (data: Record<string, unknown>) => `${JSON.stringify(data, null, 2)}\n`;
+
 // Rewrites $SECOND_BRAIN_HOME/config.json with `change` applied to its keys as stored; the other keys keep their values.
 // `backup` names a file of the config folder that first takes the config's bytes, created only where no file is, with
 // the config's mode. The config is written through its real path, so a symlinked config stays a symlink, by a temporary
@@ -68,7 +71,7 @@ export function updateConfig(change: (data: Record<string, unknown>) => void, ba
   }
   const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
-    writeFileSync(temp, `${JSON.stringify(data, null, 2)}\n`, { flag: 'wx', mode });
+    writeFileSync(temp, configJson(data), { flag: 'wx', mode });
     const now = lstatSync(file);
     if (now.ino !== before.ino || now.size !== before.size || now.mtimeMs !== before.mtimeMs) {
       throw new Error(`${file} changed while it was written; run the command again`);

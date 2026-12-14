@@ -1,5 +1,6 @@
 // The batch commit of the write gateway: commits the text it wrote to one note, and nothing else, into the vault's own
-// git repository. It never creates a repository and never changes another path of the user's index.
+// git repository. It never changes another path of the user's index, and creates a repository only by `first`, which
+// `sb migrate vault` runs after the user's yes.
 import { spawnSync } from 'node:child_process';
 import {
   closeSync, existsSync, fstatSync, futimesSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync,
@@ -78,6 +79,37 @@ export function prepare(root: string, path: string, text: string | undefined): B
     return { uncommitted: 'note-not-clean' };
   }
   return { root, path, head, mode: entry[1], blob: entry[2] };
+}
+
+// Starts a repository in the vault `root`, which must have none, and commits `files`, each a note's path and text as
+// read, as its first commit: the commit holds those paths and nothing else, and the index stages them as committed.
+// A file an ignore rule of the vault matches stays out; with no file left the commit holds none, so the branch never
+// stays without a commit. `message` gives the commit message for the count of files it holds. Git's identity is
+// checked before the repository starts, so a commit that cannot be made starts none. Returns the commit.
+export function first(root: string, files: { path: string; text: string; mode: string }[], message: (count: number) => string) {
+  if (existsSync(join(root, '.git'))) throw new Error(`${root} already has a git repository`);
+  for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) git(root, ['var', ident]);
+  git(root, ['init', '-q']);
+  const kept = files.filter(({ path }) => {
+    const ignored = run(root, ['check-ignore', '-q', '--no-index', '--', path], { literal: false });
+    if (ignored.status !== 0 && ignored.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${ignored.stderr.trim()}`);
+    return ignored.status === 1;
+  });
+  const entries = kept.map(({ path, text, mode }) =>
+    `${mode},${git(root, ['hash-object', '-w', `--path=${path}`, '--stdin'], { input: text })},${path}`);
+  const dir = mkdtempSync(join(tmpdir(), 'sb-index-'));
+  let sha;
+  try {
+    const index = join(dir, 'index');
+    for (const entry of entries) git(root, ['update-index', '--add', '--cacheinfo', entry], { index });
+    sha = git(root, ['commit-tree', git(root, ['write-tree'], { index }), '-F', '-'], { input: message(kept.length) });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // The empty old value: the branch must still have no commit.
+  git(root, ['update-ref', '-m', message(kept.length), 'HEAD', sha, '']);
+  for (const entry of entries) git(root, ['update-index', '--add', '--cacheinfo', entry]);
+  return sha;
 }
 
 // The commit after `head` on the current branch whose subject starts with `subject`, or undefined when there is none.

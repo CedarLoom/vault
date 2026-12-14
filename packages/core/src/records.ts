@@ -1,7 +1,7 @@
 // The line records of a note by docs/architecture/data-model.md §2: the list lines without indent under a record heading
 // and the meeting headings of a daily note, each with its line number and its record in the input shape of
 // packages/schema's LineRecord.
-import { type Kind, kinds } from './gateway.ts';
+import { type Kind, kinds } from './kinds.ts';
 import { type Line, parseLine } from './line.ts';
 import type { Note } from './note.ts';
 
