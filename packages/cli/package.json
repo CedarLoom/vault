@@ -33,6 +33,6 @@
     "@second-brain/core": "workspace:*",
     "@second-brain/index": "workspace:*",
     "@second-brain/schema": "workspace:*",
-    "rolldown": "1.3.4"
+    "rolldown": "1.5.0"
   }
 }
