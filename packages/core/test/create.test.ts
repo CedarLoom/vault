@@ -229,9 +229,15 @@ test('roles: a create keeps each line ending, and a name wrapped across one refu
     .rejects.toMatchObject({ name: 'RuleError', rule: 'people: a name' });
   await expect(fill(home, read(vault, 'goals.md'), 'Notes', ['Met Sam', 'Lee today'], { client: 'cli' }))
     .rejects.toMatchObject({ name: 'RuleError', rule: 'people: a name' });
+  // A name that wraps out of a list line too.
+  await expect(create(home, vault, 'career/list.md', '- Worked with Sam\nLee Ann\n', { client: 'cli' }))
+    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: a name' });
+  await expect(fill(home, read(vault, 'goals.md'), 'Notes', ['- Met Sam ', 'Lee today'], { client: 'cli' }))
+    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: a name' });
   expect(existsSync(join(vault, 'career/name.md'))).toBe(false);
+  expect(existsSync(join(vault, 'career/list.md'))).toBe(false);
   expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('# Goals\n');
-  expect(audit().map((line) => line.blocked)).toEqual([undefined, 'people: a name', 'people: a name']);
+  expect(audit().map((line) => line.blocked)).toEqual([undefined, ...Array(4).fill('people: a name')]);
 });
 
 test('roles: criteria set again reads the criteria it wrote as the same', async () => {

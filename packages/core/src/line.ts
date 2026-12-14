@@ -66,13 +66,13 @@ function stampsOf(rest: string) {
   return rest.slice(end);
 }
 
-function fieldsOf(text: string, stamps: string) {
-  // No prototype: a field named `__proto__` is a key like any other.
-  const fields: Record<string, string[]> = Object.create(null);
-  const add = (key: string, value: string) => (fields[key] ??= []).push(value);
-  // The text outside the fields, where a Tasks date counts: one inside a field's value is that value's.
-  let outside = '';
-  let from = 0;
+// A `[key:: value]` field of a text: the index of its `[`, the end of its `::`, the index of the `]` that closes it,
+// its key, and its value without surrounding blanks and without the caret of a block reference.
+export type FieldSpan = { start: number; open: number; end: number; key: string; value: string };
+
+// The fields of a text in line order.
+export function fieldSpans(text: string) {
+  const spans: FieldSpan[] = [];
   for (let i = text.indexOf('['); i !== -1; i = text.indexOf('[', i + 1)) {
     fieldKey.lastIndex = i;
     const key = fieldKey.exec(text);
@@ -86,10 +86,24 @@ function fieldsOf(text: string, stamps: string) {
     }
     // A field that never closes ends the scan: every later bracket lies inside it.
     if (end === text.length) break;
-    add(key[1], text.slice(i + key[0].length, end).trim().replace(/^\^(?=[A-Za-z0-9-]+$)/, ''));
-    outside += text.slice(from, i) + ' ';
-    from = end + 1;
+    const open = i + key[0].length;
+    spans.push({ start: i, open, end, key: key[1], value: text.slice(open, end).trim().replace(/^\^(?=[A-Za-z0-9-]+$)/, '') });
     i = end;
+  }
+  return spans;
+}
+
+function fieldsOf(text: string, stamps: string) {
+  // No prototype: a field named `__proto__` is a key like any other.
+  const fields: Record<string, string[]> = Object.create(null);
+  const add = (key: string, value: string) => (fields[key] ??= []).push(value);
+  // The text outside the fields, where a Tasks date counts: one inside a field's value is that value's.
+  let outside = '';
+  let from = 0;
+  for (const { start, end, key, value } of fieldSpans(text)) {
+    add(key, value);
+    outside += text.slice(from, start) + ' ';
+    from = end + 1;
   }
   outside += text.slice(from) + stamps;
   for (const [, symbol, date] of outside.matchAll(tasksDate)) add(tasksKey[symbol], date);

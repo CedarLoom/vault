@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { create, fill } from '../src/gateway.ts';
-import { type Addition, addLog, append, read, RuleError, type VaultEvent } from '../src/index.ts';
+import { type Addition, addAchievement, addLog, append, read, RuleError, type VaultEvent } from '../src/index.ts';
 
 // A scratch config folder and vault per test: never the real ones.
 let dir: string;
@@ -285,12 +285,48 @@ test('roles: a create or fill anywhere in the vault stores group labels, not nam
   expect(existsSync(join(vault, 'career/jo.md'))).toBe(false);
 });
 
+test('roles: a create keeps a listed value an alias equals, and a name in a block id refuses a create or fill', async () => {
+  configure(roles);
+  put('people/team/Win Lee.md', '---\naliases: [Win]\n---\n');
+  await create(home, vault, 'career/win.md', '- Shipped [type:: win]\n', { client: 'cli' });
+  expect(note('career/win.md')).toBe('- Shipped [type:: win]\n');
+  await expect(create(home, vault, 'career/id.md', '- Met her ^Riya\n', { client: 'cli' }))
+    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: a name' });
+  await expect(fill(home, read(vault, project), 'Notes', ['- Met her ^riya'], { client: 'cli' }))
+    .rejects.toMatchObject({ name: 'RuleError', rule: 'people: a name' });
+  expect(existsSync(join(vault, 'career/id.md'))).toBe(false);
+  expect(note(project)).toBe(plain);
+});
+
 test('roles: a label the rewrite wrote is not read as a name again', async () => {
   configure(roles);
   put('people/customer side/Ana Wu.md', '## Log\n');
   put('people/Max Roe.md', '---\naliases: [customer]\nrelation: peer\n---\n');
   expect((await refused(project, [line('Met [[people/customer side/Ana Wu]]')])).rule).toBe('people: a name');
   expect(note(project)).toBe(plain);
+});
+
+test('roles: a field key, a fixed value and the source marker stay where an alias equals them', async () => {
+  configure(roles);
+  put('people/team/Win Lee.md', '---\naliases: [Win, Kind, Delivery, Source]\n---\n');
+  const input = { date: '2026-12-12', text: 'Shipped billing with Win', kind: 'delivery' as const, source: 'chat' };
+  const added = await addAchievement(home, read(vault, project), input, { client: 'cli' });
+  const expected = '- 2026-12-12 Shipped billing with team [type:: win] [kind:: delivery] (source: chat)';
+  expect(note(project)).toBe(`${plain}\n## Wins\n\n${expected} ^${added.id}\n`);
+  // A full name split by a kept field or `(source: ` names no one.
+  const split = ['- 2026-12-12 Thanks Sam [type:: win] Lee (source: chat)', '- 2026-12-12 Call with Sam (source: Lee mail)'];
+  const kept = await append(home, read(vault, project), split.map((text) => ({ kind: 'log', text })), { client: 'cli' });
+  expect(kept.map(({ text }) => text)).toEqual(split.map((text, i) => `${text} ^${kept[i].id}`));
+});
+
+test('roles: a name in a field key or in a value its key does not take never reaches the note', async () => {
+  configure(roles);
+  put('people/team/Bo Li.md', '---\naliases: [明]\n---\n');
+  expect((await refused(project, [line('Shipped [Riya:: billing]')])).rule).toBe('people: a name');
+  expect((await refused(project, [{ kind: 'log', text: '- [明] Shipped (source: chat)' }])).rule).toBe('people: a name');
+  expect(note(project)).toBe(plain);
+  const [added] = await append(home, read(vault, project), [line('Shipped [status:: Riya] [owe:: Riya]')], { client: 'cli' });
+  expect(added.text).toBe(`- 2026-12-12 Shipped [status:: management] [owe:: management] (source: chat) ^${added.id}`);
 });
 
 test('roles: an unclosed link of 200000 characters costs linear time', async () => {

@@ -5,7 +5,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { Config } from '@second-brain/schema';
+import { Config, InlineFields, Person } from '@second-brain/schema';
+import { type FieldSpan, fieldSpans, parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { noteKind, notePaths } from './paths.ts';
 
@@ -126,12 +127,33 @@ function persons(root: string) {
   return found;
 }
 
+// A known field of packages/schema's InlineFields, by its key.
+const known = (key: string) =>
+  (Object.hasOwn(InlineFields.shape, key) ? InlineFields.shape[key as keyof typeof InlineFields.shape].unwrap() : undefined);
+// Whether a field's value stays as given: its key is known and of a form other than free text or a person (Person is
+// packages/schema's free text too), such as a date, an id or a closed list, and that form takes the value.
+function fixed({ key, value }: FieldSpan) {
+  const schema = known(key);
+  return schema !== undefined && schema !== Person && !('element' in schema && schema.element === Person) &&
+    schema.safeParse(value).success;
+}
+// Whether a fixed value is one of a closed list, such as the `win` of `[type:: win]`: a word of the schema, not a name,
+// whatever alias a person has.
+const listed = ({ key }: FieldSpan) => {
+  const type = known(key)!.def;
+  return type.type === 'enum' || (type.type === 'union' && type.options.every((option) => option.def.type === 'enum'));
+};
+
 // The texts with each name and alias of a person note in people/ replaced by the person's label, as a whole word in any
-// case, and each [[link]] to such a note by a link to the label, in one pass, so a label is never read as a name. A text
-// that names no one stays as it is; one that does is in Unicode NFC. The refusal when a named person has no label, or
-// when a name stays in a rewritten text, compared as `key` folds it and with its percent escapes decoded: a case that
-// the regex folds otherwise, such as \u0130, or a link target with an escaped letter. With `eol`, the texts are adjacent
-// lines of one note, which the check also reads joined by it: a name can wrap across a line ending.
+// case, and each [[link]] to such a note by a link to the label, in one pass, so a label is never read as a name. In a
+// list line only the free parts change: the text outside the fields, the values of the fields that are not fixed and
+// the source's value. Its marker, checkbox, field keys, fixed values, `(source: `, Tasks plugin fields and block id stay
+// as given, so a person named Win leaves `[type:: win]` as it is. A text that names no one stays as it is; one that
+// does is in Unicode NFC. The refusal when a named person has no label, or when a name stays in a rewritten text outside its known
+// field keys and the fixed values of a closed list, compared as `key` folds it and with its percent escapes decoded: a
+// case that the regex folds otherwise, such as \u0130, a link target with an escaped letter, or a name in a field key,
+// a checkbox or a block id. With `eol`, the texts are adjacent lines of one note, which the check also reads joined by it: a name
+// can wrap across a line ending.
 export function rewrite(root: string, texts: string[], eol?: string): string[] | typeof refusals.label {
   const byKey = persons(root);
   if (byKey.size === 0) return texts;
@@ -147,6 +169,7 @@ export function rewrite(root: string, texts: string[], eol?: string): string[] |
     if (!found) unlabeled = true;
     return found ?? '';
   };
+  // Each text as rewritten, and what of it the check reads.
   const rewritten = texts.map((text) => {
     const nfc = text.normalize('NFC');
     let changed = false;
@@ -154,18 +177,47 @@ export function rewrite(root: string, texts: string[], eol?: string): string[] |
       changed = true;
       return label(name);
     };
-    const result = nfc.replace(either, (whole, target: string | undefined) => {
+    const free = (part: string) => part.replace(either, (whole, target: string | undefined) => {
       if (target === undefined) return named(whole);
       const name = target.split('/').at(-1)!.replace(/\.md$/i, '');
       // A link to another note keeps its target, with each name in it replaced.
       return byKey.has(key(name)) ? `[[${named(name)}]]` : whole.replace(word, named);
     });
-    return changed ? result : text;
+    const line = parseLine(nfc);
+    if (!line) {
+      const result = free(nfc);
+      return { text: changed ? result : text, checked: result };
+    }
+    // The text with its free parts rewritten, and the line as the check reads it: with its known keys, listed values
+    // and `(source: ` replaced by a NUL, which is no blank, letter or digit, and a NUL before its block id, so no name
+    // spans two parts of the line. A block id stays as given, and one that names a person refuses the line. Its trailing
+    // blanks and line ending stay, so a name that wraps across the line ending stays one name.
+    let result = '';
+    let checked = `${line.indent}${line.marker} ${line.checkbox ?? ''}\0`;
+    let from = 0;
+    for (const span of fieldSpans(line.text)) {
+      const { start, open, end, key: name } = span;
+      const outside = free(line.text.slice(from, start));
+      const value = line.text.slice(open, end + 1);
+      const kept = fixed(span);
+      const written = kept ? value : free(value);
+      result += outside + line.text.slice(start, open) + written;
+      checked += `${outside}${known(name) ? '\0' : line.text.slice(start, open)}${kept && listed(span) ? '\0' : written}`;
+      from = end + 1;
+    }
+    const rest = free(line.text.slice(from));
+    const source = line.source === undefined ? undefined : free(line.source);
+    result = serializeLine({ ...line, text: result + rest, source });
+    const tail = `${source === undefined ? '' : `\0${source}\0`}${line.stamps ?? ''}${line.id === undefined ? '' : `\0${line.id}`}`;
+    checked += `${rest}${tail}${line.end}`;
+    return { text: changed ? result : text, checked };
   });
   if (unlabeled) return refusals.label;
-  const checked = eol === undefined ? rewritten : [...rewritten, rewritten.join(eol)];
-  if (checked.some((text) => left.test(key(decode(text))))) return refusals.name;
-  return rewritten;
+  const checked = rewritten.map(({ checked }) => checked);
+  if ((eol === undefined ? checked : [...checked, checked.join(eol)]).some((text) => left.test(key(decode(text))))) {
+    return refusals.name;
+  }
+  return rewritten.map(({ text }) => text);
 }
 
 // The lines of a note's text, each with its line ending, for `rewrite` with `eol` '': each line is rewritten alone, so
