@@ -1,17 +1,20 @@
 // The record operations of the write gateway: each writes one line in its kind's shape of docs/architecture/data-model.md
 // §2 under its heading, through append, and skips a line whose twin the note holds. A derived note and the review
-// criteria of goals.md go through create and fill.
-import { existsSync, realpathSync } from 'node:fs';
+// criteria of goals.md go through create and fill; a task is ticked through tick, with the token of its preview.
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { Achievement, Commitment, Decision, Goals, Log, Meeting, Task } from '@second-brain/schema';
+import { Achievement, Commitment, Decision, Goals, IsoDate, Log, Meeting, Task } from '@second-brain/schema';
 import {
-  type Added, append, breaksSection, ConflictError, create, fill, type Options, read, type Snapshot,
+  type Added, append, breaksSection, ConflictError, create, fill, type Options, outsideVault, read, type Snapshot, tick,
 } from './gateway.ts';
 import { type Kind, kinds } from './kinds.ts';
+import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
+import { notePaths } from './paths.ts';
 import { asWritten, noteLines } from './people.ts';
 import { type Item, normalized, records } from './records.ts';
 import { rules, screen } from './screen.ts';
+import { bindOf, grantOf, issue, redeem, TokenError } from './token.ts';
 
 // A new task. Each value is one line; a date is YYYY-MM-DD; `reopens` is the block id of the closed task, without caret.
 export type TaskInput = { text: string; source: string; due?: string; created?: string; ref?: string; reopens?: string };
@@ -110,12 +113,18 @@ function shape(kind: ListKind, date: string | undefined, text: string, source: s
 // as append writes it, which roles mode rewrites (people.ts). A skip writes nothing: no lock, audit line, commit or
 // event. A line the screen or the roles-mode rewrite refuses goes to append before its shape is checked, whose errors
 // can quote the text: append's refusal names the rule, never the text, by an audit line and an event.
+// The raw folder, `inbox` or `archive`, a note lies in by the real folders, as the gateway writes through them, in any
+// case: a symbolic link into inbox/ is inbox/. Undefined for any other note.
+function rawFolder(root: string, note: string) {
+  const top = relative(root, realpathSync(join(root, dirname(note)))).split(sep)[0].toLowerCase();
+  return top === 'inbox' || top === 'archive' ? top : undefined;
+}
+
 async function add(home: string, snapshot: Snapshot, kind: Kind, { line, verify }: Draft, options: Options): Promise<Result> {
   const note = snapshot.path;
-  // By the real folders, as append writes through them: a symbolic link into inbox/ is inbox/.
   const root = realpathSync(snapshot.vault);
-  const top = relative(root, realpathSync(join(root, dirname(note)))).split(sep)[0].toLowerCase();
-  if (top === 'inbox' || top === 'archive') throw new ShapeError(`${article(kind)} goes into a note, not into ${top}/: ${note}`);
+  const top = rawFolder(root, note);
+  if (top) throw new ShapeError(`${article(kind)} goes into a note, not into ${top}/: ${note}`);
   const addition = [{ kind, text: line }];
   const written = asWritten(home, root, [line]);
   if (!Array.isArray(written) || screen(rules(root), [line, ...written])) {
@@ -379,4 +388,140 @@ export async function setReviewCriteria(home: string, snapshot: Snapshot, criter
     note: snapshot.path, ...(options.dryRun && { dryRun: true as const }),
     items: items.map((item): CriteriaItem => ({ label: item.label, state: 'written', line: line + at.get(item)! })),
   };
+}
+
+// A line record found by its block id: the note as read, the record and the line as the note holds it.
+export type Found = { snapshot: Snapshot; item: Item; text: string };
+
+// The line records of the vault's notes (notePaths) that hold the block id `id`, without caret, in path order, and
+// the notes it could not read, such as one that is not valid UTF-8, with the reason. A note that changed while it was
+// read, or a file system error, is thrown.
+export function findItem(vault: string, id: string) {
+  const found: Found[] = [];
+  const skipped: { note: string; reason: string }[] = [];
+  for (const note of notePaths(vault)) {
+    let snapshot;
+    try {
+      snapshot = read(vault, note);
+    } catch (error) {
+      if (error instanceof ConflictError || (error as NodeJS.ErrnoException).code !== undefined) throw error;
+      skipped.push({ note, reason: (error as Error).message });
+      continue;
+    }
+    const lines = snapshot.text.split(/\r?\n/);
+    for (const item of records(parse(snapshot.text), note)) {
+      if (item.record.id === id) found.push({ snapshot, item, text: lines[item.line - 1] });
+    }
+  }
+  return { found, skipped };
+}
+
+// The tick of the task line `^<id>` on `date`, by the checks of a tick: the one line of the vault's notes that holds
+// the id, which no unreadable note may hide, is an open or doing task under `## Tasks` of a note outside inbox/ and
+// archive/ that the agent wrote, with its `(source: ...)`, and without a completion or cancelled date. The line after
+// it has `x` in its checkbox and ` [completion:: <date>]` right before its source; no other byte changes. Throws
+// ShapeError, as nothing may be ticked. `bind` hashes the vault's real path, the note path, line number and the line
+// before and after, so a token of one vault ticks no line of another.
+function tickOf(vault: string, id: string, date: string) {
+  if (!/^t[0-9a-z]{6}$/.test(id)) throw new ShapeError(`a tick takes the block id of a task the core wrote, such as t1a2b3c: ${id}`);
+  if (!IsoDate.safeParse(date).success) throw new ShapeError(`a tick's date is a date YYYY-MM-DD: ${date}`);
+  const { found, skipped } = findItem(vault, id);
+  if (skipped.length > 0) {
+    throw new ShapeError(`no tick while a note cannot be read, as it could hold ^${id}: ` +
+      skipped.map(({ note, reason }) => `${note}: ${reason}`).join('; '));
+  }
+  if (found.length === 0) throw new ShapeError(`no line holds ^${id}`);
+  if (found.length > 1) {
+    throw new ShapeError(`^${id} stands on more than one line: ${found.map(({ snapshot, item }) => `${snapshot.path}:${item.line}`).join(', ')}`);
+  }
+  const [{ snapshot, item }] = found;
+  const where = `${snapshot.path}:${item.line}`;
+  const root = realpathSync(vault);
+  if (rawFolder(root, snapshot.path)) throw new ShapeError(`${where} lies in raw material, not in a note`);
+  if (item.kind !== 'task') throw new ShapeError(`${where} is ${article(item.kind)}, not a task`);
+  const before = (snapshot.text.match(/[^\n]*\n|[^\n]+$/g) ?? [])[item.line - 1];
+  const parts = parseLine(before);
+  if (parts?.id !== id || parts.indent !== '') throw new ShapeError(`${where} is no task line that ends with ^${id}`);
+  if (parts.source === undefined) throw new ShapeError(`${where} is the user's line, without a (source: ...) at its end`);
+  const from = item.record.state;
+  if (from !== 'open' && from !== 'doing') throw new ShapeError(`${where} is no open task: ${from ?? 'no checkbox'}`);
+  if (parts.fields.completion !== undefined || parts.fields.cancelled !== undefined) {
+    throw new ShapeError(`${where} already holds a completion or cancelled date`);
+  }
+  const after = serializeLine({ ...parts, checkbox: 'x', text: `${parts.text} [completion:: ${date}]` });
+  const back = parseLine(after);
+  if (back?.source !== parts.source || back.id !== id || JSON.stringify(back.fields.completion) !== JSON.stringify([date])) {
+    throw new ShapeError(`${where} would not read back ticked`);
+  }
+  return {
+    snapshot, line: item.line, before, after, from, bind: bindOf([root, snapshot.path, String(item.line), before, after]),
+  };
+}
+
+// Throws ShapeError when the ticked line, read back, breaks the task schema, such as by a due date that is no date: the
+// record without its fields, and each value of a field the schema knows. A field it does not know, such as a Tasks
+// plugin's scheduled date or the user's `[priority:: high]`, stays as the line holds it. Its error can quote the name of
+// a field the line holds (check), so a tick runs it after the screen.
+function checkTicked(after: string) {
+  const items = records(parse(`## ${kinds.task.heading}\n${after.replace(/\r?\n$/, '')}\n`), 'note.md');
+  if (items.length !== 1) throw new ShapeError('a ticked line would not read back as one task');
+  const { fields = {}, ...rest } = items[0].record;
+  check('task', { ...rest, fields: {} });
+  const known = Task.shape.fields.shape;
+  for (const [key, value] of Object.entries(fields)) {
+    if (!Object.hasOwn(known, key)) continue;
+    for (const one of [value].flat()) check('task', { ...rest, fields: { [key]: one } });
+  }
+}
+
+// The vault's real path, after outsideVault, when the config folder's `tokens/`, where the grants lie (token.ts), is not
+// the vault: else a preview would write its grant into the vault.
+function tokensOutside(home: string, vault: string) {
+  const root = outsideVault(home, vault);
+  const tokens = statSync(join(home, 'tokens'), { throwIfNoEntry: false });
+  const top = statSync(root);
+  if (tokens && tokens.dev === top.dev && tokens.ino === top.ino) {
+    throw new Error(`the vault ${vault} is the tokens folder of the config folder ${home}`);
+  }
+  return root;
+}
+
+// A tick as its preview shows it: the line before and after, without line ending, and the token that allows it.
+export type TickPreview = { id: string; note: string; line: number; before: string; after: string; token: string };
+
+// `task tick <id>` without a token: the preview of the tick of the task line `^<id>` on `date` (tickOf) and a token for
+// it, stored in the config folder `home` (token.ts). The ticked line passes the task schema (checkTicked). It writes
+// nothing to the vault.
+export function previewTick(home: string, vault: string, id: string, date: string): TickPreview {
+  tokensOutside(home, vault);
+  const { snapshot, line, before, after, bind } = tickOf(vault, id, date);
+  checkTicked(after);
+  const token = issue(home, { op: 'tick', id, date, bind });
+  const bare = (text: string) => text.replace(/\r?\n$/, '');
+  return { id, note: snapshot.path, line, before: bare(before), after: bare(after), token };
+}
+
+// `task tick <id> --token <token>`: ticks the task line `^<id>` as the token's preview showed it, through tick, and
+// uses the token up. Throws TokenError, and writes nothing, for a token that is missing, used, of another line, or
+// whose line changed after the preview; ShapeError when the line can no longer be ticked (tickOf) or the ticked line
+// breaks the task schema (checkTicked). Under the lock, after the screen, the checks of tickOf run again over the whole
+// vault, so a note that came to hold the id while the tick waited refuses it; a refusal there keeps the token. The rest
+// is tick's.
+export async function tickTask(home: string, vault: string, id: string, token: string, options: Options): Promise<Result> {
+  tokensOutside(home, vault);
+  const grant = grantOf(home, token);
+  if (grant.op !== 'tick' || grant.id !== id) throw new TokenError(`refused: the token is not for a tick of ^${id}`);
+  const { snapshot, line, before, after, from, bind } = tickOf(vault, id, grant.date);
+  const changed = new TokenError('refused: the line changed after its preview; preview it again');
+  if (bind !== grant.bind) throw changed;
+  const added = await tick(home, snapshot, {
+    id, line, before, after, from,
+    check: () => {
+      const now = tickOf(vault, id, grant.date);
+      if (now.bind !== bind || grantOf(home, token).bind !== bind) throw changed;
+      checkTicked(now.after);
+    },
+    redeem: () => redeem(home, token),
+  }, options);
+  return options.dryRun ? { note: snapshot.path, dryRun: true, line, text: added.text } : { note: snapshot.path, ...added };
 }

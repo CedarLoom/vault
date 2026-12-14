@@ -4,7 +4,7 @@
 // cannot read, such as one that is not valid UTF-8, is skipped and named on stderr. It writes nothing. Exit 0 when
 // found, 1 when no line holds the id, 2 on a bad call, an id two lines hold, or an error.
 import { parseArgs } from 'node:util';
-import { ConflictError, notePaths, parse, read, records } from '@second-brain/core';
+import { findItem } from '@second-brain/core';
 import { BlockId } from '@second-brain/schema';
 import { configuredVault } from './config.ts';
 
@@ -24,21 +24,9 @@ export function get(args: string[]): number {
   }
   let found;
   try {
-    const vault = configuredVault();
-    found = notePaths(vault).flatMap((note) => {
-      let text;
-      try {
-        ({ text } = read(vault, note));
-      } catch (error) {
-        // As sb validate: a note that changed while it was read, or a file system error, fails the run.
-        if (error instanceof ConflictError || (error as NodeJS.ErrnoException).code !== undefined) throw error;
-        console.error(`sb get: skipped ${note}: ${(error as Error).message}`);
-        return [];
-      }
-      const lines = text.split(/\r?\n/);
-      return records(parse(text), note).filter(({ record }) => record.id === id)
-        .map(({ line, record }) => ({ note, line, text: lines[line - 1], record }));
-    });
+    const result = findItem(configuredVault(), id);
+    for (const { note, reason } of result.skipped) console.error(`sb get: skipped ${note}: ${reason}`);
+    found = result.found.map(({ snapshot, item, text }) => ({ note: snapshot.path, line: item.line, text, record: item.record }));
   } catch (error) {
     console.error(`sb get: ${(error as Error).message}`);
     return 2;

@@ -1,11 +1,14 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import {
+  cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync,
+} from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import {
-  addAchievement, addCommitment, addDecision, addLog, addMeeting, addTask, ConflictError, read, RuleError, ShapeError,
-  type VaultEvent,
+  addAchievement, addCommitment, addDecision, addLog, addMeeting, addTask, ConflictError, previewTick, read, RuleError,
+  ShapeError, tickTask, TokenError, type VaultEvent,
 } from '../src/index.ts';
+import { bindOf, issue } from '../src/token.ts';
 
 // A scratch config folder and vault per test: never the real ones.
 let dir: string;
@@ -303,4 +306,197 @@ test('a dry run returns the line it would write and writes nothing', async () =>
   expect(note()).toBe(text);
   expect(events).toEqual([]);
   expect(readdirSync(home)).toEqual([]);
+});
+
+// A note with two agent tasks, a done one and the user's own, with Windows line endings on one line to show that a tick
+// keeps every other byte.
+const tasks = '# Billing\n\n## Tasks\n\n- [ ] Send billing draft [due:: 2026-12-09] (source: chat) ^t000001\r\n' +
+  '- [/] Call the bank (source: mail 2026-12-05 "Bank") ^t000002\n- [x] Old task [completion:: 2026-12-01] (source: chat) ^t000003\n' +
+  '- [ ] My own task ^t000004\n\n## Log\n';
+const ticked1 = '- [x] Send billing draft [due:: 2026-12-09] [completion:: 2026-12-14] (source: chat) ^t000001';
+const audit = () => readFileSync(join(home, 'audit.jsonl'), 'utf8');
+const tokens = () => readdirSync(join(home, 'tokens'));
+
+test('tick without token: refused, the note, audit log and tokens stay as they were', async () => {
+  writeFileSync(join(vault, path), tasks);
+  const preview = previewTick(home, vault, 't000001', '2026-12-14');
+  const events: VaultEvent[] = [];
+  for (const token of ['', 'no-token', '0'.repeat(32)]) {
+    await expect(tickTask(home, vault, 't000001', token, { client: 'test', onEvent: (event) => events.push(event) }))
+      .rejects.toThrow(TokenError);
+  }
+  expect(note()).toBe(tasks);
+  expect(events).toEqual([]);
+  expect(readdirSync(home)).toEqual(['tokens']);
+  expect(tokens()).toHaveLength(1);
+  // The preview's token still works.
+  await tickTask(home, vault, 't000001', preview.token, { client: 'test' });
+  expect(note()).toBe(tasks.replace(/- \[ \] Send billing draft[^\r]*/, ticked1));
+});
+
+test('tick with token: the preview shows the line; the tick adds completion before the source and x, one event', async () => {
+  writeFileSync(join(vault, path), tasks);
+  const preview = previewTick(home, vault, 't000001', '2026-12-14');
+  expect(preview).toEqual({
+    id: 't000001', note: path, line: 5, token: expect.stringMatching(/^[0-9a-f]{32}$/),
+    before: '- [ ] Send billing draft [due:: 2026-12-09] (source: chat) ^t000001', after: ticked1,
+  });
+  // A preview writes nothing to the vault and no audit line.
+  expect(note()).toBe(tasks);
+  expect(readdirSync(home)).toEqual(['tokens']);
+  // A dry run checks the token and uses it not.
+  expect(await tickTask(home, vault, 't000001', preview.token, { client: 'test', dryRun: true }))
+    .toEqual({ note: path, dryRun: true, line: 5, text: ticked1 });
+  expect(note()).toBe(tasks);
+  const events: VaultEvent[] = [];
+  const result = await tickTask(home, vault, 't000001', preview.token, { client: 'test', onEvent: (event) => events.push(event) });
+  expect(result).toEqual({ note: path, id: 't000001', line: 5, text: ticked1 });
+  expect(note()).toBe('# Billing\n\n## Tasks\n\n' + ticked1 + '\r\n' +
+    '- [/] Call the bank (source: mail 2026-12-05 "Bank") ^t000002\n- [x] Old task [completion:: 2026-12-01] (source: chat) ^t000003\n' +
+    '- [ ] My own task ^t000004\n\n## Log\n');
+  expect(events).toEqual([
+    { type: 'item.state_changed', id: 't000001', from: 'open', to: 'done', note: path, client: 'test', at: events[0].at },
+  ]);
+  expect(JSON.parse(audit())).toEqual({ at: events[0].at, client: 'test', op: 'tick', ids: ['t000001'], commit: null, uncommitted: 'no-repository' });
+  expect(tokens()).toEqual([]);
+
+  // A doing task is ticked from doing.
+  const doing = previewTick(home, vault, '^t000002'.slice(1), '2026-12-13');
+  expect(doing.after).toBe('- [x] Call the bank [completion:: 2026-12-13] (source: mail 2026-12-05 "Bank") ^t000002');
+  const changed: VaultEvent[] = [];
+  await tickTask(home, vault, 't000002', doing.token, { client: 'test', onEvent: (event) => changed.push(event) });
+  expect(changed.map((event) => event.type === 'item.state_changed' && event.from)).toEqual(['doing']);
+});
+
+test('token once: a used token, the token of another line and a token whose line changed are refused', async () => {
+  writeFileSync(join(vault, path), tasks);
+  const first = previewTick(home, vault, 't000001', '2026-12-14');
+  const second = previewTick(home, vault, 't000002', '2026-12-14');
+  // Only for its line: the token of ^t000001 does not tick ^t000002, which stays open.
+  await expect(tickTask(home, vault, 't000002', first.token, { client: 'test' })).rejects.toThrow('not for a tick of ^t000002');
+  expect(note()).toBe(tasks);
+  await tickTask(home, vault, 't000001', first.token, { client: 'test' });
+  const after = note();
+  // Once: also after the user un-ticks the line back to the bytes the preview showed.
+  await expect(tickTask(home, vault, 't000001', first.token, { client: 'test' })).rejects.toThrow('unknown or was used');
+  writeFileSync(join(vault, path), tasks);
+  await expect(tickTask(home, vault, 't000001', first.token, { client: 'test' })).rejects.toThrow(TokenError);
+  expect(note()).toBe(tasks);
+  expect(after).not.toBe(tasks);
+  // A line that changed after its preview: its token is refused and kept, the note stays.
+  const edited = tasks.replace('Call the bank', 'Call the bank today');
+  writeFileSync(join(vault, path), edited);
+  await expect(tickTask(home, vault, 't000002', second.token, { client: 'test' })).rejects.toThrow('changed after its preview');
+  expect(note()).toBe(edited);
+  expect(tokens()).toHaveLength(1);
+  expect(audit().trim().split('\n')).toHaveLength(1);
+});
+
+test('tick preview refuses a done task, the user\'s line, an unknown or repeated id, another kind, and an unreadable note', async () => {
+  writeFileSync(join(vault, path), tasks.replace('## Log\n', '## Log\n\n- 2026-12-01 Started (source: chat) ^t000005\n'));
+  writeFileSync(join(vault, 'projects/shop.md'), '## Tasks\n\n- [ ] Copy (source: chat) ^t000006\n');
+  writeFileSync(join(vault, 'projects/copy.md'), '## Tasks\n\n- [ ] Copy (source: chat) ^t000006\n');
+  for (const [id, message] of [
+    ['t000003', 'is no open task: done'], ['t000004', 'is the user\'s line'], ['t000009', 'no line holds ^t000009'],
+    ['t000006', 'stands on more than one line'], ['t000005', 'is a log, not a task'], ['abc', 'such as t1a2b3c'],
+  ]) {
+    expect(() => previewTick(home, vault, id, '2026-12-14')).toThrow(message);
+  }
+  expect(() => previewTick(home, vault, 't000001', '2026-02-30')).toThrow('a date YYYY-MM-DD');
+  writeFileSync(join(vault, 'projects/broken.md'), Buffer.from([0xff, 0x0a]));
+  expect(() => previewTick(home, vault, 't000001', '2026-12-14')).toThrow('no tick while a note cannot be read');
+  expect(readdirSync(home)).toEqual([]);
+});
+
+test('tick refusals: a people note without crm consent and a line that breaks a rule, with an audit line each', async () => {
+  mkdirSync(join(vault, 'people'));
+  writeFileSync(join(vault, 'people/team.md'), '## Tasks\n\n- [ ] Plan the offsite (source: chat) ^t000007\n');
+  writeFileSync(join(vault, path), '## Tasks\n\n- [ ] Pay the salary (source: chat) ^t000008\n');
+  const person = previewTick(home, vault, 't000007', '2026-12-14');
+  const pay = previewTick(home, vault, 't000008', '2026-12-14');
+  writeFileSync(join(vault, 'rules.md'), '## Your rules\n\n### Pay\n\nSkip line: salary\n');
+  const events: VaultEvent[] = [];
+  const onEvent = (event: VaultEvent) => events.push(event);
+  await expect(tickTask(home, vault, 't000007', person.token, { client: 'test', onEvent })).rejects.toThrow(RuleError);
+  await expect(tickTask(home, vault, 't000008', pay.token, { client: 'test', onEvent })).rejects.toThrow(RuleError);
+  expect(readFileSync(join(vault, 'people/team.md'), 'utf8')).toBe('## Tasks\n\n- [ ] Plan the offsite (source: chat) ^t000007\n');
+  expect(note()).toBe('## Tasks\n\n- [ ] Pay the salary (source: chat) ^t000008\n');
+  expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['people: no crm consent', 'Pay']);
+  expect(audit().trim().split('\n').map((line) => ({ ...JSON.parse(line), at: 'at' }))).toEqual([
+    { at: 'at', client: 'test', op: 'tick', blocked: 'people: no crm consent' },
+    { at: 'at', client: 'test', op: 'tick', blocked: 'Pay' },
+  ]);
+  expect(tokens()).toHaveLength(2);
+});
+
+test('tick token binds its vault: a copy of the vault refuses it, an alias of the same vault takes it', async () => {
+  writeFileSync(join(vault, path), tasks);
+  const preview = previewTick(home, vault, 't000001', '2026-12-14');
+  const copy = join(dir, 'copy');
+  cpSync(vault, copy, { recursive: true });
+  await expect(tickTask(home, copy, 't000001', preview.token, { client: 'test' })).rejects.toThrow('changed after its preview');
+  expect(readFileSync(join(copy, path), 'utf8')).toBe(tasks);
+  expect(tokens()).toHaveLength(1);
+  const alias = join(dir, 'alias');
+  symlinkSync(vault, alias);
+  await tickTask(home, alias, 't000001', preview.token, { client: 'test' });
+  expect(note()).toBe(tasks.replace(/- \[ \] Send billing draft[^\r]*/, ticked1));
+});
+
+test('tick refuses a vault that is the tokens folder of the config folder, and writes no grant into it', async () => {
+  const inside = join(home, 'tokens');
+  mkdirSync(join(inside, 'projects'), { recursive: true, mode: 0o755 });
+  writeFileSync(join(inside, path), tasks);
+  const mode = statSync(inside).mode;
+  expect(() => previewTick(home, inside, 't000001', '2026-12-14')).toThrow('is the tokens folder of the config folder');
+  await expect(tickTask(home, inside, 't000001', '0'.repeat(32), { client: 'test' })).rejects.toThrow('is the tokens folder');
+  expect(readdirSync(inside)).toEqual(['projects']);
+  expect(statSync(inside).mode).toBe(mode);
+  expect(readFileSync(join(inside, path), 'utf8')).toBe(tasks);
+});
+
+test('tick refuses a ticked line that breaks the task schema, after the screen, and keeps the token', async () => {
+  const bad = '- [ ] Pay the invoice [due:: not-a-date] (source: chat) ^t000010\n';
+  const text = `## Tasks\n\n${bad}`;
+  writeFileSync(join(vault, path), text);
+  expect(() => previewTick(home, vault, 't000010', '2026-12-14')).toThrow(ShapeError);
+  expect(() => previewTick(home, vault, 't000010', '2026-12-14')).toThrow('due');
+  // A grant for that line, as a preview without the schema check would issue it: the tick refuses it too.
+  const after = '- [x] Pay the invoice [due:: not-a-date] [completion:: 2026-12-14] (source: chat) ^t000010\n';
+  const bind = bindOf([realpathSync(vault), path, '3', bad, after]);
+  const token = issue(home, { op: 'tick', id: 't000010', date: '2026-12-14', bind });
+  await expect(tickTask(home, vault, 't000010', token, { client: 'test', dryRun: true })).rejects.toThrow(ShapeError);
+  await expect(tickTask(home, vault, 't000010', token, { client: 'test' })).rejects.toThrow(ShapeError);
+  expect(note()).toBe(text);
+  expect(tokens()).toHaveLength(1);
+  // The screen comes first: a line that breaks a rule is refused by the rule.
+  writeFileSync(join(vault, 'rules.md'), '## Your rules\n\n### Invoices\n\nSkip line: invoice\n');
+  await expect(tickTask(home, vault, 't000010', token, { client: 'test' })).rejects.toThrow(RuleError);
+  expect(note()).toBe(text);
+  expect(tokens()).toHaveLength(1);
+});
+
+test('tick takes the fields the task schema does not know: Tasks plugin dates, a key of the user\'s, a due in both formats', () => {
+  writeFileSync(join(vault, 'projects/plugin.md'), '## Tasks\n\n' +
+    '- [ ] Plan (source: chat) \u23F3 2026-12-20 \u{1F6EB} 2026-12-19 ^t000011\n' +
+    '- [ ] Book [priority:: high] [due:: 2026-12-20] (source: chat) \u{1F4C5} 2026-12-21 ^t000012\n');
+  expect(previewTick(home, vault, 't000011', '2026-12-14').after)
+    .toBe('- [x] Plan [completion:: 2026-12-14] (source: chat) \u23F3 2026-12-20 \u{1F6EB} 2026-12-19 ^t000011');
+  expect(previewTick(home, vault, 't000012', '2026-12-14').after)
+    .toBe('- [x] Book [priority:: high] [due:: 2026-12-20] [completion:: 2026-12-14] (source: chat) \u{1F4C5} 2026-12-21 ^t000012');
+});
+
+test('tick checks the id again under the vault lock: a note that took the id while the tick waited refuses it', async () => {
+  writeFileSync(join(vault, path), tasks);
+  const preview = previewTick(home, vault, 't000001', '2026-12-14');
+  const lock = join(home, 'vault.lock');
+  writeFileSync(lock, `${JSON.stringify({ pid: process.pid, host: hostname() })}\n`);
+  setTimeout(() => {
+    writeFileSync(join(vault, 'projects/copy.md'), '## Tasks\n\n- [ ] Send billing draft (source: chat) ^t000001\n');
+    unlinkSync(lock);
+  }, 200);
+  await expect(tickTask(home, vault, 't000001', preview.token, { client: 'test', wait: 5000 }))
+    .rejects.toThrow('^t000001 stands on more than one line');
+  expect(note()).toBe(tasks);
+  expect(tokens()).toHaveLength(1);
 });

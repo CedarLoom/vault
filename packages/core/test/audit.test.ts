@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync,
   symlinkSync, utimesSync, writeFileSync,
@@ -6,7 +7,7 @@ import {
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { type Addition, append, read, type VaultEvent } from '../src/index.ts';
+import { type Addition, append, previewTick, read, tickTask, type VaultEvent } from '../src/index.ts';
 
 // A test sets `fault.writeSync` or `fault.renameSync` to stand in for the gateway's, `real` being node's, and
 // `fault.openSync` to run before each openSync.
@@ -600,4 +601,65 @@ test.each(['', 'CLI', '-cli', 'cli\nx', 'a'.repeat(65)])('refuses the client %j'
   await expect(append(home, read(vault, path), [log], { client })).rejects.toThrow(/a client is a name/);
   expect(readFileSync(note, 'utf8')).toBe(plain);
   expect(readdirSync(home)).toEqual([]);
+});
+
+// A task the core wrote, open and ticked on 2026-12-14.
+const task = '- [ ] Send the invoices (source: chat) ^t000001\n';
+const tickedTask = '- [x] Send the invoices [completion:: 2026-12-14] (source: chat) ^t000001\n';
+async function tickIt() {
+  const { token } = previewTick(home, vault, 't000001', '2026-12-14');
+  return tickTask(home, vault, 't000001', token, { client: 'cli' });
+}
+
+test('tick: one audit line with its id, one commit that changes only the line, and no token left', async () => {
+  writeFileSync(note, `${plain}\n## Tasks\n\n${task}`);
+  const start = repository();
+  await tickIt();
+  const head = git(vault, 'rev-parse', 'HEAD').trim();
+  const entry = JSON.parse(auditLines()[0]);
+  expect(entry).toEqual({ at: entry.at, client: 'cli', op: 'tick', ids: ['t000001'], commit: head });
+  expect(git(vault, 'rev-parse', 'HEAD^').trim()).toBe(start);
+  expect(git(vault, 'log', '-1', '--format=%s')).toBe('cli: tick t000001 in projects/billing.md\n');
+  expect(git(vault, 'show', 'HEAD:projects/billing.md')).toBe(`${plain}\n## Tasks\n\n${tickedTask}`);
+  expect(git(vault, 'status', '--porcelain')).toBe('');
+  expect(readdirSync(home).sort()).toEqual(['audit.jsonl', 'tokens']);
+  expect(readdirSync(join(home, 'tokens'))).toEqual([]);
+});
+
+const pendingTick = (extra: object) => ({ pending: { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'tick', ids: ['t000001'], ...extra } });
+
+test('journal: a pending tick whose bytes the note holds is logged without a commit, though its id stood there before', async () => {
+  const text = `${plain}\n## Tasks\n\n${tickedTask}- [ ] Next (source: chat) ^t000002\n`;
+  writeFileSync(note, text);
+  const hash = createHash('sha256').update(`${path}\0${text}`).digest('hex');
+  writeFileSync(journal(), JSON.stringify(pendingTick({ head: null, uncommitted: 'no-repository', written: hash })));
+  const { token } = previewTick(home, vault, 't000002', '2026-12-14');
+  await tickTask(home, vault, 't000002', token, { client: 'cli' });
+  expect(JSON.parse(auditLines()[0])).toEqual({ at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'tick', ids: ['t000001'], commit: null, uncommitted: 'no-repository' });
+  expect(JSON.parse(auditLines()[1])).toMatchObject({ op: 'tick', ids: ['t000002'] });
+  expect(existsSync(journal())).toBe(false);
+});
+
+test('journal: a pending tick whose write is unknown refuses the next write, though a note holds its id', async () => {
+  writeFileSync(note, `${plain}\n## Tasks\n\n${task}`);
+  writeFileSync(journal(), JSON.stringify(pendingTick({ head: null, uncommitted: 'no-repository', written: '0'.repeat(64) })));
+  await expect(tickIt()).rejects.toThrow('note write is unknown');
+  expect(readFileSync(note, 'utf8')).toBe(`${plain}\n## Tasks\n\n${task}`);
+});
+
+test('journal: a pending tick takes its commit by the subject, also when the log holds an earlier tick of its id', async () => {
+  writeFileSync(note, `${plain}\n## Tasks\n\n${task}`);
+  const start = repository();
+  writeFileSync(note, `${plain}\n## Tasks\n\n${tickedTask}`);
+  git(vault, 'commit', '-q', '-am', 'cli: tick t000001 in projects/billing.md');
+  const sha = git(vault, 'rev-parse', 'HEAD').trim();
+  // An earlier tick of the same line, before the user un-ticked it.
+  const earlier = { at: '2026-12-01T09:00:00.000Z', client: 'cli', op: 'tick', ids: ['t000001'], commit: null, uncommitted: 'no-repository' };
+  writeFileSync(join(home, 'audit.jsonl'), `${JSON.stringify(earlier)}\n`);
+  writeFileSync(journal(), JSON.stringify(pendingTick({ head: start, written: '0'.repeat(64) })));
+  await write();
+  expect(auditLines().slice(0, 2).map((line) => JSON.parse(line))).toEqual([
+    earlier, { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'tick', ids: ['t000001'], commit: sha },
+  ]);
+  expect(existsSync(journal())).toBe(false);
 });

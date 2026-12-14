@@ -166,3 +166,33 @@ test('doctor: prints the crontab line of the daily run with its config folder, a
     '', 0,
   ]);
 });
+
+test('task tick: prints the preview and token as JSON, writes nothing; the token ticks the line once', () => {
+  const dir = home();
+  const open = '- [ ] Send the invoice [due:: 2026-12-20] (source: chat) ^t000001';
+  const done = '- [x] Send the invoice [due:: 2026-12-20] [completion:: 2026-12-14] (source: chat) ^t000001';
+  writeFileSync(join(dir, 'vault', 'projects', 'shop.md'), `# Shop\n\n## Tasks\n\n${open}\n`);
+  const preview = run(dir, ['task', 'tick', '^t000001', '--date', '2026-12-14']);
+  expect([preview.stderr, preview.status]).toEqual(['', 0]);
+  const printed = JSON.parse(preview.stdout);
+  expect(printed).toEqual({ id: 't000001', note: 'projects/shop.md', line: 5, before: open, after: done, token: printed.token });
+  expect(printed.token).toMatch(/^[0-9a-f]{32}$/);
+  expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Tasks\n\n${open}\n`);
+
+  // A bad call: no id, two ids, a date beside the token.
+  for (const args of [[], ['t000001', 't000002'], ['t000001', '--date', '2026-12-14', '--token', printed.token]]) {
+    expect(run(dir, ['task', 'tick', ...args]).status).toBe(2);
+  }
+  const ticked = run(dir, ['task', 'tick', 't000001', '--token', printed.token]);
+  expect([ticked.stdout, ticked.stderr, ticked.status]).toEqual([
+    `${JSON.stringify({ note: 'projects/shop.md', id: 't000001', line: 5, text: done })}\n`, '', 0,
+  ]);
+  expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Tasks\n\n${done}\n`);
+  const again = run(dir, ['task', 'tick', 't000001', '--token', printed.token]);
+  expect([again.stdout, again.stderr, again.status]).toEqual([
+    '', 'sb task tick: refused: the token is unknown or was used; preview the change again\n', 1,
+  ]);
+  const closed = run(dir, ['task', 'tick', 't000001']);
+  expect([closed.stdout, closed.stderr, closed.status]).toEqual(['', 'sb task tick: projects/shop.md:5 is no open task: done\n', 1]);
+  expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Tasks\n\n${done}\n`);
+});
