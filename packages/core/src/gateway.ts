@@ -77,7 +77,7 @@ const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
 // A note's paths for the people policy (people.ts): as its caller gave it, through the real folders as git stores it,
 // and as the volume stores it, `stored` being its real path by the volume. They differ by a symbolic link, such as
-// people/ to another folder, and in case on a volume that ignores case.
+// contacts/ to people/, and in case on a volume that ignores case.
 const policyPaths = (root: string, note: string, file: string, stored: string) =>
   [note, relative(root, file), relative(realpathSync.native(root), stored)].map((path) => path.split(sep).join('/'));
 
@@ -645,6 +645,16 @@ function current(file: string, snapshot: Snapshot, write: boolean) {
 // known before git is asked.
 type Step = { path: string; before: string | undefined; text: string; added: Added[]; put: () => void; keep?: Uncommitted };
 
+// A people folder behind a symbolic link holds people notes under another path, which the people policy does not read,
+// so the vault takes no write. Its name in any case, as noteRefusal folds it.
+function peopleFolder(root: string) {
+  for (const name of readdirSync(root)) {
+    if (name.toLowerCase() === 'people' && lstatSync(join(root, name)).isSymbolicLink()) {
+      throw new Error(`the people folder ${name}/ of the vault is a symbolic link: make it a folder`);
+    }
+  }
+}
+
 // Runs a batch on the note `note` of the vault. `texts(root)`, given the vault's real path, returns the new lines the
 // screen reads, or the refusal of a policy such as the people policy of every batch (people.ts); `validate` throws for a change
 // the gateway refuses by its shape; `step(write)` checks the note and returns the change. Inside the lock, a
@@ -654,7 +664,7 @@ type Step = { path: string; before: string | undefined; text: string; added: Add
 // inside the error below when there is one. Throws RuleError, and writes nothing to the vault, when the policy refuses
 // the batch or a line breaks a rule of the screen (refuse); ConflictError, and writes nothing, when the note changed
 // after it was read or, for a create, exists; LockError when the lock stays held for `wait` ms; an error, and writes
-// nothing, when a journal left behind cannot be completed; an error that names the note when its commit, its git index
+// nothing, when the vault's people folder is a symbolic link or a journal left behind cannot be completed; an error that names the note when its commit, its git index
 // entry or its audit line failed, after its events. A dry run runs the checks of the policy, the lines and the note
 // without the lock and returns the step's lines. It checks no write access (lock, audit log, a read-only note) and
 // writes no note, folder, journal, audit line, commit or event; a batch the policy or the screen refuses throws its
@@ -665,6 +675,7 @@ async function batch(
   validate: () => void, step: (write: boolean) => Step, eventsOf: (added: Added[], at: string) => VaultEvent[],
 ) {
   const root = outsideVault(home, vault);
+  peopleFolder(root);
   // Before the validation, whose errors quote the text.
   const screened = texts(root);
   const blocked = Array.isArray(screened) ? screen(rules(root), screened) : screened;
@@ -675,6 +686,8 @@ async function batch(
   const release = await lock(home, wait);
   let result;
   try {
+    // Again under the lock: a link made while the batch waited for it.
+    peopleFolder(root);
     const { path, before, text, added, put, keep } = step(true);
     // Before the write, so an error of the audit log, of its journal or of git writes nothing.
     const log = openAudit(home);

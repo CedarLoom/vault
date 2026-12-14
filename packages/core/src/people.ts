@@ -70,7 +70,7 @@ export const personNote = (paths: string[]) => paths.some(isPerson);
 export function noteRefusal(paths: string[], { roles, consent }: Policy) {
   if (!personNote(paths)) return undefined;
   if (consent === undefined) return refusals.consent;
-  // Each path that is a people note's, as the real path of a people/ reached through a symbolic link is not.
+  // Each path that is a people note's, as the path through a symbolic link into people/ is not.
   if (roles && !paths.filter(isPerson).every((path) => labels.some((label) => folded(path) === `people/${label}.md`))) {
     return refusals.roles;
   }
