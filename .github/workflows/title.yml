@@ -15,7 +15,7 @@ concurrency:
 jobs:
   conventional:
     if: github.repository == 'CedarLoom/second-brain'
-    uses: LandinHaus/workflows/.github/workflows/gates.yml@86300b7902e7b1c58418832c4fa886993492c97f # v0.5.0
+    uses: LandinHaus/workflows/.github/workflows/gates.yml@8ebae8165b32ec61abbe74897a915318cb4ceb61 # v0.7.0
     with:
       pr-title-only: true
     # gates.yml asks the caller for both, though with pr-title-only only `pull-requests: read` is used.
