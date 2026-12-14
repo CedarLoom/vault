@@ -72,7 +72,8 @@ const ensure = command('ensure', 'usage: sb ensure [--online]', (args) => {
   return ensureVault(config.vault, configFile());
 });
 
-// Switches the web off (on) or back on (off) for the skills that use it: dig and the URL fetch of employer.
+// Switches the web off (on) or back on (off) for the skills that use it: dig, the URL fetch of employer and the pull
+// request search of career.
 const offline = command('offline', 'usage: sb offline on|off', (args) => {
   if (args.length !== 1 || !['on', 'off'].includes(args[0])) return undefined;
   configured();

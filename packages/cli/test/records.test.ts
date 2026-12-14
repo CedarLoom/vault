@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,6 +102,38 @@ test('record commands: meeting add', () => {
     '{"note":"daily/2026-12-13.md","id":"mid","line":5,"text":"### 09:30 Shop review ^mid"}\n', '', 0,
   ]);
   expect(ids(note(dir, 'daily/2026-12-13.md'))).toBe('# 2026-12-13\n\n## Meetings\n\n### 09:30 Shop review ^mid\n');
+});
+
+test('derived add json: prints the note path, and the note holds derived_from and the text of the file', () => {
+  const dir = home();
+  writeFileSync(join(dir, 'brag.md'), '# Brag\n\nShipped the shop\n');
+  const args = ['derived', 'add', 'career/brag.md', '--from', join(dir, 'brag.md'), '--derived-from', 'brag skill'];
+  const result = run(dir, [...args, '--json']);
+  expect([result.stdout, result.stderr, result.status]).toEqual(['{"note":"career/brag.md"}\n', '', 0]);
+  expect(note(dir, 'career/brag.md')).toBe('---\nderived_from: brag skill\n---\n# Brag\n\nShipped the shop\n');
+  // The same note again is in the vault: nothing is written.
+  const again = run(dir, args);
+  expect([again.stdout, again.stderr, again.status]).toEqual(['in the vault at career/brag.md\n', '', 0]);
+  // --private gives the note mode 0600.
+  const secret = run(dir, ['derived', 'add', 'views/prep.md', '--from', join(dir, 'brag.md'), '--derived-from', 'case prep', '--private']);
+  expect([secret.stdout, secret.stderr, secret.status]).toEqual(['added views/prep.md\n', '', 0]);
+  expect(statSync(join(dir, 'vault', 'views', 'prep.md')).mode & 0o777).toBe(0o600);
+  // A file group and others cannot both read gives the note mode 0600 without --private.
+  writeFileSync(join(dir, 'case.md'), 'Case prep\n', { mode: 0o640 });
+  const kept = run(dir, ['derived', 'add', 'career/case.md', '--from', join(dir, 'case.md'), '--derived-from', 'case prep']);
+  expect([kept.stdout, kept.stderr, kept.status]).toEqual(['added career/case.md\n', '', 0]);
+  expect(statSync(join(dir, 'vault', 'career', 'case.md')).mode & 0o777).toBe(0o600);
+});
+
+test('derived add outside career/ and views/: exits 2 and writes nothing', () => {
+  const dir = home();
+  writeFileSync(join(dir, 'brag.md'), 'Shipped the shop\n');
+  const result = run(dir, ['derived', 'add', 'projects/brag.md', '--from', join(dir, 'brag.md'), '--derived-from', 'brag skill']);
+  expect([result.stdout, result.stderr, result.status]).toEqual([
+    '', 'sb derived add: a derived note goes into career/ or views/: projects/brag.md\n', 2,
+  ]);
+  expect(existsSync(join(dir, 'vault', 'projects', 'brag.md'))).toBe(false);
+  expect(existsSync(join(dir, 'config', 'audit.jsonl'))).toBe(false);
 });
 
 test('get by id: prints the line record of a block id, with or without its caret', () => {

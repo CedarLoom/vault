@@ -329,6 +329,14 @@ function heldCriteria(text: string) {
   return { held, filled: any || [...held.values()].some((lines) => lines.length > 0) };
 }
 
+// The criteria of goals.md: the name and 1-based line of each list line under `### Criteria` of its first
+// `## Review criteria`, the value a `[criterion:: …]` takes.
+export const criteriaNames = (text: string) =>
+  (heldCriteria(text).held.get('Criteria') ?? []).flatMap(({ line, text: held }) => {
+    const item = /^[-*] (.+)$/.exec(held)?.[1];
+    return item === undefined ? [] : [{ name: criterionName(item), line }];
+  });
+
 // `criteria set`: the review criteria into `## Review criteria` of goals.md, with the subsections `### Levels`,
 // `### Scale`, `### Review dates`, `### Criteria` and `### Sources`, through fill. When the section already holds lines,
 // it writes nothing and returns each item as the section holds it: the same, in conflict or absent, by its key and

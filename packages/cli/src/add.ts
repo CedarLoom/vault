@@ -4,13 +4,14 @@
 // holds; with --json the core's result as JSON: `id`, `note`, `line` and `text`, plus `skipped` for a twin. An option
 // other than --seen and --criterion is given once. Exit 0 when the line was written or its twin is in the note, 1 when
 // the core refuses it by its shape or a rule, 2 on a bad call or another error. After an error such as a failed commit
-// the line can stand in the note: a second run finds it as the twin.
+// the line can stand in the note: a second run finds it as the twin. `sb derived add` below writes a derived note.
 import { parseArgs } from 'node:util';
 import {
-  addAchievement, addCommitment, addDecision, addLog, addMeeting, addTask, type Options, read, type Result, RuleError,
-  ShapeError, type Snapshot,
+  addAchievement, addCommitment, addDecision, addDerived, addLog, addMeeting, addTask, ConflictError, type Options, read,
+  type Result, RuleError, ShapeError, type Snapshot,
 } from '@second-brain/core';
 import { configHome, configuredVault } from './config.ts';
+import { source } from './import.ts';
 
 // The writer the commits, audit lines and events name.
 const client = 'sb';
@@ -123,5 +124,57 @@ function command(kind: string) {
   };
 }
 
-// The record command groups, by name.
-export const recordCommands = Object.keys(groups).map((kind) => [kind, command(kind)] as const);
+const derivedUsage = 'usage: sb derived add <path> --from <file> --derived-from <name> [--private] [--json]';
+
+// `sb derived add <path> --from <file> --derived-from <name> [--private] [--json]`: writes the text of a file as a new
+// derived note at <path> in the vault, under career/ or views/, through the core's addDerived, which checks the path,
+// the name and the text. It prints `added <path>`, or `in the vault at <path>` for a note there with the same text;
+// with --json the core's result as JSON: `note`, plus `skipped` for that note. --private, or a file group and others
+// cannot both read, gives the note mode 0600 and no commit, so the note never widens who may read the text. Exit 0
+// when the note was written or is in the vault, 1 when a rule refuses it or another file is at the path, 2 on a bad
+// call, a path, name or text the core refuses, or another error.
+async function derived(args: string[]): Promise<number> {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args,
+      options: {
+        from: { type: 'string' }, 'derived-from': { type: 'string' }, private: { type: 'boolean' }, json: { type: 'boolean' },
+      },
+      allowPositionals: true,
+      tokens: true,
+    });
+    // parseArgs keeps the last value of an option given twice: refuse it, so no value is lost.
+    const names = parsed.tokens.flatMap((token) => (token.kind === 'option' ? [token.name] : []));
+    if (new Set(names).size !== names.length) throw new Error('repeated option');
+  } catch {
+    console.error(derivedUsage);
+    return 2;
+  }
+  const { positionals: [verb, path, ...rest], values } = parsed;
+  const derivedFrom = values['derived-from'];
+  if (verb !== 'add' || path === undefined || rest.length > 0 || values.from === undefined || derivedFrom === undefined) {
+    console.error(derivedUsage);
+    return 2;
+  }
+  const file = source(values.from);
+  if (typeof file === 'string') {
+    console.error(`sb derived add: ${values.from}: ${file}`);
+    return 2;
+  }
+  let result;
+  try {
+    const input = { path, body: file.text, derivedFrom, private: values.private || (file.mode & 0o044) !== 0o044 };
+    result = await addDerived(configHome(), configuredVault(), input, { client });
+  } catch (error) {
+    console.error(`sb derived add: ${(error as Error).message}`);
+    return error instanceof RuleError || error instanceof ConflictError ? 1 : 2;
+  }
+  if (values.json) console.log(JSON.stringify(result));
+  else if (result.skipped) console.log(`in the vault at ${result.note}`);
+  else console.log(`added ${result.note}`);
+  return 0;
+}
+
+// The record command groups and derived, by name.
+export const recordCommands = [...Object.keys(groups).map((kind) => [kind, command(kind)] as const), ['derived', derived] as const];

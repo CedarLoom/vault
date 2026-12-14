@@ -168,10 +168,10 @@ function reviewCriteria(text: string): ReviewCriteria | string {
   return found;
 }
 
-// The bytes of a file of the track-record folder as text, and its mode: a regular file only, read from one open file
-// that follows no symbolic link, and valid UTF-8 only. Or why it cannot be read.
+// The bytes of a file, such as one of the track-record folder, as text, and its mode: a regular file only, read from
+// one open file that follows no symbolic link, and valid UTF-8 only. Or why it cannot be read.
 const utf8 = new TextDecoder('utf-8', { fatal: true });
-function source(file: string): { text: string; mode: number } | string {
+export function source(file: string): { text: string; mode: number } | string {
   let fd;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
