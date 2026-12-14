@@ -150,8 +150,8 @@ Each run's review lists a win since the last review that matches what a person u
 
 Ask answers from the vault alone, by these rules and the `## Ask` of each pack the session context names as active. It reads no other pack.
 
-- End each claim with the note behind it: its path in the vault and its line, such as `(projects/web-shop.md:7)`, or its heading, such as `(projects/web-shop.md, Decisions)`. State only what the notes say: leave out a claim no note backs. When notes disagree, give each with its citation.
-- When no note answers the question, say so plainly: "The vault holds no answer to this question." Then name the folders searched and the closest notes, each with its citation. Give no guess and no answer from outside the vault.
+- End each claim with the line behind it: its note's path in the vault, its line number and its block id, such as `(projects/web-shop.md:7 ^d4k8q2)`. A line without a block id is cited by path and line, such as `(projects/web-shop.md:12)`, and a file that holds no line records, such as a session pointer, by its path. State only what the notes say: leave out a claim no note backs. When notes disagree, give each with its citation.
+- When no note answers the question, say so plainly: "The vault holds no answer to this question." Then name the searches run and the closest lines, each with its citation. Give no guess and no answer from outside the vault.
 - When the vault answers part of the question, answer that part and name the part it leaves open. Suggest the second-brain dig skill for the open part.
 - A derived view, such as a brag document or the open commitments, is built from the notes for this answer. It is given in the reply and written to no file. A commitment is a line with an `owe` or a `wait` field; it is open as a `- [ ]` or `- [/]` line and done as a `- [x]` line.
 
