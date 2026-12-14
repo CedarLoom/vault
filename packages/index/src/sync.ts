@@ -115,7 +115,7 @@ const noteKeys = (path: string, name: string, aliases: string[]) => [
 
 // The note paths of the index by key, and their kinds. A path wins over a name and a name over an alias; among equals
 // the first note in path order.
-function resolver(db: DatabaseSync) {
+export function resolver(db: DatabaseSync) {
   const notes = (db.prepare('SELECT path, kind, name FROM notes').all() as { path: string; kind: string; name: string }[])
     .sort((a, b) => byPath(a.path, b.path));
   const aliases = new Map<string, string[]>();

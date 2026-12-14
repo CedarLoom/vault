@@ -1,7 +1,7 @@
 // Full-text search over the line records of the index in `home`/index.sqlite. It opens the index read-only and writes
 // nothing; the caller syncs the index first.
-import { join } from 'node:path';
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { SQLInputValue } from 'node:sqlite';
+import { reading } from './query.ts';
 
 export type Filters = {
   // A hit has one of the kinds or states given; none given lets every one pass.
@@ -40,14 +40,9 @@ export function search(home: string, query: string, filters: Filters = {}): Hit[
   if (states !== undefined && states.length > 0) filter(`i.state IN (${list(states)})`, ...states);
   if (since !== undefined) filter('i.occurred_on >= ?', since);
   if (until !== undefined) filter('i.occurred_on <= ?', until);
-  const db = new DatabaseSync(join(home, 'index.sqlite'), { readOnly: true });
-  try {
-    return db.prepare(`SELECT i.id, i.kind, i.note, i.line, i.heading, i.text, i.state, i.occurred_on
-      FROM fts JOIN items i ON i.rowid = fts.rowid WHERE ${where.join(' AND ')}
-      ORDER BY bm25(fts), i.note, i.line${limit === undefined ? '' : ' LIMIT ?'}`)
-      .all(...params, ...limit === undefined ? [] : [limit])
-      .map((row) => ({ ...row }) as Hit);
-  } finally {
-    db.close();
-  }
+  return reading(home, (db) => db.prepare(`SELECT i.id, i.kind, i.note, i.line, i.heading, i.text, i.state, i.occurred_on
+    FROM fts JOIN items i ON i.rowid = fts.rowid WHERE ${where.join(' AND ')}
+    ORDER BY bm25(fts), i.note, i.line${limit === undefined ? '' : ' LIMIT ?'}`)
+    .all(...params, ...limit === undefined ? [] : [limit])
+    .map((row) => ({ ...row }) as Hit));
 }
