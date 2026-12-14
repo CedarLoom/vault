@@ -200,6 +200,13 @@ importers:
 
   packages/cli:
     dependencies:
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
       '@second-brain/core':
         specifier: workspace:*
         version: link:../core
@@ -209,6 +216,9 @@ importers:
       '@second-brain/schema':
         specifier: workspace:*
         version: link:../schema
+      rolldown:
+        specifier: 1.3.4
+        version: 1.3.4
 
   packages/core:
     dependencies:

@@ -13,7 +13,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The packages' build, the manifest lint and the tests, under Vitest from the dev dependencies, on Node.js 26, on Linux.
+  # The packages' build, the manifest lint and the tests, under Vitest from the dev dependencies, and the packed cli, on
+  # Node.js 26, on Linux.
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -33,6 +34,13 @@ jobs:
         run: pnpm -r build
       - name: Manifest lint and tests
         run: pnpm test
+      # The tarball that release.yml publishes: installed alone, without the workspace, sb runs.
+      - name: The packed cli installs and runs alone
+        run: |
+          T=$(mktemp -d)
+          (cd packages/cli && npm pack --pack-destination "$T")
+          npm install --global --prefix "$T" "$T"/*.tgz
+          "$T/bin/sb" --version
 
   # The copies in vendor/ match the versions of package.json.
   vendor:
