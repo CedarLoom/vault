@@ -1,0 +1,54 @@
+// `sb search <query> [--kind <kind>]... [--state <state>]... [--since <date>] [--until <date>] [--limit <n>] [--json]`:
+// the line records of the configured vault whose text holds every word of the query, in any case and without
+// diacritics, best match first. `--kind` and `--state` are repeatable, and a hit has one of the values given; `--since`
+// and `--until` bound a record's date, inclusive: its leading date, else its due date, else its completion date. It
+// syncs the index in the config folder first, which writes only index.sqlite there and nothing to the vault. Each hit
+// prints as `<note>:<line> <id> <text>`; with --json the hits as one JSON array of objects with id, kind, note, line,
+// heading, text, state and occurred_on. `--limit` keeps the first n hits, 20 by default. Exit 0 with hits, 1 with
+// none, 2 on a bad call or an error.
+import { parseArgs } from 'node:util';
+import { search as find, sync } from '@second-brain/index';
+import { IsoDate, LineRecord } from '@second-brain/schema';
+import { configHome, configuredVault } from './config.ts';
+
+const usage = 'usage: sb search <query> [--kind <kind>]... [--state <state>]... [--since <date>] [--until <date>] ' +
+  '[--limit <n>] [--json]';
+const kinds = LineRecord.options.map((option) => option.shape.kind.value);
+
+export function search(args: string[]): number {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args, allowPositionals: true, options: {
+        kind: { type: 'string', multiple: true }, state: { type: 'string', multiple: true }, since: { type: 'string' },
+        until: { type: 'string' }, limit: { type: 'string', default: '20' }, json: { type: 'boolean' },
+      },
+    });
+  } catch {
+    parsed = undefined;
+  }
+  const values = parsed?.values;
+  const bad = parsed === undefined || parsed.positionals.length !== 1 ||
+    values!.kind?.some((kind) => !(kinds as string[]).includes(kind)) ||
+    [values!.since, values!.until].some((date) => date !== undefined && !IsoDate.safeParse(date).success) ||
+    !/^[1-9]\d{0,3}$/.test(values!.limit!);
+  if (bad) {
+    console.error(`${usage}\nkinds: ${kinds.join(', ')}; dates as YYYY-MM-DD; a limit from 1 to 9999`);
+    return 2;
+  }
+  let hits;
+  try {
+    const home = configHome();
+    sync(configuredVault(), home);
+    hits = find(home, parsed!.positionals[0], {
+      kinds: values!.kind, states: values!.state, since: values!.since, until: values!.until, limit: Number(values!.limit),
+    });
+  } catch (error) {
+    console.error(`sb search: ${(error as Error).message}`);
+    return 2;
+  }
+  if (values!.json) console.log(JSON.stringify(hits));
+  else if (hits.length === 0) console.error('sb search: no record matches');
+  else for (const hit of hits) console.log(`${hit.note}:${hit.line} ${hit.id} ${hit.text}`);
+  return hits.length > 0 ? 0 : 1;
+}

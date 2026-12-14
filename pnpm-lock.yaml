@@ -203,6 +203,9 @@ importers:
       '@second-brain/core':
         specifier: workspace:*
         version: link:../core
+      '@second-brain/index':
+        specifier: workspace:*
+        version: link:../index
       '@second-brain/schema':
         specifier: workspace:*
         version: link:../schema
