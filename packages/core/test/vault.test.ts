@@ -1,0 +1,67 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { checkVaultPath, ensureVault, writePointer } from '../src/index.ts';
+
+// A scratch HOME per test, so ~ and the home folder checks never reach the real ones.
+let home: string;
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'vault-')));
+  vi.stubEnv('HOME', home);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('on macOS the vault is refused under ~/Desktop and ~/Documents, also through a symlink', { skip: process.platform !== 'darwin' }, () => {
+  mkdirSync(join(home, 'Documents'));
+  symlinkSync(join(home, 'Documents'), join(home, 'docs'));
+  symlinkSync(join(home, 'Documents/missing'), join(home, 'dangling'));
+  for (const vault of ['~/Desktop/brain', '~/Documents', '~/documents/brain', '~/docs/brain', '~/dangling']) {
+    expect(() => checkVaultPath(vault), vault).toThrow(/macOS privacy protection blocks scheduled jobs/);
+  }
+  expect(() => checkVaultPath('~/Documents/exports', 'exports folder')).toThrow('the exports folder may not be under ~/Documents');
+  expect(checkVaultPath('~/Desktopper')).toBe(join(home, 'Desktopper'));
+});
+
+test('a relative vault path and the home folder or one above it are refused', () => {
+  expect(() => checkVaultPath('brain')).toThrow('the vault path must be absolute or start with ~/: brain');
+  expect(() => checkVaultPath(' ')).toThrow('the vault path must be a non-empty string');
+  for (const vault of ['~', '~/', '/', join(home, '..')]) expect(() => checkVaultPath(vault), vault).toThrow(/a folder of its own/);
+  expect(checkVaultPath(' ~/brain/ ')).toBe(join(home, 'brain'));
+});
+
+test('ensureVault creates the missing folders and starter files, keeps the user\'s, and makes no missing vault', () => {
+  const vault = join(home, 'brain');
+  expect(() => ensureVault(vault, '/c/config.json')).toThrow(`the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in /c/config.json, or run sb init with it to create an empty vault there`);
+  expect(existsSync(vault)).toBe(false);
+  expect(ensureVault(vault, '/c/config.json', true)).toBe(vault);
+  expect(readdirSync(vault).sort()).toEqual(['archive', 'daily', 'goals.md', 'inbox', 'people', 'poc', 'projects', 'research', 'rules.md']);
+  expect(readFileSync(join(vault, 'rules.md'), 'utf8')).toBe('# Rules\n\nWhat may and may not go into this vault, under your employer\'s rules.\n\n## Employer rules\n\n## Your rules\n');
+  writeFileSync(join(vault, 'goals.md'), 'mine\n');
+  rmSync(join(vault, 'inbox'), { recursive: true });
+  ensureVault(vault, '/c/config.json');
+  expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('mine\n');
+  expect(existsSync(join(vault, 'inbox'))).toBe(true);
+});
+
+test('writePointer leaves a new pointer file in inbox/ and refuses a path as host or session id', () => {
+  const vault = join(home, 'brain');
+  mkdirSync(vault);
+  const file = writePointer(vault, '/c/config.json', { host: 'codex', sessionId: 's1', transcriptPath: '/t.jsonl', cwd: '/w/web-shop' });
+  expect(file).toMatch(new RegExp(`^${join(vault, 'inbox')}/session-\\d{4}-\\d\\d-\\d\\dT\\d\\d-\\d\\d-\\d\\d-\\d{3}Z-codex-s1\\.json$`));
+  const { ended_at: ended, ...pointer } = JSON.parse(readFileSync(file, 'utf8'));
+  expect(pointer).toEqual({ agent: 'codex', project: 'web-shop', session_id: 's1', transcript_path: '/t.jsonl' });
+  expect(Math.abs(Date.parse(ended) - Date.now())).toBeLessThan(60_000);
+  expect(() => writePointer(vault, '/c/config.json', { host: 'codex', sessionId: '../x' })).toThrow('unusable session id: "../x"');
+  expect(() => writePointer(vault, '/c/config.json', { host: '../x', sessionId: 's2' })).toThrow('unusable host: "../x"');
+  chmodSync(join(vault, 'inbox'), 0o500);
+  try {
+    expect(() => writePointer(vault, '/c/config.json', { host: 'codex', sessionId: 's3' })).toThrow(/EACCES/);
+  } finally {
+    chmodSync(join(vault, 'inbox'), 0o700);
+  }
+  expect(readdirSync(join(vault, 'inbox'))).toHaveLength(1);
+});

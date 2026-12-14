@@ -2,7 +2,8 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join } from 'node:path';
+import { checkVaultPath } from '@second-brain/core';
 import { Config } from '@second-brain/schema';
 
 // A schema issue as one text: what failed, the path of the failing part and the message.
@@ -11,43 +12,53 @@ export function issueText(what: string, issue: { path: PropertyKey[]; message: s
   return where === '' ? issue.message : `${where}: ${issue.message}`;
 }
 
-// $SECOND_BRAIN_HOME, else ~/.config/second-brain. A relative config folder is refused, as scripts/vault.mjs refuses it.
+// $SECOND_BRAIN_HOME, else ~/.config/second-brain. A relative config folder is refused.
 export function configHome() {
   const home = process.env.SECOND_BRAIN_HOME || join(homedir(), '.config', 'second-brain');
   if (!isAbsolute(home)) throw new Error(`SECOND_BRAIN_HOME must be an absolute path: ${home}`);
   return home;
 }
 
-// The vault that $SECOND_BRAIN_HOME/config.json names.
-// It refuses what scripts/vault.mjs refuses: a relative config folder, and the home folder or one above it as the vault.
-export function configuredVault() {
-  const file = join(configHome(), 'config.json');
+export const configFile = () => join(configHome(), 'config.json');
+
+// $SECOND_BRAIN_HOME/config.json as the schema checks it, with its vault as an absolute path that checkVaultPath allows,
+// or null when there is no config.
+export function loadConfig() {
+  const file = configFile();
   let data;
   try {
     data = JSON.parse(readFileSync(file, 'utf8'));
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw new Error(`${file}: ${(error as Error).message}`);
   }
   const config = Config.safeParse(data);
   if (!config.success) throw new Error(`${file}: ${issueText('', config.error.issues[0])}`);
-  const raw = config.data.vault;
-  const vault = resolve(raw === '~' || raw.startsWith('~/') ? join(homedir(), raw.slice(1)) : raw);
-  const up = relative(vault, homedir());
-  if (!up.startsWith('..') && !isAbsolute(up)) {
-    throw new Error(`${file}: the vault must be a folder of its own, not your home folder or one above it: ${raw}`);
+  let vault;
+  try {
+    vault = checkVaultPath(config.data.vault);
+  } catch (error) {
+    throw new Error(`${file}: ${(error as Error).message}`);
   }
-  return vault;
+  return { ...config.data, vault };
+}
+
+// The vault that $SECOND_BRAIN_HOME/config.json names.
+export function configuredVault() {
+  const config = loadConfig();
+  if (config === null) throw new Error(`no config at ${configFile()}; run: sb init --vault <path>`);
+  return config.vault;
 }
 
 // The text of config.json that updateConfig writes for its keys.
 export const configJson = (data: Record<string, unknown>) => `${JSON.stringify(data, null, 2)}\n`;
 
 // Rewrites $SECOND_BRAIN_HOME/config.json with `change` applied to its keys as stored; the other keys keep their values.
-// `backup` names a file of the config folder that first takes the config's bytes, created only where no file is, with
+// `backup`, when given, names a file of the config folder that first takes the config's bytes, created only where no file is, with
 // the config's mode. The config is written through its real path, so a symlinked config stays a symlink, by a temporary
 // file of its mode and a rename, after a check that it did not change since it was read. The changed config must pass
-// the schema.
-export function updateConfig(change: (data: Record<string, unknown>) => void, backup: string) {
+// the schema. Returns the keys as written.
+export function updateConfig(change: (data: Record<string, unknown>) => void, backup?: string) {
   const file = realpathSync(join(configHome(), 'config.json'));
   // One descriptor gives the stat and the bytes, so both describe the same file.
   const fd = openSync(file, 'r');
@@ -63,11 +74,13 @@ export function updateConfig(change: (data: Record<string, unknown>) => void, ba
   const checked = Config.safeParse(data);
   if (!checked.success) throw new Error(`${file}: ${issueText('', checked.error.issues[0])}`);
   const mode = before.mode & 0o777;
-  try {
-    writeFileSync(join(configHome(), backup), raw, { flag: 'wx', mode });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${join(configHome(), backup)} exists: move it away first`);
-    throw error;
+  if (backup !== undefined) {
+    try {
+      writeFileSync(join(configHome(), backup), raw, { flag: 'wx', mode });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${join(configHome(), backup)} exists: move it away first`);
+      throw error;
+    }
   }
   const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
@@ -79,9 +92,10 @@ export function updateConfig(change: (data: Record<string, unknown>) => void, ba
     renameSync(temp, file);
   } catch (error) {
     // The config stayed as it was, so its backup goes: a backup left behind would refuse the next run.
-    rmSync(join(configHome(), backup), { force: true });
+    if (backup !== undefined) rmSync(join(configHome(), backup), { force: true });
     throw error;
   } finally {
     rmSync(temp, { force: true });
   }
+  return data;
 }

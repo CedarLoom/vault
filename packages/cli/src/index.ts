@@ -5,6 +5,8 @@ import { get } from './get.ts';
 import { importCommand } from './import.ts';
 import { migrate } from './migrate.ts';
 import { search } from './search.ts';
+import { session } from './session.ts';
+import { setupCommands } from './setup.ts';
 import { validate } from './validate.ts';
 
 type Command = (args: string[]) => number | Promise<number>;
@@ -14,8 +16,8 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 
 // The commands of `sb`, by name: a new command registers here.
 const commands = new Map<string, Command>([
-  ...recordCommands, ['doctor', doctor], ['get', get], ['import', importCommand], ['migrate', migrate],
-  ['search', search], ['validate', validate],
+  ...recordCommands, ...setupCommands, ['doctor', doctor], ['get', get], ['import', importCommand], ['migrate', migrate],
+  ['search', search], ['session', session], ['validate', validate],
 ]);
 
 export async function run(argv: string[]): Promise<number> {

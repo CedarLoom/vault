@@ -1,8 +1,3 @@
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import { Config, Goals, jsonSchema, LineRecord, Task } from '../src/index.ts';
 
@@ -56,24 +51,6 @@ test.each([
 ])('not one line fails: %s %j', (key, value) => {
   expect(LineRecord.safeParse({ ...examples.task, [key]: value }).success).toBe(false);
   expect(jsonSchema(Task).properties[key].pattern).toBe('^\\S(?:[^\\r\\n]*\\S)?$');
-});
-
-test('config today: the config vault.mjs init writes validates', () => {
-  // A fresh HOME, so init never reaches the real config or vault.
-  const home = mkdtempSync(join(tmpdir(), 'schema-'));
-  try {
-    const vaultScript = fileURLToPath(new URL('../../../scripts/vault.mjs', import.meta.url));
-    const run = spawnSync(process.execPath, [vaultScript, 'init', '--vault', join(home, 'vault'), '--offline'], {
-      env: { PATH: process.env.PATH, HOME: home },
-      encoding: 'utf8',
-    });
-    expect(run.stderr).toBe('');
-    expect(run.status).toBe(0);
-    const config = JSON.parse(readFileSync(join(home, '.config', 'second-brain', 'config.json'), 'utf8'));
-    expect(Config.safeParse(config).success).toBe(true);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
 });
 
 test('config reminders: review takes true or false only', () => {

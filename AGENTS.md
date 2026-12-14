@@ -47,7 +47,7 @@
 - The vault holds the user's notes: code creates what is missing and never overwrites or deletes a line or file there, apart from the in-place edits of Repo rules.
 - A change to a manifest's name, version or paths changes every manifest that Targets names and the marketplace in the same pull request.
 - Clean slate: a change that replaces something removes the old form with every reference to it. No shims, fallbacks to old paths or formats, or commented-out code.
-- The vault path check in `scripts/vault.mjs`: [macOS privacy block](docs/agents/macos-privacy.md).
+- The vault path check in `packages/core/src/vault.ts` and `scripts/vault.mjs`: [macOS privacy block](docs/agents/macos-privacy.md).
 
 ## Pointers
 

@@ -1,0 +1,144 @@
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, expect, test } from 'vitest';
+
+const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
+
+// A scratch HOME per test that holds the config folder, the vault and a templates folder: no test reaches the real ones.
+const scratch: string[] = [];
+afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+function setup() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'sb-setup-')));
+  scratch.push(home);
+  const templates = join(home, 'plugin/templates');
+  mkdirSync(templates, { recursive: true });
+  writeFileSync(join(templates, 'core.md'), '# Core\n');
+  writeFileSync(join(templates, 'crm.md'), '---\nid: crm\ntitle: People\nsummary: The People pack.\nsetup: off\n---\n');
+  writeFileSync(join(templates, 'where.md'), '---\nid: where\ntitle: Where\nsummary: The Where pack.\nsetup: on\n---\n');
+  const run = (args: string[], env: Record<string, string> = {}) =>
+    spawnSync(process.execPath, [sb, ...args], { env: { PATH: process.env.PATH, HOME: home, ...env }, encoding: 'utf8' });
+  const file = join(home, '.config/second-brain/config.json');
+  const config = () => JSON.parse(readFileSync(file, 'utf8'));
+  return { home, templates, run, file, config };
+}
+
+test('setup commands: init, ensure, offline and templates create the vault and switch the config, keeping the other keys', () => {
+  const { home, templates, run, file, config } = setup();
+  const vault = join(home, 'brain');
+  expect(run(['ensure']).stderr).toBe(`sb ensure: no config at ${file}; run: sb init --vault <path>\n`);
+
+  const init = run(['init', '--vault', '~/brain']);
+  expect(init.stderr).toBe('');
+  expect([init.status, init.stdout]).toEqual([0, `${vault}\n`]);
+  expect(config()).toEqual({ vault, thresholds: {}, templates: [] });
+  expect(readdirSync(vault).sort()).toEqual(['archive', 'daily', 'goals.md', 'inbox', 'people', 'poc', 'projects', 'research', 'rules.md']);
+  expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('# Goals\n\nWhat you want to achieve at work, and who should see it.\n');
+
+  // ensure recreates what is missing and keeps the user's files; init again with the same vault changes nothing.
+  writeFileSync(join(vault, 'goals.md'), 'mine\n');
+  rmSync(join(vault, 'inbox'), { recursive: true });
+  expect([run(['ensure']).status, run(['ensure']).stdout]).toEqual([0, `${vault}\n`]);
+  expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('mine\n');
+  expect(existsSync(join(vault, 'inbox'))).toBe(true);
+  expect(run(['init', '--vault', vault]).status).toBe(0);
+  expect(config()).toEqual({ vault, thresholds: {}, templates: [] });
+
+  // offline: on refuses ensure --online with the reason and exit 1, plain ensure still works, off allows it again.
+  writeFileSync(file, JSON.stringify({ ...config(), thresholds: { inboxDays: 3 } }));
+  expect(run(['ensure', '--online']).stdout).toBe(`${vault}\n`);
+  expect(run(['offline', 'on']).stdout).toBe('offline on\n');
+  expect(config()).toEqual({ vault, thresholds: { inboxDays: 3 }, templates: [], offline: true });
+  const refused = run(['ensure', '--online']);
+  expect([refused.status, refused.stdout]).toEqual([1, '']);
+  expect(refused.stderr).toBe(`sb ensure: offline is on in ${file}, so this skill stops before any network call. To allow the web, run: sb offline off\n`);
+  expect(run(['ensure']).status).toBe(0);
+  expect(run(['offline', 'off']).stdout).toBe('offline off\n');
+  expect(run(['ensure', '--online']).status).toBe(0);
+  expect(run(['init', '--vault', '~/brain', '--offline']).status).toBe(0);
+  expect(config().offline).toBe(true);
+
+  // templates: lists the packs of the folder, adds and removes one, refuses what the folder or the config does not allow.
+  const packs = (...args: string[]) => run(['templates', '--dir', templates, ...args]);
+  expect(packs().stdout).toBe('crm\tPeople\toff\tThe People pack.\nwhere\tWhere\toff\tThe Where pack.\n');
+  expect(packs('add', 'crm').stdout).toBe('crm\n');
+  expect(packs('add', 'where').stdout).toBe('crm\nwhere\n');
+  expect(packs().stdout).toBe('crm\tPeople\ton\tThe People pack.\nwhere\tWhere\ton\tThe Where pack.\n');
+  for (const [args, error] of [
+    [['add', 'crm'], 'template "crm" is already on'],
+    [['add', 'core'], `template "core" has no pack file in ${templates}`],
+    [['add', '../templates/crm'], 'template "../templates/crm" has no pack file'],
+  ]) {
+    const result = packs(...args);
+    expect(result.status, args.join(' ')).toBe(2);
+    expect(result.stderr).toContain(error);
+  }
+  const gone = run(['templates', 'remove', 'gone']);
+  expect([gone.status, gone.stderr]).toEqual([2, 'sb templates: template "gone" is not on\n']);
+  expect(run(['templates', 'remove', 'crm']).stdout).toBe('where\n');
+  expect(config()).toEqual({ vault, thresholds: { inboxDays: 3 }, templates: ['where'], offline: true });
+
+  // The where pack needs session pointers.
+  writeFileSync(file, JSON.stringify({ ...config(), templates: [], sessions: 'off' }));
+  const before = readFileSync(file, 'utf8');
+  expect(packs('add', 'where').stderr).toBe(`sb templates: template "where" needs session pointers, and sessions is "off" in ${file}\n`);
+  expect(readFileSync(file, 'utf8')).toBe(before);
+
+  // A bad call prints the usage and changes nothing.
+  for (const args of [['init'], ['init', '--vault', '~/brain', '--online'], ['ensure', '--offline'], ['offline'], ['offline', 'maybe'], ['templates'], ['templates', '--dir', templates, 'add'], ['templates', '--dir', templates, 'remove', 'crm'], ['templates', 'remove']]) {
+    const result = run(args);
+    expect(result.status, args.join(' ')).toBe(2);
+    expect(result.stderr, args.join(' ')).toMatch(/^usage: sb /);
+  }
+  expect(readFileSync(file, 'utf8')).toBe(before);
+});
+
+test('init takes no second vault and leaves no config behind a vault it cannot create; a bad config stops ensure', () => {
+  const { home, run, file } = setup();
+  const other = join(home, 'private-config');
+  expect(run(['init', '--vault', '~/work']).status).toBe(0);
+  expect(run(['init', '--vault', '~/private'], { SECOND_BRAIN_HOME: other }).status).toBe(0);
+  expect(run(['ensure'], { SECOND_BRAIN_HOME: other }).stdout).toBe(`${join(home, 'private')}\n`);
+  const second = run(['init', '--vault', '~/private']);
+  expect(second.status).toBe(2);
+  expect(second.stderr).toBe(`sb init: ${file} already names the vault ${join(home, 'work')}; set SECOND_BRAIN_HOME to another folder for a second brain\n`);
+  expect(existsSync(join(home, 'private/inbox'))).toBe(true);
+
+  const fresh = join(home, 'fresh-config');
+  expect(run(['init', '--vault', 'brain'], { SECOND_BRAIN_HOME: fresh }).stderr).toBe('sb init: the vault path must be absolute or start with ~/: brain\n');
+  for (const vault of ['~', '~/', '/']) expect(run(['init', '--vault', vault], { SECOND_BRAIN_HOME: fresh }).stderr, vault).toMatch(/a folder of its own/);
+  expect(run(['init', '--vault', '~/brain'], { SECOND_BRAIN_HOME: 'conf' }).stderr).toBe('sb init: SECOND_BRAIN_HOME must be an absolute path: conf\n');
+  mkdirSync(join(home, 'locked'));
+  chmodSync(join(home, 'locked'), 0o500);
+  try {
+    expect(run(['init', '--vault', '~/locked/brain'], { SECOND_BRAIN_HOME: fresh }).status).toBe(2);
+  } finally {
+    chmodSync(join(home, 'locked'), 0o700);
+  }
+  expect(existsSync(fresh)).toBe(false);
+
+  for (const [key, value] of [['thresholds', { days: -1 }], ['offline', 'true'], ['people', 'Roles'], ['dashboard', false]] as const) {
+    writeFileSync(join(other, 'config.json'), JSON.stringify({ vault: '~/private', [key]: value }));
+    const result = run(['ensure', '--online'], { SECOND_BRAIN_HOME: other });
+    expect(result.status, key).toBe(2);
+    expect(result.stderr, key).toContain(`sb ensure: ${join(other, 'config.json')}: ${key}`);
+  }
+});
+
+test('offline and templates keep a symlinked config a symlink, with its mode', () => {
+  const { home, templates, run, file } = setup();
+  mkdirSync(join(home, 'brain'));
+  mkdirSync(join(home, 'dotfiles'));
+  writeFileSync(join(home, 'dotfiles/config.json'), JSON.stringify({ vault: '~/brain' }), { mode: 0o600 });
+  mkdirSync(join(home, '.config/second-brain'), { recursive: true });
+  symlinkSync(join(home, 'dotfiles/config.json'), file);
+  expect(run(['templates', '--dir', templates, 'add', 'crm']).status).toBe(0);
+  expect(run(['offline', 'on']).status).toBe(0);
+  expect(lstatSync(file).isSymbolicLink()).toBe(true);
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(JSON.parse(readFileSync(join(home, 'dotfiles/config.json'), 'utf8'))).toEqual({ vault: '~/brain', templates: ['crm'], offline: true });
+  expect(readdirSync(join(home, '.config/second-brain'))).toEqual(['config.json']);
+});

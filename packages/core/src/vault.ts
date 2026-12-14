@@ -1,0 +1,108 @@
+// The vault folder: where it may lie, its starter folders and files, and the session pointers the hooks leave in its
+// inbox/. Each write here creates what is missing and overwrites nothing.
+import { existsSync, mkdirSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+
+export const vaultFolders = ['inbox', 'archive', 'projects', 'people', 'daily', 'research', 'poc'];
+export const vaultFiles: Record<string, string> = {
+  'goals.md': '# Goals\n\nWhat you want to achieve at work, and who should see it.\n',
+  'rules.md': '# Rules\n\nWhat may and may not go into this vault, under your employer\'s rules.\n\n## Employer rules\n\n## Your rules\n',
+};
+
+const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
+
+// ~ and ~/... as below the home folder; any other path as written.
+export const expandHome = (path: string) => (path === '~' || path.startsWith('~/') ? join(homedir(), path.slice(1)) : path);
+
+// The path with symlinks resolved as far as it exists, so a link into ~/Documents counts as ~/Documents.
+export function realPath(path: string): string {
+  const rest: string[] = [];
+  for (let dir = path; ;) {
+    try {
+      return join(realpathSync(dir), ...rest.reverse());
+    } catch (error) {
+      if (code(error) !== 'ENOENT' || dir === dirname(dir)) throw error;
+      // A dangling symlink: follow it to where its target would be.
+      let target = null;
+      try {
+        target = readlinkSync(dir);
+      } catch (err) {
+        if (code(err) !== 'ENOENT' && code(err) !== 'EINVAL') throw err;
+      }
+      if (target !== null) {
+        dir = resolve(dirname(dir), target);
+        continue;
+      }
+      rest.push(relative(dirname(dir), dir));
+      dir = dirname(dir);
+    }
+  }
+}
+
+// The absolute path of the vault, or of the folder `what` names, or an error with the reason it is refused: a relative
+// path, the home folder or one above it, and on macOS a folder under ~/Desktop or ~/Documents (docs/agents/macos-privacy.md).
+export function checkVaultPath(raw: unknown, what = 'vault') {
+  if (typeof raw !== 'string' || !raw.trim()) throw new Error(`the ${what} path must be a non-empty string`);
+  const path = expandHome(raw.trim());
+  if (!isAbsolute(path)) throw new Error(`the ${what} path must be absolute or start with ~/: ${raw}`);
+  const vault = resolve(path);
+  const up = relative(vault, homedir());
+  if (!up.startsWith('..') && !isAbsolute(up)) {
+    throw new Error(`the ${what} must be a folder of its own, not your home folder or one above it: ${raw}`);
+  }
+  if (process.platform === 'darwin') {
+    // shortcut: compares case-insensitively as APFS does by default (~/documents is ~/Documents); a case-sensitive volume gets a needless refusal.
+    const real = realPath(vault).toLowerCase();
+    for (const name of ['Desktop', 'Documents']) {
+      const blocked = realPath(join(homedir(), name)).toLowerCase();
+      if (real === blocked || real.startsWith(blocked + sep)) {
+        throw new Error(`the ${what} may not be under ~/${name}: macOS privacy protection blocks scheduled jobs there, so they could not read or write the ${what}`);
+      }
+    }
+  }
+  return vault;
+}
+
+// Creates the vault's missing folders and starter files; never overwrites one that exists. Only `create` makes the vault
+// folder itself: a missing one may be moved or unmounted, and an empty copy would split the notes. `config` is the
+// config file that names the vault, for the message. Returns the vault.
+export function ensureVault(vault: string, config: string, create = false) {
+  if (!create && !existsSync(vault)) {
+    throw new Error(`the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in ${config}, or run sb init with it to create an empty vault there`);
+  }
+  for (const folder of vaultFolders) mkdirSync(join(vault, folder), { recursive: true });
+  for (const [name, text] of Object.entries(vaultFiles)) {
+    try {
+      writeFileSync(join(vault, name), text, { flag: 'wx' });
+    } catch (error) {
+      if (code(error) !== 'EEXIST') throw error;
+    }
+  }
+  return vault;
+}
+
+// A session id and a host name go into file names, so they may hold no path.
+export const isSessionId = (id: unknown): id is string => typeof id === 'string' && /^[\w.-]+$/.test(id) && !/^\.+$/.test(id);
+export const isHost = (host: unknown): host is string => typeof host === 'string' && /^[a-z0-9-]+$/.test(host);
+
+export type Session = { host: string; sessionId: string; transcriptPath?: unknown; cwd?: unknown };
+
+// Writes the session's pointer as a new file in inbox/ of an existing vault, with what is missing of the vault created
+// first, and returns its path. The pointer names the session and its transcript; it copies nothing from it.
+export function writePointer(vault: string, config: string, { host, sessionId, transcriptPath, cwd }: Session) {
+  if (!isHost(host)) throw new Error(`unusable host: ${JSON.stringify(host)}`);
+  if (!isSessionId(sessionId)) throw new Error(`unusable session id: ${JSON.stringify(sessionId)}`);
+  const inbox = join(ensureVault(vault, config), 'inbox');
+  const ended = new Date().toISOString();
+  const pointer = {
+    agent: host,
+    project: (typeof cwd === 'string' && basename(cwd)) || null,
+    session_id: sessionId,
+    transcript_path: (typeof transcriptPath === 'string' && transcriptPath) || null,
+    ended_at: ended,
+  };
+  const file = join(inbox, `session-${ended.replace(/[:.]/g, '-')}-${host}-${sessionId}.json`);
+  writeFileSync(file, `${JSON.stringify(pointer, null, 2)}\n`, { flag: 'wx' });
+  return file;
+}

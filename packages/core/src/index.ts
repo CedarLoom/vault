@@ -12,3 +12,6 @@ export {
 } from './ops.ts';
 export { noteKind, notePaths } from './paths.ts';
 export { type Item, normalized, outsideFields, records, type Shape, unfenced } from './records.ts';
+export {
+  checkVaultPath, ensureVault, expandHome, isHost, isSessionId, realPath, type Session, vaultFiles, vaultFolders, writePointer,
+} from './vault.ts';
