@@ -1,11 +1,11 @@
 // The rules screen of the write gateway: the `Skip:` and `Skip line:` terms of `rules.md` and the likely secrets. A
-// match names its rule, never the text. The inbox screen and the audit (rules.ts) read the same rules and patterns;
-// scripts/shared.mjs keeps its own copy for the daily run and the health check until they move into the core.
+// match names its rule, never the text. The inbox screen and the audit (rules.ts) read the same rules and patterns.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// A rule of `rules.md`: its heading, its `Skip:` terms and its `Skip line:` terms, lowercase as typed.
-export type Rule = { heading: string; terms: string[]; lineTerms: string[] };
+// A rule of `rules.md`: its heading, its `Skip:` terms and its `Skip line:` terms, lowercase as typed, and its
+// `Lines: <glob> <pattern>` entries, which the health check applies (health.ts).
+export type Rule = { heading: string; terms: string[]; lineTerms: string[]; lines: { glob: string; pattern: string }[] };
 
 // Lowercase in one Unicode form, so a term matches a text whatever form each was typed or pasted in.
 const fold = (text: string) => text.toLowerCase().normalize('NFC');
@@ -27,9 +27,12 @@ export function rules(root: string): Rule[] {
   const found: Rule[] = [];
   for (const line of text.split(/\r?\n/)) {
     const heading = /^#{1,6}\s+(.*\S)/.exec(line);
-    if (heading) found.push({ heading: heading[1], terms: [], lineTerms: [] });
+    if (heading) found.push({ heading: heading[1], terms: [], lineTerms: [], lines: [] });
+    const rule = found.at(-1);
     const skip = /^Skip( line)?:\s*(.*\S)/i.exec(line);
-    if (skip && found.length > 0) found.at(-1)![skip[1] ? 'lineTerms' : 'terms'].push(skip[2].toLowerCase());
+    if (skip && rule) rule[skip[1] ? 'lineTerms' : 'terms'].push(skip[2].toLowerCase());
+    const lines = /^Lines:\s*(\S+)\s+(.*\S)/i.exec(line);
+    if (lines && rule) rule.lines.push({ glob: lines[1], pattern: lines[2] });
   }
   return found;
 }

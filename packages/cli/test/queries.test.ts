@@ -55,6 +55,8 @@ test('related, timeline and open print records as note:line id text, after a syn
 
 test('brief prints the summary of the date; --json gives it as one object', () => {
   const dir = home();
+  writeFileSync(join(dir, 'vault', 'daily', '2026-12-13.md'),
+    '# 2026-12-13\n\n## Review\n\n### Tasks\n\n- [ ] Fix the refund call\n\n### Health\n\n- Ok: 9 notes checked, inbox empty, nothing for you.\n');
   expect(run(dir, ['brief', '--date', '2026-12-13'])).toEqual({
     stdout: `Brief for 2026-12-13
 Overdue: 1
@@ -64,6 +66,11 @@ Due in the next 7 days: none
 Done in the last 7 days: none
 Events in the last 7 days: none
 Open tasks: 1, open commitments: 2
+Review: daily/2026-12-13.md
+  Tasks
+    - [ ] Fix the refund call
+Open Health questions: none
+Meetings with notes in the last 7 days: none
 `,
     stderr: '', status: 0,
   });

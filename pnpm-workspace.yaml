@@ -1,6 +1,6 @@
 packages:
   - packages/*
 minimumReleaseAge: 4320
-# The libraries copied into vendor/ ship to users: their security fixes install at once.
+# Chart.js runs in the dashboard page the user opens: its security fixes install at once.
 minimumReleaseAgeExclude:
   - chart.js

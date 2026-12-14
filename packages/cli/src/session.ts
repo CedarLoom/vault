@@ -10,10 +10,9 @@
 // no pointer, and touches neither the vault nor the config folder. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { ensureVault, expandHome, isHost, isSessionId, realPath, writePointer } from '@second-brain/core';
+import { ensureVault, expandHome, isHost, isSessionId, packs, realPath, writePointer } from '@second-brain/core';
 import type { Config } from '@second-brain/schema';
 import { configFile, configHome, readConfig, resolveVault } from './config.ts';
-import { packs } from './setup.ts';
 
 // The user's rules and goals, so every skill and the daily run work by them.
 // room: the characters the rest of the context leaves below the cut.

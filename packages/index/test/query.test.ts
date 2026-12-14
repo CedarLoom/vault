@@ -99,11 +99,12 @@ test('open items: open tasks and commitments by due date, the undated ones last'
 });
 
 test('brief fixed date: what is due, done and dated around 2026-12-06', () => {
-  const summary = brief(home, '2026-12-06');
+  const summary = brief(home, golden, '2026-12-06');
   expect({ ...summary, overdue: ids(summary.overdue), today: ids(summary.today), week: ids(summary.week),
     done: ids(summary.done), events: ids(summary.events) }).toEqual({
     date: '2026-12-06', overdue: [], today: [], week: [owedTestPlan], done: [owedVisit, taskSandbox],
     events: [logRepo, logSandbox, winSandbox, logRefunds, logNext], open: { task: 1, commitment: 2 },
+    people: null, review: null, questions: [], meetings: [], unreadable: [],
   });
   expect(briefText(summary)).toBe(`Brief for 2026-12-06
 Overdue: none
@@ -119,11 +120,14 @@ Events in the last 7 days: 5
   daily/2026-12-05.md:5 ${winSandbox} 2026-12-05 Card payments pass in the Paylane sandbox [kind:: delivery] [project:: web-shop]
   projects/web-shop.md:24 ${logRefunds} 2026-12-05 Card payments pass in the sandbox; refunds fail with a 422.
   projects/web-shop.md:25 ${logNext} 2026-12-05 Next step: fix the refund call, then send Sam Lee the checkout test plan.
-Open tasks: 1, open commitments: 2`);
+Open tasks: 1, open commitments: 2
+Review: none
+Open Health questions: none
+Meetings with notes in the last 7 days: none`);
   // The due buckets move with the date: due on it, then overdue after it.
-  expect(ids(brief(home, '2026-12-12').today)).toEqual([owedTestPlan]);
-  expect(ids(brief(home, '2026-12-13').overdue)).toEqual([owedTestPlan]);
-  expect(ids(brief(home, '2026-12-04').week)).toEqual([]);
+  expect(ids(brief(home, golden, '2026-12-12').today)).toEqual([owedTestPlan]);
+  expect(ids(brief(home, golden, '2026-12-13').overdue)).toEqual([owedTestPlan]);
+  expect(ids(brief(home, golden, '2026-12-04').week)).toEqual([]);
 });
 
 test('brief: a task with a completion date counts as done only while its box is ticked', () => {
@@ -136,8 +140,43 @@ test('brief: a task with a completion date counts as done only while its box is 
       '- [ ] Unticked again [completion:: 2026-12-05] (source: chat) ^t2',
       '- [-] Dropped [completion:: 2026-12-05] (source: chat) ^t3', ''].join('\n'));
     rebuild(vault, config);
-    const summary = brief(config, '2026-12-06');
+    const summary = brief(config, vault, '2026-12-06');
     expect([ids(summary.done), summary.open]).toEqual([['t1'], { task: 1, commitment: 0 }]);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+    rmSync(config, { recursive: true, force: true });
+  }
+});
+
+test('brief people: with the crm consent, who has had no Log line for 14 days, or 30 for a stakeholder', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'index-query-vault-'));
+  const config = mkdtempSync(join(tmpdir(), 'index-query-'));
+  const person = (name: string, relation: string, ...log: string[]) => writeFileSync(join(vault, 'people', `${name}.md`),
+    ['---', `relation: ${relation}`, '---', `# ${name}`, '', '## Log', '', ...log.map((date) => `- ${date} Met about the plan (source: chat)`), ''].join('\n'));
+  try {
+    mkdirSync(join(vault, 'people'));
+    person('Ann', 'manager', '2026-11-20', '2026-11-29');
+    person('Bo', 'report', '2026-11-30');
+    person('Cy', 'stakeholder');
+    person('Dee', 'stakeholder', '2026-11-14');
+    person('Eli', 'peer');
+    // A line after the date is no contact before it.
+    person('Fay', 'report', '2026-12-20');
+    rebuild(vault, config);
+    expect(brief(config, vault, '2026-12-13').people).toBeNull();
+    writeFileSync(join(config, 'config.json'), JSON.stringify({ vault, templates: ['crm'] }));
+    expect(brief(config, vault, '2026-12-13').people).toBeNull();
+    writeFileSync(join(config, 'config.json'), JSON.stringify({ vault, templates: ['crm'], consent: { crm: '2026-12-01' } }));
+    const summary = brief(config, vault, '2026-12-13');
+    expect(summary.people).toEqual([
+      { note: 'people/Ann.md', relation: 'manager', last: '2026-11-29' },
+      { note: 'people/Cy.md', relation: 'stakeholder', last: null },
+      { note: 'people/Fay.md', relation: 'report', last: null },
+    ]);
+    expect(briefText(summary).split('\n').slice(-4)).toEqual([
+      'People to be in touch with: 3', '  people/Ann.md manager, last log 2026-11-29', '  people/Cy.md stakeholder, last log none',
+      '  people/Fay.md report, last log none',
+    ]);
   } finally {
     rmSync(vault, { recursive: true, force: true });
     rmSync(config, { recursive: true, force: true });
@@ -161,7 +200,7 @@ test('reading: each read of a query sees the index as the query began, though a 
       return [before, due()];
     });
     expect(dues).toEqual(['2026-12-05', '2026-12-05']);
-    expect(ids(brief(config, '2026-12-06').today)).toEqual(['t1']);
+    expect(ids(brief(config, vault, '2026-12-06').today)).toEqual(['t1']);
   } finally {
     rmSync(vault, { recursive: true, force: true });
     rmSync(config, { recursive: true, force: true });
@@ -176,7 +215,7 @@ test('brief 9999-12-25: the next 7 days end at 9999-12-31', () => {
     writeFileSync(join(vault, 'projects', 'a.md'), ['# A', '', '## Tasks', '',
       '- [ ] Ship it [due:: 9999-12-26] (source: chat) ^t1', ''].join('\n'));
     rebuild(vault, config);
-    expect(ids(brief(config, '9999-12-25').week)).toEqual(['t1']);
+    expect(ids(brief(config, vault, '9999-12-25').week)).toEqual(['t1']);
   } finally {
     rmSync(vault, { recursive: true, force: true });
     rmSync(config, { recursive: true, force: true });

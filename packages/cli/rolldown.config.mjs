@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { readFileSync } from 'node:fs';
+import { cpSync, readFileSync } from 'node:fs';
 import { defineConfig } from 'rolldown';
 
 // One file, dist/sb.js, with the private workspace packages (schema, core, index) bundled in. Their npm dependencies
@@ -21,4 +21,6 @@ export default defineConfig({
   platform: 'node',
   external: (id) => external.some((d) => id === d || id.startsWith(`${d}/`)),
   output: { file: 'dist/sb.js', format: 'esm' },
+  // The dashboard page's script and styles, which the core reads beside its module: here beside dist/sb.js.
+  plugins: [{ name: 'dashboard', writeBundle: () => cpSync(new URL('../core/src/dashboard', import.meta.url), new URL('dist/dashboard', import.meta.url), { recursive: true }) }],
 });

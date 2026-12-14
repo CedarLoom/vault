@@ -101,16 +101,18 @@ export function inboxFiles(vault: string) {
   ];
 }
 
-// The .md files of projects/ and its folders, regular or not, as paths relative to projects/ with /, in path order.
-// Dot entries are left out and a symbolic link to a folder is not entered, so no read leaves the vault.
-function projectFiles(vault: string) {
+// The .md files of the vault folder `dir` and its folders, regular or not, as paths relative to it with /, in path
+// order. Dot entries are left out and a symbolic link to a folder is not entered, so no read leaves the vault. A
+// subfolder that cannot be read goes to `skipped` with its error code; an unreadable `dir` throws.
+export function mdFiles(vault: string, dir: string, skipped: { path: string; code: string }[] = []) {
   const out: { path: string; file: boolean }[] = [];
   const walk = (sub: string) => {
     let entries;
     try {
-      entries = readdirSync(join(vault, 'projects', sub), { withFileTypes: true });
+      entries = readdirSync(join(vault, dir, sub), { withFileTypes: true });
     } catch (error) {
       if (!sub) throw error;
+      skipped.push({ path: sub, code: (error as NodeJS.ErrnoException).code ?? (error as Error).message });
       return;
     }
     for (const entry of entries) {
@@ -126,7 +128,7 @@ function projectFiles(vault: string) {
 
 // Whether the note's front matter sets merged_into: a merge of the health check folded it into the note it names. A
 // note that cannot be read counts as not merged.
-function mergedAway(file: string) {
+export function mergedAway(file: string) {
   let text;
   try {
     text = readFileSync(file, 'utf8');
@@ -140,7 +142,7 @@ const nfc = (text: string) => text.normalize('NFC');
 
 // The notes in projects/ shaped as project notes, merged or not: a flat <name>.md, or <name>/<name>.md of a folder
 // project.
-const projectShaped = (vault: string) => projectFiles(vault)
+export const projectShaped = (vault: string) => mdFiles(vault, 'projects')
   .filter(({ path, file }) => {
     const [first, second, ...rest] = path.split('/');
     return file && !rest.length && (second === undefined || nfc(second) === nfc(`${first}.md`));
@@ -156,7 +158,7 @@ export function projectNotes(vault: string) {
 
 // The path among the paths whose file name is the name with .md, exactly or else up to Unicode normalization, the
 // shortest first; undefined when none.
-function named(paths: string[], name: string) {
+export function named(paths: string[], name: string) {
   const pick = (same: (a: string, b: string) => boolean) =>
     paths.filter((path) => same(basename(path, '.md'), name)).sort((a, b) => a.length - b.length)[0];
   return pick((a, b) => a === b) ?? pick((a, b) => nfc(a) === nfc(b));

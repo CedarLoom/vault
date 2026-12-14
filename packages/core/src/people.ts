@@ -1,7 +1,6 @@
 // The people policy of the write gateway, by People modes in templates/core.md and the crm pack: a people note takes
 // lines only with the user's crm consent and records its date, and in roles mode a new line names a group label where
-// it would name a person of a people/ note. scripts/shared.mjs keeps its own copy of the labels until the scripts move into
-// the core.
+// it would name a person of a people/ note.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';

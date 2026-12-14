@@ -4,12 +4,11 @@
 //                                        exits 1 while offline is on
 //   sb offline on|off                    switches the web off or back on for the skills that use it
 //   sb templates --dir <folder> [add <id>]   lists the template packs of the plugin's templates folder, or switches
-//                                        one on
-//   sb templates remove <id>             switches a pack off
+//                                        one on; adding crm records today as its consent date unless one is set
+//   sb templates remove <id>             switches a pack off; removing crm withdraws its consent date
 // Each prints its result. Exit 0, 1 for `ensure --online` while offline is on, 2 on a bad call or an error.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { checkVaultPath, ensureVault } from '@second-brain/core';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { checkVaultPath, ensureVault, localDate, packs } from '@second-brain/core';
 import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
 
 type Command = (args: string[]) => number;
@@ -82,20 +81,6 @@ const offline = command('offline', 'usage: sb offline on|off', (args) => {
   }).offline ? 'on' : 'off'}`;
 });
 
-export type Pack = { id: string; title?: string; summary?: string; setup?: string };
-
-// The pack files of the templates folder but core.md, each with the keys of its front matter, by id.
-export function packs(dir: string): Pack[] {
-  return readdirSync(dir)
-    .filter((file) => file.endsWith('.md') && file !== 'core.md')
-    .sort()
-    .map((file) => {
-      const front = readFileSync(join(dir, file), 'utf8').match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? '';
-      const keys = Object.fromEntries([...front.matchAll(/^([\w-]+):(.*)$/gm)].map(([, key, value]) => [key, value.trim()]));
-      return { ...keys, id: file.slice(0, -'.md'.length) };
-    });
-}
-
 // Lists the packs, or switches one on (add) or off (remove) in the config. Other config keys keep their values.
 const templates = command('templates', 'usage: sb templates --dir <folder> [add <id>] | sb templates remove <id>', (args) => {
   const [first, second, action, id, ...rest] = args;
@@ -105,20 +90,25 @@ const templates = command('templates', 'usage: sb templates --dir <folder> [add 
   }
   const config = configured();
   const on = config.templates ?? [];
-  const switched = (list: string[]) => (updateConfig((data) => {
+  // Switching crm on records its consent date unless one is set; switching it off withdraws the consent.
+  const switched = (list: string[], crm?: 'on' | 'off') => (updateConfig((data) => {
     data.templates = list;
+    if (crm === 'on') data.consent = { crm: localDate(), ...(data.consent as Record<string, unknown> | undefined) };
+    if (crm === 'off') delete data.consent;
   }).templates as string[]).join('\n');
   if (remove) {
     if (!on.includes(second)) throw new Error(`template "${second}" is not on`);
-    return switched(on.filter((t) => t !== second));
+    return switched(on.filter((t) => t !== second), second === 'crm' ? 'off' : undefined);
   }
   const all = packs(second);
   if (action === undefined) return all.map((p) => `${p.id}\t${p.title}\t${on.includes(p.id) ? 'on' : 'off'}\t${p.summary}`).join('\n');
   if (!all.some((p) => p.id === id)) throw new Error(`template "${id}" has no pack file in ${second}`);
-  if (on.includes(id)) throw new Error(`template "${id}" is already on`);
+  // A crm pack switched on before consent dates were kept takes today's date.
+  if (on.includes(id) && !(id === 'crm' && config.consent?.crm === undefined)) throw new Error(`template "${id}" is already on`);
   // The where pack answers from the session pointers alone.
   if (id === 'where' && config.sessions === 'off') throw new Error(`template "where" needs session pointers, and sessions is "off" in ${configFile()}`);
-  return switched([...on, id]);
+  // The crm pack is switched on after the user's yes to its person rules: that yes is the consent people notes need.
+  return switched(on.includes(id) ? on : [...on, id], id === 'crm' ? 'on' : undefined);
 });
 
 export const setupCommands: [string, Command][] = [['ensure', ensure], ['init', init], ['offline', offline], ['templates', templates]];

@@ -1,4 +1,4 @@
-// The batch commit of the write gateway: commits the text it wrote to one note, and nothing else, into the vault's own
+// The batch commit of the write gateway: commits the text it wrote to its notes, and nothing else, into the vault's own
 // git repository. It never changes another path of the user's index, and creates a repository only by `first`, which
 // `sb migrate vault` runs after the user's yes.
 import { spawnSync } from 'node:child_process';
@@ -8,8 +8,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
-// Why a batch has no commit.
-export type Uncommitted = 'no-repository' | 'detached-head' | 'note-not-clean' | 'commit-failed' | 'private';
+// Why a batch has no commit; `raw` for a move of an inbox file, as raw material stays out of git.
+export type Uncommitted = 'no-repository' | 'detached-head' | 'note-not-clean' | 'commit-failed' | 'private' | 'raw';
 // The branch moved to `sha`, but the user's index kept the note before the batch, so it stages the batch's removal.
 export class IndexError extends Error {
   name = 'IndexError';
@@ -122,20 +122,23 @@ export function findCommit(root: string, head: string, subject: string) {
   return undefined;
 }
 
-// Commits `text` as the note of `base` on top of its head and returns the commit. The tree is the head's with only the
-// note changed, built in a temporary index, so the user's staged changes stay staged. The user's index then takes the
-// note as committed, so the next commit keeps the batch's lines. As git does, the new index is written to the index's
-// lock file and renamed over the index; the lock holds off every other git command from the staging to the branch
-// move. The branch moves only if it still points at the head and the index still stages the note as in the head; else
-// the lock goes and the index stays as it was.
-export function commit({ root, path, head, mode, blob: before }: Base, text: string, message: string) {
-  const blob = git(root, ['hash-object', '-w', `--path=${path}`, '--stdin'], { input: text });
+// Commits each change's text as the note of its base, all on top of one head, and returns the commit. The tree is the
+// head's with only those notes changed, built in a temporary index, so the user's staged changes stay staged. The
+// user's index then takes the notes as committed, so the next commit keeps the batch's lines. As git does, the new index
+// is written to the index's lock file and renamed over the index; the lock holds off every other git command from the
+// staging to the branch move. The branch moves only if it still points at the head and the index still stages each
+// note as in the head; else the lock goes and the index stays as it was.
+export function commit(changes: { base: Base; text: string }[], message: string) {
+  const { root, head } = changes[0].base;
+  if (changes.some(({ base }) => base.root !== root || base.head !== head)) throw new Error('the notes of one commit have one head');
+  const entries = changes.map(({ base: { path, mode, blob: before }, text }) =>
+    ({ path, mode, before, blob: git(root, ['hash-object', '-w', `--path=${path}`, '--stdin'], { input: text }) }));
   const dir = mkdtempSync(join(tmpdir(), 'sb-index-'));
   let sha;
   try {
     const index = join(dir, 'index');
     git(root, ['read-tree', head], { index });
-    git(root, ['update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], { index });
+    for (const { path, mode, blob } of entries) git(root, ['update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], { index });
     const tree = git(root, ['write-tree'], { index });
     sha = git(root, ['commit-tree', tree, '-p', head, '-F', '-'], { input: message });
   } finally {
@@ -166,15 +169,17 @@ export function commit({ root, path, head, mode, blob: before }: Base, text: str
     } finally {
       closeSync(fd);
     }
-    // A user may have staged the note since `prepare`: their entry stays, and the batch gets no commit. A new note has
+    // A user may have staged a note since `prepare`: their entry stays, and the batch gets no commit. A new note has
     // no entry to keep.
-    const listed = run(root, ['ls-files', '-s', '-z', '--', path], { index: lock }).stdout;
-    const staged = /^(\d+) ([0-9a-f]+) 0\t([^\0]*)\0$/.exec(listed);
-    if (before === null ? listed !== '' :
-      !staged || staged[1] !== mode || staged[2] !== before || staged[3].normalize('NFC') !== path.normalize('NFC')) {
-      throw new Error(`${path} was staged while the batch was written`);
+    for (const { path, mode, before } of entries) {
+      const listed = run(root, ['ls-files', '-s', '-z', '--', path], { index: lock }).stdout;
+      const staged = /^(\d+) ([0-9a-f]+) 0\t([^\0]*)\0$/.exec(listed);
+      if (before === null ? listed !== '' :
+        !staged || staged[1] !== mode || staged[2] !== before || staged[3].normalize('NFC') !== path.normalize('NFC')) {
+        throw new Error(`${path} was staged while the batch was written`);
+      }
     }
-    git(root, ['update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], { index: lock });
+    for (const { path, mode, blob } of entries) git(root, ['update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], { index: lock });
     git(root, ['update-ref', '-m', message, 'HEAD', sha, head]);
   } catch (error) {
     rmSync(lock, { force: true });
@@ -184,7 +189,7 @@ export function commit({ root, path, head, mode, blob: before }: Base, text: str
     renameSync(lock, index);
   } catch (error) {
     rmSync(lock, { force: true });
-    throw new IndexError(`${sha} holds the batch, but the git index kept ${path} without it: ${(error as Error).message}`,
+    throw new IndexError(`${sha} holds the batch, but the git index kept ${entries.map(({ path }) => path).join(', ')} without it: ${(error as Error).message}`,
       sha, { cause: error });
   }
   return sha;

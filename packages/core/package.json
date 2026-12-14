@@ -5,10 +5,11 @@
   "type": "module",
   "exports": "./dist/index.js",
   "scripts": {
-    "build": "tsc"
+    "build": "tsc && node -e \"process.getBuiltinModule('node:fs').cpSync('src/dashboard', 'dist/dashboard', { recursive: true })\""
   },
   "dependencies": {
     "@second-brain/schema": "workspace:*",
+    "chart.js": "4.6.3",
     "yaml": "2.9.1"
   }
 }

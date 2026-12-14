@@ -65,6 +65,7 @@ test('setup commands: init, ensure, offline and templates create the vault and s
   const packs = (...args: string[]) => run(['templates', '--dir', templates, ...args]);
   expect(packs().stdout).toBe('crm\tPeople\toff\tThe People pack.\nwhere\tWhere\toff\tThe Where pack.\n');
   expect(packs('add', 'crm').stdout).toBe('crm\n');
+  expect(config().consent).toEqual({ crm: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) });
   expect(packs('add', 'where').stdout).toBe('crm\nwhere\n');
   expect(packs().stdout).toBe('crm\tPeople\ton\tThe People pack.\nwhere\tWhere\ton\tThe Where pack.\n');
   for (const [args, error] of [
@@ -79,6 +80,7 @@ test('setup commands: init, ensure, offline and templates create the vault and s
   const gone = run(['templates', 'remove', 'gone']);
   expect([gone.status, gone.stderr]).toEqual([2, 'sb templates: template "gone" is not on\n']);
   expect(run(['templates', 'remove', 'crm']).stdout).toBe('where\n');
+  // Removing crm withdrew the consent date that adding it recorded.
   expect(config()).toEqual({ vault, thresholds: { inboxDays: 3 }, templates: ['where'], offline: true });
 
   // The where pack needs session pointers.
@@ -94,6 +96,11 @@ test('setup commands: init, ensure, offline and templates create the vault and s
     expect(result.stderr, args.join(' ')).toMatch(/^usage: sb /);
   }
   expect(readFileSync(file, 'utf8')).toBe(before);
+
+  // Adding crm while it is on without a consent date records today's.
+  writeFileSync(file, JSON.stringify({ vault, templates: ['crm'] }));
+  expect(packs('add', 'crm').stdout).toBe('crm\n');
+  expect(config().consent).toEqual({ crm: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) });
 });
 
 test('init takes no second vault and leaves no config behind a vault it cannot create; a bad config stops ensure', () => {
@@ -132,13 +139,13 @@ test('offline and templates keep a symlinked config a symlink, with its mode', (
   const { home, templates, run, file } = setup();
   mkdirSync(join(home, 'brain'));
   mkdirSync(join(home, 'dotfiles'));
-  writeFileSync(join(home, 'dotfiles/config.json'), JSON.stringify({ vault: '~/brain' }), { mode: 0o600 });
+  writeFileSync(join(home, 'dotfiles/config.json'), JSON.stringify({ vault: '~/brain', consent: { crm: '2026-01-02' } }), { mode: 0o600 });
   mkdirSync(join(home, '.config/second-brain'), { recursive: true });
   symlinkSync(join(home, 'dotfiles/config.json'), file);
   expect(run(['templates', '--dir', templates, 'add', 'crm']).status).toBe(0);
   expect(run(['offline', 'on']).status).toBe(0);
   expect(lstatSync(file).isSymbolicLink()).toBe(true);
   expect(statSync(file).mode & 0o777).toBe(0o600);
-  expect(JSON.parse(readFileSync(join(home, 'dotfiles/config.json'), 'utf8'))).toEqual({ vault: '~/brain', templates: ['crm'], offline: true });
+  expect(JSON.parse(readFileSync(join(home, 'dotfiles/config.json'), 'utf8'))).toEqual({ vault: '~/brain', consent: { crm: '2026-01-02' }, templates: ['crm'], offline: true });
   expect(readdirSync(join(home, '.config/second-brain'))).toEqual(['config.json']);
 });

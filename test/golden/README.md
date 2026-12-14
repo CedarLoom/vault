@@ -33,3 +33,16 @@ Copies from CedarLoom/track-record at commit 3299d5fc39ea6c4e48bd1e8d9d52d0b131c
 | `track-record/SKILL.md` | `skills/track-record/SKILL.md` |
 
 The career skill's honesty check compares against `track-record/SKILL.md`, the blob 347a9aea96b24806a531c2fec7726ebf95d1f07f.
+
+## Script parity
+
+Written by the health, daily and dashboard scripts before their port into the core, so `sb health`, `sb daily apply` and `sb dashboard` are checked against the scripts' output. The dashboard page has since loaded Chart.js from its installed package instead of inlining it; `CHART_JS` stands for that file's URL. `DATE` stands for the day of the run, `WEEK` for the Monday of its week in the dashboard's trend; every fixture file but `inbox/fresh.txt` of the health vault was last changed on 2020-01-01 at noon.
+
+| Path | What |
+|------|------|
+| `health/` | the vault of the health check's test of each kind of decay, without `inbox/fresh.txt` and `inbox/.DS_Store`, which the test writes |
+| `health.json` | the check's JSON line on `health/`, config `{"templates": ["crm"], "thresholds": {"noteLines": 20}}` |
+| `daily/before/`, `daily/plan.json`, `daily/config.json` | the vault, the plan and the config keys of one daily run |
+| `daily/after/` | the vault after the run |
+| `dashboard/` | the vault of the dashboard test's fixture |
+| `dashboard.html` | the page on `dashboard/`, config `{"templates": []}`, vault folder `vault` |

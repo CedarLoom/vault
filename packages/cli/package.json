@@ -26,6 +26,7 @@
     "prepack": "pnpm --filter @cedarloom/second-brain... build"
   },
   "dependencies": {
+    "chart.js": "4.6.3",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },

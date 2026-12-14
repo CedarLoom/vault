@@ -34,37 +34,24 @@ jobs:
         run: pnpm -r build
       - name: Manifest lint and tests
         run: pnpm test
-      # The tarball that release.yml publishes: installed alone, without the workspace, sb runs.
+      # The tarball that release.yml publishes: installed alone, without the workspace, sb runs and writes the dashboard
+      # with the page files it ships, and the page loads Chart.js from the chart.js package of that install.
       - name: The packed cli installs and runs alone
         run: |
           T=$(mktemp -d)
           (cd packages/cli && npm pack --pack-destination "$T")
           npm install --global --prefix "$T" "$T"/*.tgz
           "$T/bin/sb" --version
-
-  # The copies in vendor/ match the versions of package.json.
-  vendor:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26.14.0
-      - name: Install the pinned libraries
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Vendored copies match
-        run: node .github/scripts/vendor-libs.mjs --check
+          export HOME="$T" SECOND_BRAIN_HOME="$T/config"
+          "$T/bin/sb" init --vault "$T/vault"
+          "$T/bin/sb" dashboard --dir "$PWD"
+          grep -q Content-Security-Policy "$T/config/dashboard.html"
+          node -e 'const [page, top] = process.argv.slice(1); const src = /<script src="([^"]*)"/.exec(require("node:fs").readFileSync(page, "utf8"))[1]; const file = require("node:fs").realpathSync(new URL(src)); if (!file.startsWith(require("node:fs").realpathSync(top) + "/") || !file.endsWith("/chart.js/dist/chart.umd.min.js")) throw new Error(`the page loads ${file}`)' "$T/config/dashboard.html" "$T"
 
   # Required check: passes when every needed job passed.
   checks:
     if: always()
-    needs: [tests, vendor]
+    needs: [tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

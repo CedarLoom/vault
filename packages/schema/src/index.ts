@@ -172,7 +172,7 @@ export const ResearchFront = NoteFront.extend({
 }).partial();
 export const DailyFront = NoteFront;
 
-// $SECOND_BRAIN_HOME/config.json, with the keys sb and scripts/shared.mjs read. A path is absolute or starts with ~/; where it may
+// $SECOND_BRAIN_HOME/config.json, with the keys sb reads. A path is absolute or starts with ~/; where it may
 // lie is checked where it is used.
 const path = z.string().regex(/^(\/|~\/|~$)/);
 export const Config = z.looseObject({

@@ -1,13 +1,10 @@
-# Version updates for the `uses:` pins (SHA plus version comment) and the npm dev dependencies: the tests' and the
-# dashboard's libraries, each in its own group. After an update of those libraries,
-# `node .github/scripts/vendor-libs.mjs` refreshes the copies in vendor/, which CI checks. The libraries' versions live
-# in the root package.json: Dependabot's npm pull requests for a manifest under .github/ fail with
-# dependency_file_not_supported.
+# Version updates for the `uses:` pins (SHA plus version comment) and the npm dependencies of the workspace's
+# package.json files.
 # Not covered: node-version, pinned by hand in the workflows, and the tool versions pinned in the reusable workflows of
 # CedarLoom/.github and LandinHaus/workflows. Each version update waits until the release is 3 days old (cooldown): a
 # release withdrawn within that time never reaches a version-update pull request. Security updates of the actions and
-# of the dashboard's libraries are not delayed (the cooldown applies to version updates only); npm security updates of
-# the tests wait 3 days too, as `minimumReleaseAge` in pnpm-workspace.yaml holds every other npm release back.
+# of Chart.js are not delayed (the cooldown applies to version updates only); other npm security updates wait 3 days
+# too, as `minimumReleaseAge` in pnpm-workspace.yaml holds every npm release back but Chart.js.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -29,10 +26,6 @@ updates:
     ignore:
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
-    # A dependency joins the first group it matches. The vendor group lists the packages of FILES in
-    # .github/scripts/vendor-libs.mjs.
     groups:
-      vendor:
-        patterns: [chart.js]
       npm:
         patterns: ['*']

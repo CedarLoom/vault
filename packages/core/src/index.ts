@@ -2,7 +2,13 @@ export {
   type Added, type Addition, addIds, append, ConflictError, LockError, type Options, read, RuleError, type Snapshot,
   startRepository, type VaultEvent,
 } from './gateway.ts';
-export { fileExports, saveInbox } from './inbox.ts';
+export { applyPlan, applyWeekly, duplicates, transcripts } from './daily.ts';
+export { dashboard, type DashboardConfig } from './dashboard.ts';
+export { type Day, day } from './day.ts';
+export {
+  answerNo, answerYes, check, type Finding, type HealthConfig, previewAnswer, previewUndo, type Report, summary, undo,
+} from './health.ts';
+export { fileExports, localDate, saveInbox } from './inbox.ts';
 export { type Kind, kinds } from './kinds.ts';
 export { type Line, parseLine, serializeLine } from './line.ts';
 export { installPlugins, openVault, prepareVault } from './obsidian.ts';
@@ -14,8 +20,10 @@ export {
   type TaskInput, type TickPreview, tickTask,
 } from './ops.ts';
 export { noteKind, notePaths } from './paths.ts';
+export { policy } from './people.ts';
 export { audit, screenInbox } from './rules.ts';
 export { type Item, normalized, outsideFields, records, type Shape, unfenced } from './records.ts';
+export { coreFields, type Field, type Pack, packs } from './templates.ts';
 export { TokenError } from './token.ts';
 export { install, type Manifest, readManifest, tools } from './tools.ts';
 export {

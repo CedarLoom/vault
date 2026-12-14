@@ -3,6 +3,7 @@
 // read-only and writes nothing; the caller syncs the index first. States are those the vault holds now.
 import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { type Day, day, policy } from '@second-brain/core';
 import type { Hit } from './search.ts';
 import { resolver } from './sync.ts';
 
@@ -24,7 +25,10 @@ export type Brief = {
   // dated, in the 7 days up to the date.
   done: Entry[]; events: Entry[];
   open: { task: number; commitment: number };
-};
+  // The people to be in touch with, by the crm pack's Review: a manager or report with no Log line in the 14 days up to
+  // the date, a stakeholder with none in the 30 days, with the date of their last one. Null without the crm consent.
+  people: { note: string; relation: string; last: string | null }[] | null;
+} & Day;
 
 // Runs `query` on the index in `home`, opened read-only, in one read transaction: every read of `query` sees the same
 // snapshot, though a sync commits in between. Closing the database ends a transaction a throw left open.
@@ -129,8 +133,13 @@ const plus = (date: string, days: number) => {
   return shifted.startsWith('+') ? '9999-12-31' : shifted.slice(0, 10);
 };
 
-// The brief of the ISO date `date`.
-export function brief(home: string, date: string): Brief {
+// The days without a Log line after which the crm pack asks to be in touch, by relation.
+const quiet = { manager: 14, report: 14, stakeholder: 30 };
+
+// The brief of the ISO date `date`, with what the daily notes of `vault` hold for it (day).
+export function brief(home: string, vault: string, date: string): Brief {
+  const consent = policy(home).consent !== undefined;
+  const parts = day(vault, date);
   return reading(home, (db) => {
     const due = (condition: string, ...params: string[]) =>
       entries(db, [open, condition], 'i.due, i.note, i.line', params);
@@ -145,18 +154,35 @@ export function brief(home: string, date: string): Brief {
       events: entries(db, ["i.kind IN ('decision', 'log', 'achievement', 'meeting')", 'i.occurred_on BETWEEN ? AND ?'],
         'i.occurred_on, i.note, i.line', week),
       open: { task: count('task'), commitment: count('commitment') },
+      people: consent ? db.prepare(`SELECT n.path AS note, json_extract(n.front, '$.relation') AS relation,
+          (SELECT max(i.occurred_on) FROM items i WHERE i.note = n.path AND i.kind = 'log' AND i.occurred_on <= ?) AS last
+        FROM notes n WHERE n.kind = 'person' AND relation IN ('manager', 'report', 'stakeholder') ORDER BY n.path`).all(date)
+        .map((row) => ({ ...row }) as { note: string; relation: keyof typeof quiet; last: string | null })
+        .filter((person) => person.last === null || person.last <= plus(date, -quiet[person.relation])) : null,
+      ...parts,
     };
   });
 }
 
 // The brief as text: a line per record, `<note>:<line> <id> <text>`, under a heading per part; an empty part says none.
-export function briefText({ date, overdue, today, week, done, events, open }: Brief) {
-  const part = (heading: string, list: Entry[]) => [`${heading}: ${list.length === 0 ? 'none' : list.length}`,
+// The day's parts follow: the review's blocks, the open questions, the meetings' lines, with the crm consent the people
+// to be in touch with, and why a daily note was not read.
+export function briefText({ date, overdue, today, week, done, events, open, review, questions, meetings, people, unreadable }: Brief) {
+  const heading = (title: string, list: unknown[]) => `${title}: ${list.length === 0 ? 'none' : list.length}`;
+  const part = (title: string, list: Entry[]) => [heading(title, list),
     ...list.map((entry) => `  ${entry.note}:${entry.line} ${entry.id} ${entry.text}`)];
   return [
     `Brief for ${date}`,
     ...part('Overdue', overdue), ...part('Due today', today), ...part('Due in the next 7 days', week),
     ...part('Done in the last 7 days', done), ...part('Events in the last 7 days', events),
     `Open tasks: ${open.task}, open commitments: ${open.commitment}`,
+    review === null ? 'Review: none' : `Review: ${review.note}`,
+    ...(review?.blocks ?? []).flatMap((block) => [`  ${block.title}`, ...block.lines.map((line) => `    ${line}`)]),
+    heading('Open Health questions', questions), ...questions.map((q) => `  ${q.id} ${q.text}`),
+    heading('Meetings with notes in the last 7 days', meetings),
+    ...meetings.flatMap((m) => [`  ${m.note}:${m.line} ${m.title}`, ...m.lines.map((line) => `    ${line}`)]),
+    ...(people === null ? [] : [heading('People to be in touch with', people),
+      ...people.map((p) => `  ${p.note} ${p.relation}, last log ${p.last ?? 'none'}`)]),
+    ...unreadable.map((reason) => `Not read: ${reason}`),
   ].join('\n');
 }
