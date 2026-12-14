@@ -1,15 +1,18 @@
 // `sb session start|end`, which hooks/hook.mjs runs on each host's session start and end.
-//   sb session start --templates <folder>   prints the context a session starts with: the vault, the core file and the
-//                                           active pack files of the plugin's templates folder, and the user's rules
-//                                           and goals. An error goes into that text, so the agent can tell the user.
+//   sb session start --templates <folder>   reads one session as JSON on stdin, {folders}, and prints the context it
+//                                           starts with: the vault, the core file and the active pack files of the
+//                                           plugin's templates folder, and the user's rules and goals. An error goes
+//                                           into that text, so the agent can tell the user.
 //   sb session end                          reads one session as JSON on stdin, {host, sessionId, transcriptPath, cwd,
 //                                           folders, once}, and leaves one pointer to it in the vault's inbox/.
-// The pointer names the session and its transcript; it copies nothing from it. The config's sessions key turns pointers
-// off, or limits them to sessions in listed folders. Exit 0, 2 on a bad call or an error.
+// The pointer names the session and its transcript; it copies nothing from it. The config's sessions key turns both
+// off, or limits them to sessions in listed folders: a session outside gets no context and leaves
+// no pointer, and touches neither the vault nor the config folder. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { ensureVault, expandHome, isHost, isSessionId, realPath, writePointer } from '@second-brain/core';
-import { configFile, configHome, loadConfig } from './config.ts';
+import type { Config } from '@second-brain/schema';
+import { configFile, configHome, readConfig, resolveVault } from './config.ts';
 import { packs } from './setup.ts';
 
 // The user's rules and goals, so every skill and the daily run work by them.
@@ -38,13 +41,16 @@ function templateLines(dir: string, active: string[]) {
   return lines.join('\n');
 }
 
-// The context line a session starts with. It never throws: an error is surfaced to the session.
-function start(dir: string) {
+// The context line a session starts with, empty for a session outside the sessions key. It never throws: an error is
+// surfaced to the session.
+function start(dir: string, folders: unknown) {
   try {
-    const config = loadConfig();
-    if (config === null) {
+    const parsed = readConfig();
+    if (parsed === null) {
       return `second-brain: no vault set up yet (no ${configFile()}). When the user asks for one, have them run the second-brain brain-setup skill (/second-brain:brain-setup in Claude Code and Copilot CLI, $brain-setup in Codex, /brain-setup in Antigravity).`;
     }
+    if (outside(parsed.sessions, folders)) return '';
+    const config = resolveVault(parsed);
     const roles = config.people === 'roles' ? '\nsecond-brain people: roles. Write each person as a group label, by People modes in the core file; never a name.' : '';
     const head = `second-brain vault: ${ensureVault(config.vault, configFile())} (config ${configFile()}).\n${templateLines(dir, config.templates ?? [])}${roles}`;
     return `${head}\n\n${guide(config.vault, 9000 - head.length)}`;
@@ -54,37 +60,37 @@ function start(dir: string) {
 }
 
 // Whether the path is the folder or lies below it, with symlinks resolved, so a link out of the folder counts as outside.
-// A listed folder that no longer resolves holds no session; the session's own folder must resolve.
+// A folder that does not resolve, listed or the session's own, as on a symlink loop, holds no session.
 function inside(dir: string, path: string) {
-  const real = realPath(path);
-  let root;
+  let up;
   try {
-    root = realPath(dir);
+    up = relative(realPath(dir), realPath(path));
   } catch {
     return false;
   }
-  const up = relative(root, real);
   return up.split(sep)[0] !== '..' && !isAbsolute(up);
+}
+
+// Whether the sessions key leaves the session out: "off" leaves every session out; under allow, a session is in only
+// when it names at least one folder and each lies in a listed one. folders: every folder the session names.
+// The schema allows only "off" or a list of folders, each absolute or starting with ~/.
+function outside(sessions: Config['sessions'], folders: unknown) {
+  if (sessions === 'off') return true;
+  if (sessions === undefined) return false;
+  const allow = sessions.allow.map((dir) => resolve(expandHome(dir)));
+  const list = Array.isArray(folders) ? folders : [];
+  return !(list.length > 0 && list.every((f) => typeof f === 'string' && isAbsolute(f) && allow.some((dir) => inside(dir, f))));
 }
 
 type Ended = { host?: unknown; sessionId?: unknown; transcriptPath?: unknown; cwd?: unknown; folders?: unknown; once?: unknown };
 
-// Leaves one pointer to the session in inbox/.
-// folders: every folder the session names; under allow each must lie in a listed one, and a session without one writes
-// nothing. A session outside touches neither the vault nor the config folder.
+// Leaves one pointer to the session in inbox/, unless the sessions key leaves it out.
 // once: the host ends a session on every turn, so one empty mark per session in <config folder>/<host>/ keeps it to the
 // first pointer. The mark outlives the pointer's move out of inbox/ and keeps the vault untouched.
 function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = false }: Ended) {
-  const config = loadConfig();
-  if (config === null) return;
-  // The schema allows only "off" or a list of folders, each absolute or starting with ~/.
-  const { sessions } = config;
-  if (sessions === 'off') return;
-  if (sessions !== undefined) {
-    const allow = sessions.allow.map((dir) => resolve(expandHome(dir)));
-    const list = Array.isArray(folders) ? folders : [];
-    if (!(list.length > 0 && list.every((f) => typeof f === 'string' && isAbsolute(f) && allow.some((dir) => inside(dir, f))))) return;
-  }
+  const parsed = readConfig();
+  if (parsed === null || outside(parsed.sessions, folders)) return;
+  const config = resolveVault(parsed);
   if (!isHost(host)) throw new Error(`unusable host: ${JSON.stringify(host)}`);
   if (!isSessionId(sessionId)) throw new Error(`unusable session id: ${JSON.stringify(sessionId)}`);
   const mark = once === true ? join(configHome(), host, sessionId) : null;
@@ -112,20 +118,25 @@ function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = fal
 
 const usage = 'usage: sb session start --templates <folder> | sb session end';
 
+// The session JSON object on stdin.
+function input(): Record<string, unknown> {
+  const value = JSON.parse(readFileSync(0, 'utf8') || '{}');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('the session must be a JSON object');
+  return value;
+}
+
 export function session(args: string[]): number {
   const [step, flag, dir, ...rest] = args;
-  if (step === 'start' && flag === '--templates' && dir !== undefined && rest.length === 0) {
-    console.log(start(dir));
-    return 0;
-  }
-  if (step !== 'end' || args.length !== 1) {
+  const starts = step === 'start' && flag === '--templates' && dir !== undefined && rest.length === 0;
+  if (!starts && (step !== 'end' || args.length !== 1)) {
     console.error(usage);
     return 2;
   }
   try {
-    const input = JSON.parse(readFileSync(0, 'utf8') || '{}');
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('the session must be a JSON object');
-    end(input);
+    if (starts) {
+      const line = start(dir, input().folders);
+      if (line !== '') console.log(line);
+    } else end(input());
   } catch (error) {
     console.error(`sb session: ${(error as Error).message}`);
     return 2;

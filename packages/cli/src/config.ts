@@ -21,9 +21,8 @@ export function configHome() {
 
 export const configFile = () => join(configHome(), 'config.json');
 
-// $SECOND_BRAIN_HOME/config.json as the schema checks it, with its vault as an absolute path that checkVaultPath allows,
-// or null when there is no config.
-export function loadConfig() {
+// $SECOND_BRAIN_HOME/config.json as the schema checks it, without checking the vault path on disk, or null when missing.
+export function readConfig(): Config | null {
   const file = configFile();
   let data;
   try {
@@ -34,13 +33,23 @@ export function loadConfig() {
   }
   const config = Config.safeParse(data);
   if (!config.success) throw new Error(`${file}: ${issueText('', config.error.issues[0])}`);
-  let vault;
+  return config.data;
+}
+
+// Checks the vault path of a parsed config and returns the config with its resolved vault path.
+export function resolveVault(config: Config): Config {
   try {
-    vault = checkVaultPath(config.data.vault);
+    return { ...config, vault: checkVaultPath(config.vault) };
   } catch (error) {
-    throw new Error(`${file}: ${(error as Error).message}`);
+    throw new Error(`${configFile()}: ${(error as Error).message}`);
   }
-  return { ...config.data, vault };
+}
+
+// $SECOND_BRAIN_HOME/config.json as the schema checks it, with its vault as an absolute path that checkVaultPath allows,
+// or null when there is no config.
+export function loadConfig() {
+  const config = readConfig();
+  return config === null ? null : resolveVault(config);
 }
 
 // The vault that $SECOND_BRAIN_HOME/config.json names.
