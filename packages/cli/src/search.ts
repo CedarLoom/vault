@@ -8,12 +8,15 @@
 // none, 2 on a bad call or an error.
 import { parseArgs } from 'node:util';
 import { search as find, sync } from '@second-brain/index';
-import { IsoDate, LineRecord } from '@second-brain/schema';
+import { Claim, Decision, IsoDate, LineRecord, Task } from '@second-brain/schema';
 import { configHome, configuredVault } from './config.ts';
 
 const usage = 'usage: sb search <query> [--kind <kind>]... [--state <state>]... [--since <date>] [--until <date>] ' +
   '[--limit <n>] [--json]';
 const kinds = LineRecord.options.map((option) => option.shape.kind.value);
+const states = new Set<string>([
+  ...Task.shape.state.options, ...Decision.shape.fields.shape.status.options, ...Claim.shape.fields.shape.status.options,
+]);
 
 export function search(args: string[]): number {
   let parsed;
@@ -30,10 +33,11 @@ export function search(args: string[]): number {
   const values = parsed?.values;
   const bad = parsed === undefined || parsed.positionals.length !== 1 ||
     values!.kind?.some((kind) => !(kinds as string[]).includes(kind)) ||
+    values!.state?.some((state) => !states.has(state)) ||
     [values!.since, values!.until].some((date) => date !== undefined && !IsoDate.safeParse(date).success) ||
     !/^[1-9]\d{0,3}$/.test(values!.limit!);
   if (bad) {
-    console.error(`${usage}\nkinds: ${kinds.join(', ')}; dates as YYYY-MM-DD; a limit from 1 to 9999`);
+    console.error(`${usage}\nkinds: ${kinds.join(', ')}\nstates: ${[...states].join(', ')}\ndates as YYYY-MM-DD, a limit from 1 to 9999`);
     return 2;
   }
   let hits;

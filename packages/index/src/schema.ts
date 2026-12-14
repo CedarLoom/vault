@@ -1,7 +1,8 @@
 // The index schema of docs/architecture/data-model.md §7. The index is derived: a rebuild empties every table and
 // fills it again from the vault.
 // 2: the criteria table.
-export const SCHEMA_VERSION = '2';
+// 3: calendar dates in occurred_on and core-validated note reads.
+export const SCHEMA_VERSION = '3';
 
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS notes (
@@ -44,5 +45,5 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS daily_counts (date TEXT PRIMARY KEY, open INTEGER NOT NULL, done INTEGER NOT NULL);
 `;
 
-// The tables a rebuild empties, children before the notes they reference.
+// The tables a rebuild empties or replaces, children before the notes they reference.
 export const TABLES = ['links', 'fts', 'aliases', 'items', 'criteria', 'notes', 'meta', 'daily_counts'] as const;

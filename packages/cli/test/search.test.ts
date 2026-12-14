@@ -58,3 +58,37 @@ test('search: no hit exits 1; a bad kind, date or limit exits 2', () => {
   }
   expect(run(dir, ['search', '"*"'])).toMatchObject({ stderr: 'sb search: the query holds no word to search for\n', status: 2 });
 });
+
+test('search rejects an unknown state with usage and accepts task, decision and claim states', () => {
+  const dir = home();
+  const typo = run(dir, ['search', 'paylane', '--state', 'opne']);
+  expect(typo).toMatchObject({ stdout: '', status: 2 });
+  expect(typo.stderr).toMatch(/^usage: sb search /);
+  const states = run(dir, ['search', 'paylane', '--state', 'done', '--state', 'accepted', '--state', 'hypothesis', '--json']);
+  expect([states.status, states.stderr]).toEqual([0, '']);
+  expect(JSON.parse(states.stdout).map(({ id }: { id: string }) => id))
+    .toEqual(['h:ab29097faf34e6fd9627ce6b9b09925c3fe1cec3']);
+});
+
+test('get search id: finds Obsidian block ids and provisional ids, including a copied block', () => {
+  const dir = home();
+  const tasks = join(dir, 'vault', 'projects');
+  writeFileSync(join(tasks, 'lookup.md'), '## Tasks\n\n- [ ] Collect the invoice ^task-1\n' +
+    '- [ ] Collect a signature ^Weekly\n- [ ] Collect the parcel ^--json\n');
+  writeFileSync(join(tasks, 'z-copy.md'), '## Tasks\n\n- [ ] Collect the receipt ^task-1\n');
+  const result = run(dir, ['search', 'collect', '--json']);
+  expect(result.status).toBe(0);
+  const hits = JSON.parse(result.stdout) as { id: string }[];
+  expect(hits.map(({ id }) => id)).toEqual([
+    'task-1', 'Weekly', '--json', 'h:d8b6dcc78dda04d38d150646555e575789719d7c',
+  ]);
+  expect(hits.map(({ id }) => {
+    const got = run(dir, ['get', '--', id]);
+    return [got.status, got.stdout, got.stderr];
+  })).toEqual([
+    [0, 'projects/lookup.md:3 - [ ] Collect the invoice ^task-1\n', ''],
+    [0, 'projects/lookup.md:4 - [ ] Collect a signature ^Weekly\n', ''],
+    [0, 'projects/lookup.md:5 - [ ] Collect the parcel ^--json\n', ''],
+    [0, 'projects/z-copy.md:3 - [ ] Collect the receipt ^task-1\n', ''],
+  ]);
+});

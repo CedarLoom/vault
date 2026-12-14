@@ -3,12 +3,13 @@
 // -shm files) in the config folder. An incremental update gives the rows a rebuild would give.
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync,
+  chmodSync, closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync,
 } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import {
-  criteriaNames, type Item, normalized, noteKind, notePaths, parse, records, unfenced, type VaultEvent,
+  ConflictError, criteriaNames, type Item, normalized, noteKind, notePaths, parse, read, records, type Snapshot,
+  unfenced, type VaultEvent,
 } from '@second-brain/core';
 import { SCHEMA, SCHEMA_VERSION, TABLES } from './schema.ts';
 
@@ -28,57 +29,106 @@ const leadingDate = /^(\d{4}-\d{2}-\d{2})(?!\d)/;
 const wikilink = /\[\[([^[\]]+)\]\]/g;
 const dailyRow = /^(\d{4}-\d{2}-\d{2}),(\d+),(\d+)$/;
 
-const sha = (algorithm: string, data: string | Buffer) => createHash(algorithm).update(data).digest('hex');
+const sha = (algorithm: string, data: string) => createHash(algorithm).update(data).digest('hex');
 const strings = (value: unknown) =>
   (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === 'string');
 const text = (value: unknown) => (typeof value === 'string' ? value : null);
 const realDate = (date: string) => !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) &&
   new Date(`${date}T00:00:00Z`).toISOString().startsWith(date);
+function calendarDate(value: string | undefined) {
+  const parts = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value ?? '');
+  if (!parts) return null;
+  const [, year, month, day] = parts;
+  const date = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+  return realDate(date) ? date : null;
+}
 // Path order: the code unit order of notePaths.
 const byPath = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const mtime = ({ stat }: Snapshot) => Number(stat.mtimeNs / 1_000_000n);
 
-// A list line under a record heading, or a meeting heading, before its id is known.
-type Raw = Omit<ItemRow, 'id'> & { block?: string; normalized: string };
 // A note as read: its row and its records before their ids.
-type Read = { note: NoteRow; raws: Raw[] };
+type Read = { note: NoteRow; items: Item[] };
+type Skipped = { note: string; reason: string };
+
+function readable(vault: string, path: string, skipped?: Skipped[]) {
+  try {
+    return read(vault, path);
+  } catch (error) {
+    if (error instanceof ConflictError || (error as NodeJS.ErrnoException).code !== undefined) throw error;
+    skipped?.push({ note: path, reason: (error as Error).message });
+    return undefined;
+  }
+}
 
 // A record of the note at `path` as an index row.
-function item(path: string, { kind, heading, line, parts, record }: Item): Raw {
+function itemRow(id: string, path: string, { kind, heading, line, parts, record }: Item): ItemRow {
   const json = JSON.stringify(record.fields ?? {});
   if (parts === undefined) {
-    const text = `${record.time} ${record.title}`;
     return {
-      kind, note: path, heading, line, text, state: null, occurred_on: record.date ?? null, recorded_at: null,
-      fields: Object.create(null), json, source: null, author: null, block: record.id,
-      normalized: text.replace(/\s+/g, ' ').trim(),
+      id, kind, note: path, heading, line, text: `${record.time} ${record.title}`, state: null,
+      occurred_on: calendarDate(record.date), recorded_at: null, fields: Object.create(null), json, source: null, author: null,
     };
   }
   const { fields, source } = parts;
+  const text = parts.text.trim();
   const state = parts.checkbox === undefined ? fields.status?.at(-1) ?? null : record.state ?? null;
   return {
-    kind, note: path, heading, line, text: parts.text.trim(), state,
-    occurred_on: leadingDate.exec(parts.text)?.[1] ?? fields.due?.[0] ?? fields.completion?.[0] ?? null,
+    id, kind, note: path, heading, line, text, state,
+    occurred_on: calendarDate(leadingDate.exec(text)?.[1]) ?? calendarDate(fields.due?.[0]) ??
+      calendarDate(fields.completion?.[0]),
     recorded_at: source?.match(isoDate)?.[0] ?? null,
-    fields, json, source: source ?? null, author: parts.author, block: parts.id, normalized: normalized(parts),
+    fields, json, source: source ?? null, author: parts.author,
   };
 }
 
-// The provisional id of a line without a block id: n counts the earlier records of the note with the same normalized
-// text, so twins get distinct ids and keep them while their order holds.
-const provisional = (note: string, normalized: string, n: number) => `h:${sha('sha1', `${note}\0${normalized}\0${n}`)}`;
+// First use of a block id keeps it. For provisional ids, count earlier records of this note with the same normalized text.
+function* identified(path: string, items: Item[], held: (block: string) => boolean) {
+  const seen = new Map<string, number>();
+  for (const item of items) {
+    const { parts, record } = item;
+    const key = parts === undefined ? `${record.time} ${record.title}`.replace(/\s+/g, ' ').trim() : normalized(parts);
+    const n = seen.get(key) ?? 0;
+    seen.set(key, n + 1);
+    const block = record.id;
+    const id = block !== undefined && !held(block) ? block : `h:${sha('sha1', `${path}\0${key}\0${n}`)}`;
+    yield { id, item };
+  }
+}
 
-function readNote(vault: string, path: string, bytes: Buffer): Read {
+// Resolves the ids search assigns against the current vault without opening the index.
+export function findIndexedItem(vault: string, id: string) {
+  const skipped: Skipped[] = [];
+  const taken = new Set<string>();
+  let found: { note: string; line: number; text: string; record: Item['record'] } | undefined;
+  for (const note of notePaths(vault)) {
+    const snapshot = readable(vault, note, skipped);
+    if (!snapshot || found) continue;
+    const items = records(parse(snapshot.text), note);
+    for (const entry of identified(note, items, (block) => taken.has(block))) {
+      if (entry.id === id) {
+        const { line, record } = entry.item;
+        found = { note, line, text: snapshot.text.split(/\r?\n/)[line - 1], record };
+        break;
+      }
+      taken.add(entry.id);
+    }
+  }
+  return { found, skipped };
+}
+
+function readNote(snapshot: Snapshot): Read {
+  const { path, text } = snapshot;
   // A byte order mark counts only at the start of the file, so a later line that starts with one opens no fence.
-  const source = bytes.toString('utf8').replace(/^\uFEFF/, '');
-  const parsed = parse(source);
+  const source = text.replace(/^\uFEFF/, '');
+  const parsed = parse(text);
   const front = parsed.front && 'data' in parsed.front ? parsed.front.data : {};
   const lines = source.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const note = {
     path, kind: noteKind(path), name: path.slice(path.lastIndexOf('/') + 1, -'.md'.length), front,
-    lines: lines.slice(parsed.front?.lines.length ?? 0), mtime: Math.trunc(statSync(join(vault, path)).mtimeMs),
-    hash: sha('sha256', bytes), criteria: path === 'goals.md' ? criteriaNames(source) : [],
+    lines: lines.slice(parsed.front?.lines.length ?? 0), mtime: mtime(snapshot),
+    hash: sha('sha256', text), criteria: path === 'goals.md' ? criteriaNames(source) : [],
   };
-  return { note, raws: records(parsed, path).map((entry) => item(path, entry)) };
+  return { note, items: records(parsed, path) };
 }
 
 // Whether notePaths lists the path: a Markdown file outside inbox/ and archive/, without a hidden part, a symbolic
@@ -204,7 +254,7 @@ function dailyCounts(home: string) {
 // - a note with a copy of a block id that a changed note no longer holds, as the first copy gets it.
 // The decisions that a changed row supersedes, or did, get their end again.
 function update(db: DatabaseSync, vault: string, paths: string[], listed: (path: string) => boolean,
-  cache = new Map<string, Buffer>()) {
+  cache = new Map<string, Snapshot>()) {
   const statements = new Map<string, StatementSync>();
   const sql = (text: string) => statements.get(text) ?? statements.set(text, db.prepare(text)).get(text)!;
   const all = (text: string, ...params: SQLInputValue[]) => sql(text).all(...params) as Record<string, string>[];
@@ -222,8 +272,8 @@ function update(db: DatabaseSync, vault: string, paths: string[], listed: (path:
   while (queue.length > 0) {
     for (let path; (path = queue.pop()) !== undefined;) {
       if (work.has(path)) continue;
-      const bytes = cache.get(path) ?? (listed(path) ? readFileSync(join(vault, path)) : undefined);
-      const read = bytes === undefined ? null : readNote(vault, path, bytes);
+      const snapshot = cache.get(path) ?? (listed(path) ? readable(vault, path) : undefined);
+      const read = snapshot === undefined ? null : readNote(snapshot);
       work.set(path, read);
       const name = all('SELECT name FROM notes WHERE path = ?', path)[0]?.name;
       const old = name === undefined ? [] :
@@ -238,7 +288,7 @@ function update(db: DatabaseSync, vault: string, paths: string[], listed: (path:
           }
         }
       }
-      const blocks = new Set(read?.raws.flatMap((raw) => raw.block ?? []));
+      const blocks = new Set(read?.items.flatMap(({ record }) => record.id ?? []));
       for (const block of blocks) {
         const owner = all('SELECT note FROM items WHERE id = ?', block)[0]?.note;
         if (owner !== undefined && owner > path) queue.push(owner);
@@ -251,7 +301,11 @@ function update(db: DatabaseSync, vault: string, paths: string[], listed: (path:
       // A block id as a whole token, so ^t1 finds no ^t10.
       const ids = new RegExp(`\\^(?:${[...vanished].join('|')})(?![A-Za-z0-9-])`);
       for (const path of notePaths(vault).filter((path) => !work.has(path))) {
-        if (ids.test(readFileSync(join(vault, path), 'utf8'))) queue.push(path);
+        const snapshot = cache.get(path) ?? readable(vault, path);
+        if (snapshot && ids.test(snapshot.text)) {
+          cache.set(path, snapshot);
+          queue.push(path);
+        }
       }
       vanished.clear();
     }
@@ -279,13 +333,10 @@ function update(db: DatabaseSync, vault: string, paths: string[], listed: (path:
   for (const [path, read] of [...work].sort(([a], [b]) => byPath(a, b))) {
     if (read === null) continue;
     notes.push(read.note);
-    const seen = new Map<string, number>();
-    for (const { block, normalized, ...row } of read.raws) {
-      const n = seen.get(normalized) ?? 0;
-      seen.set(normalized, n + 1);
-      const id = block !== undefined && !held(block) ? block : provisional(path, normalized, n);
+    for (const { id, item } of identified(path, read.items, held)) {
+      const row = itemRow(id, path, item);
       taken.add(id);
-      rows.push({ id, ...row });
+      rows.push(row);
       if (row.kind === 'decision') ends.add(id);
       for (const decision of row.fields.supersedes ?? []) ends.add(decision);
     }
@@ -354,12 +405,16 @@ function transact(vault: string, home: string, change: (db: DatabaseSync) => voi
   const db = new DatabaseSync(file, { timeout: 5000 });
   try {
     db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-    db.exec(SCHEMA);
     db.exec('BEGIN IMMEDIATE');
     try {
-      const version = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value;
+      const hasMeta = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'meta'").get();
+      const version = hasMeta && db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value;
       if (version === SCHEMA_VERSION) change(db);
-      else fill(db, vault, home);
+      else {
+        for (const table of TABLES) db.exec(`DROP TABLE IF EXISTS ${table}`);
+        db.exec(SCHEMA);
+        fill(db, vault, home);
+      }
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
@@ -381,18 +436,20 @@ export function rebuild(vault: string, home: string) {
 export function sync(vault: string, home: string) {
   transact(vault, home, (db) => {
     const paths = notePaths(vault);
-    const listed = new Set(paths);
+    const listed = new Set<string>();
     const stored = new Map((db.prepare('SELECT path, hash, mtime FROM notes').all() as { path: string; hash: string; mtime: number }[])
       .map((row) => [row.path, row]));
-    const cache = new Map<string, Buffer>();
-    const mtime = db.prepare('UPDATE notes SET mtime = ? WHERE path = ?');
+    const cache = new Map<string, Snapshot>();
+    const touch = db.prepare('UPDATE notes SET mtime = ? WHERE path = ?');
     for (const path of paths) {
-      const bytes = readFileSync(join(vault, path));
+      const snapshot = readable(vault, path);
+      if (!snapshot) continue;
+      listed.add(path);
       const row = stored.get(path);
-      if (row?.hash !== sha('sha256', bytes)) cache.set(path, bytes);
+      if (row?.hash !== sha('sha256', snapshot.text)) cache.set(path, snapshot);
       else {
-        const now = Math.trunc(statSync(join(vault, path)).mtimeMs);
-        if (now !== row.mtime) mtime.run(now, path);
+        const now = mtime(snapshot);
+        if (now !== row.mtime) touch.run(now, path);
       }
     }
     const gone = [...stored.keys()].filter((path) => !listed.has(path));

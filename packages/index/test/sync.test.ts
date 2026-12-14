@@ -1,4 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -48,6 +50,42 @@ function build(source: string) {
 const rows = (db: DatabaseSync, sql: string, ...params: string[]) => db.prepare(sql).all(...params).map((row) => ({ ...row }));
 const counts = (db: DatabaseSync, table: string) =>
   Object.fromEntries(db.prepare(`SELECT kind, count(*) AS n FROM ${table} GROUP BY kind`).all().map((r) => [r.kind, r.n]));
+
+test('sync refills an older index whose items table has no state column', () => {
+  const source = vault({ 'projects/a.md': '## Tasks\n\n- [ ] Order boxes ^task-1\n' });
+  const home = folder();
+  const old = new DatabaseSync(join(home, 'index.sqlite'));
+  old.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO meta VALUES ('schema_version', '1');
+    CREATE TABLE items (id TEXT PRIMARY KEY, kind TEXT, text TEXT);
+    INSERT INTO items VALUES ('stale', 'task', 'Old task')`);
+  old.close();
+
+  sync(source, home);
+  const db = read(home);
+  expect(rows(db, 'SELECT id, text, state FROM items')).toEqual([{ id: 'task-1', text: 'Order boxes', state: 'open' }]);
+  expect(rows(db, "SELECT id FROM fts WHERE fts MATCH 'boxes'")).toEqual([{ id: 'task-1' }]);
+});
+
+test.each(['invalid UTF-8', 'a second hard link'])('rebuild and sync skip a note with %s', (reason) => {
+  const text = '## Tasks\n\n- [ ] Order boxes ^task-1\n';
+  const source = vault({ 'projects/a.md': text });
+  const home = folder();
+  const note = join(source, 'projects/a.md');
+  const paths = () => {
+    const db = read(home);
+    try { return rows(db, 'SELECT path FROM notes'); } finally { db.close(); }
+  };
+  rebuild(source, home);
+  expect(paths()).toEqual([{ path: 'projects/a.md' }]);
+  if (reason === 'invalid UTF-8') writeFileSync(note, Buffer.concat([Buffer.from(text), Buffer.from([0xff])]));
+  else linkSync(note, join(home, 'linked.md'));
+
+  sync(source, home);
+  expect(paths()).toEqual([]);
+  rebuild(source, home);
+  expect(paths()).toEqual([]);
+});
 
 test.each([
   ['second-brain/ask/vault', { daily: 1, goals: 1, person: 1, project: 1, rules: 1 },

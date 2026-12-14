@@ -7,8 +7,8 @@ export type Filters = {
   // A hit has one of the kinds or states given; none given lets every one pass.
   kinds?: string[];
   states?: string[];
-  // Inclusive bounds on a record's `occurred_on`: its leading date, else its due date, else its completion date. A
-  // record without one fails a date bound.
+  // Inclusive YYYY-MM-DD bounds on occurred_on, which the index stores as a calendar date.
+  // A record without one fails a date bound.
   since?: string;
   until?: string;
   limit?: number;

@@ -153,7 +153,7 @@ test('get by id: prints the line record of a block id, with or without its caret
   }, 0]);
   const missing = run(dir, ['get', 't000000']);
   expect([missing.stdout, missing.stderr.split('\n').at(-2), missing.status]).toEqual(['', 'sb get: no line holds ^t000000', 1]);
-  expect(run(dir, ['get', 'shop']).status).toBe(2);
+  expect(run(dir, ['get', 'projects/shop.md']).status).toBe(2);
 });
 
 test('doctor: prints the crontab line of the daily run with its config folder, allowing Bash(sb *) and no node', () => {

@@ -59,6 +59,27 @@ test('search filters: kind, state and dates narrow the hits of a query', () => {
   expect(ids('Sam Lee', { limit: 2 })).toEqual([owedNotes, owedVisit]);
 });
 
+test('search bounds accept unpadded due and completion dates and compare the calendar days', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'index-search-vault-'));
+  const config = mkdtempSync(join(tmpdir(), 'index-search-'));
+  try {
+    writeFileSync(join(vault, 'tasks.md'), '## Tasks\n\n' +
+      '- [ ] Order boxes [due:: 2026-9-1] ^september\n' +
+      '- [x] Order boxes [completion:: 2026-10-2] ^october\n' +
+      '- [ ] Order boxes [due:: 2026-11-1] ^november\n' +
+      '- [ ] Order boxes [due:: 2026-9-31] ^invalid\n\n' +
+      '## Log\n\n-  2026-09-10 Order boxes ^delivery\n');
+    rebuild(vault, config);
+    const hits = search(config, 'order boxes', { since: '2026-09-01', until: '2026-10-02' });
+    expect(Object.fromEntries(hits.map(({ id, occurred_on }) => [id, occurred_on]))).toEqual({
+      september: '2026-09-01', october: '2026-10-02', delivery: '2026-09-10',
+    });
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+    rmSync(config, { recursive: true, force: true });
+  }
+});
+
 test('a hit cites its note, line and id', () => {
   expect(search(home, 'leipzig')).toEqual([{
     id: decisionLeipzig, kind: 'decision', note: 'projects/web-shop.md', line: 8, heading: 'Decisions',
