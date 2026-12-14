@@ -1,18 +1,21 @@
 // The rules screen of the write gateway: the `Skip:` and `Skip line:` terms of `rules.md` and the likely secrets. A
-// match names its rule, never the text. scripts/rules.mjs keeps its own copy of the parser and the patterns for the
-// inbox until it moves into the core.
+// match names its rule, never the text. The inbox screen and the audit (rules.ts) read the same rules and patterns;
+// scripts/shared.mjs keeps its own copy for the daily run and the health check until they move into the core.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// A rule of `rules.md`: its heading and its terms, folded.
-export type Rule = { heading: string; terms: string[] };
+// A rule of `rules.md`: its heading, its `Skip:` terms and its `Skip line:` terms, lowercase as typed.
+export type Rule = { heading: string; terms: string[]; lineTerms: string[] };
 
 // Lowercase in one Unicode form, so a term matches a text whatever form each was typed or pasted in.
 const fold = (text: string) => text.toLowerCase().normalize('NFC');
 
-// The rules under the headings of `rules.md` at the vault's root, a `Skip:` and a `Skip line:` term alike: a new line
-// is all the text a write adds. No `rules.md` means no rules; any other read error propagates, so nothing is written
-// unscreened.
+// Whether the text holds the term, both in one Unicode form or both as typed: NFC turns a bare `jose` before a
+// combining accent into `josé`, so the text as typed must match the term as typed too.
+export const holds = (text: string, term: string) => fold(text).includes(fold(term)) || text.toLowerCase().includes(term);
+
+// The rules under the headings of `rules.md` at the vault's root. No `rules.md` means no rules; any other read error
+// propagates, so nothing is written or filed unscreened.
 export function rules(root: string): Rule[] {
   let text;
   try {
@@ -24,16 +27,16 @@ export function rules(root: string): Rule[] {
   const found: Rule[] = [];
   for (const line of text.split(/\r?\n/)) {
     const heading = /^#{1,6}\s+(.*\S)/.exec(line);
-    if (heading) found.push({ heading: heading[1], terms: [] });
-    const skip = /^Skip(?: line)?:\s*(.*\S)/i.exec(line);
-    if (skip && found.length > 0) found.at(-1)!.terms.push(fold(skip[1]));
+    if (heading) found.push({ heading: heading[1], terms: [], lineTerms: [] });
+    const skip = /^Skip( line)?:\s*(.*\S)/i.exec(line);
+    if (skip && found.length > 0) found.at(-1)![skip[1] ? 'lineTerms' : 'terms'].push(skip[2].toLowerCase());
   }
   return found;
 }
 
 // Likely secrets, by kind. Every quantified class excludes the character that must follow it, so a long line costs
 // linear time.
-const secrets: [string, RegExp][] = [
+export const secrets: [string, RegExp][] = [
   ['private key', /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/],
   ['AWS access key', /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/],
   ['Google API key', /AIza[0-9A-Za-z_-]{35}/],
@@ -50,11 +53,10 @@ const secrets: [string, RegExp][] = [
 ];
 
 // The first rule a text breaks, undefined when none does: its name, a rule's heading or `secret: <kind>`, and the
-// refusal that names it.
+// refusal that names it. A `Skip:` and a `Skip line:` term alike: a new line is all the text a write adds.
 export function screen(rules: Rule[], texts: string[]) {
   for (const text of texts) {
-    const folded = fold(text);
-    const rule = rules.find(({ terms }) => terms.some((term) => folded.includes(term)));
+    const rule = rules.find(({ terms, lineTerms }) => [...terms, ...lineTerms].some((term) => holds(text, term)));
     if (rule) return { rule: rule.heading, reason: `refused by the rule ${JSON.stringify(rule.heading)} in rules.md` };
     const secret = secrets.find(([, pattern]) => pattern.test(text));
     if (secret) return { rule: `secret: ${secret[0]}`, reason: `refused: a line holds a likely ${secret[0]}` };

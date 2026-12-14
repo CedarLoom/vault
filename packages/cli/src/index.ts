@@ -4,11 +4,14 @@ import { doctor } from './doctor.ts';
 import { evidence } from './evidence.ts';
 import { get } from './get.ts';
 import { importCommand } from './import.ts';
+import { inboxCommands } from './inbox.ts';
 import { migrate } from './migrate.ts';
 import { queryCommands } from './queries.ts';
+import { rulesCommands } from './rules.ts';
 import { search } from './search.ts';
 import { session } from './session.ts';
 import { setupCommands } from './setup.ts';
+import { toolsCommands } from './tools.ts';
 import { validate } from './validate.ts';
 
 type Command = (args: string[]) => number | Promise<number>;
@@ -18,7 +21,7 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 
 // The commands of `sb`, by name: a new command registers here.
 const commands = new Map<string, Command>([
-  ...recordCommands, ...queryCommands, ...setupCommands, ['doctor', doctor], ['evidence', evidence], ['get', get],
+  ...recordCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...toolsCommands, ['doctor', doctor], ['evidence', evidence], ['get', get],
   ['import', importCommand], ['migrate', migrate], ['search', search], ['session', session], ['validate', validate],
 ]);
 

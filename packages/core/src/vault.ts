@@ -1,6 +1,6 @@
 // The vault folder: where it may lie, its starter folders and files, and the session pointers the hooks leave in its
 // inbox/. Each write here creates what is missing and overwrites nothing.
-import { existsSync, mkdirSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
+import { type Dirent, existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -105,4 +105,40 @@ export function writePointer(vault: string, config: string, { host, sessionId, t
   const file = join(inbox, `session-${ended.replace(/[:.]/g, '-')}-${host}-${sessionId}.json`);
   writeFileSync(file, `${JSON.stringify(pointer, null, 2)}\n`, { flag: 'wx' });
   return file;
+}
+
+// A host's folder, from its variable when set, else from the home folder.
+function hostDir(variable: string, fallback: string) {
+  const dir = process.env[variable];
+  if (dir && !isAbsolute(dir)) throw new Error(`${variable} must be an absolute path: ${dir}`);
+  return dir || join(homedir(), fallback);
+}
+
+// The transcript of a session whose host gave no path, where the host keeps it, or null. Names are compared whole,
+// never as a pattern. Claude Code: <config>/projects/<folder>/<id>.jsonl. Codex:
+// <home>/sessions/<y>/<m>/<d>/rollout-<time>-<id>.jsonl, or archived_sessions/.
+export function findTranscript(host: unknown, id: unknown): string | null {
+  if (!isSessionId(id)) return null;
+  // The entries of a folder that pass keep, as sorted paths. A folder that is not there, or that this user cannot read,
+  // holds no transcript the daily run could read.
+  const entries = (dir: string, keep: (entry: Dirent) => boolean) => {
+    try {
+      return readdirSync(dir, { withFileTypes: true }).filter(keep).map((entry) => join(dir, entry.name)).sort();
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(code(error) ?? '')) return [];
+      throw error;
+    }
+  };
+  const list = (dir: string) => entries(dir, (entry) => entry.isDirectory());
+  const files = (dir: string, match: (name: string) => boolean) => entries(dir, (entry) => entry.isFile() && match(entry.name));
+  if (host === 'claude-code') {
+    return list(join(hostDir('CLAUDE_CONFIG_DIR', '.claude'), 'projects')).flatMap((dir) => files(dir, (name) => name === `${id}.jsonl`))[0] ?? null;
+  }
+  if (host === 'codex') {
+    const root = hostDir('CODEX_HOME', '.codex');
+    const days = list(join(root, 'sessions')).flatMap(list).flatMap(list);
+    const rollout = (name: string) => name.match(/^rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-(.+)\.jsonl$/)?.[1] === id;
+    return [...days, join(root, 'archived_sessions')].flatMap((dir) => files(dir, rollout))[0] ?? null;
+  }
+  return null;
 }

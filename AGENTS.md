@@ -21,7 +21,7 @@
   - A change to where an existing vault write lands: which file, or where in it.
   - A change that adds or alters a move, a delete or an in-place edit in the vault, or weakens its preview or confirmation token. The vault holds the user's notes. A write that replaces its file through a temp file and a rename is that write, not a move or a delete.
   - A change to the people policy: the consent check and forget.
-  - A change to the write guard: parsing, validation, the lock, block ids, the source check, the audit entry, the batch commit to the vault's git repository and the `PreToolUse` guard hook; until they move into the core, the code in `scripts/vault.mjs` and `scripts/daily.mjs` that opens, checks or writes a vault file.
+  - A change to the write guard: parsing, validation, the lock, block ids, the source check, the audit entry, the batch commit to the vault's git repository and the `PreToolUse` guard hook; until they move into the core, the code in `scripts/shared.mjs` and `scripts/daily.mjs` that opens, checks or writes a vault file.
   - A change to which rule the rules screen applies, to an inbox file or a write.
   - A change that loosens a path or line check.
   - A change that adds or alters a write, a move or a delete in the exports folder. Another assistant writes there; the plugin moves its files to `_done/` and writes only `topics.txt`.
@@ -47,7 +47,7 @@
 - The vault holds the user's notes: code creates what is missing and never overwrites or deletes a line or file there, apart from the in-place edits of Repo rules.
 - A change to a manifest's name, version or paths changes every manifest that Targets names and the marketplace in the same pull request.
 - Clean slate: a change that replaces something removes the old form with every reference to it. No shims, fallbacks to old paths or formats, or commented-out code.
-- The vault path check in `packages/core/src/vault.ts` and `scripts/vault.mjs`: [macOS privacy block](docs/agents/macos-privacy.md).
+- The vault path check in `packages/core/src/vault.ts` and `scripts/shared.mjs`: [macOS privacy block](docs/agents/macos-privacy.md).
 
 ## Pointers
 
