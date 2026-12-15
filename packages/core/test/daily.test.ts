@@ -42,7 +42,7 @@ const run = async (plan: unknown) => {
   return out;
 };
 
-test('daily through gateway: each record line of a plan has a block id and its source, and the plan is one commit whose subject holds every id and no inbox file name', async () => {
+test('daily through gateway: each record line of a plan has a block id and its source, and the plan is one commit whose subject holds every id and no inbox file name, its archive moves one empty commit', async () => {
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n');
   writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');
   writeFileSync(join(vault, 'inbox/web-shop/call-notes.txt'), 'Call Sam.\n');
@@ -66,15 +66,55 @@ test('daily through gateway: each record line of a plan has a block id and its s
   const day = readFileSync(join(vault, 'daily/2026-12-14.md'), 'utf8');
   const meeting = /^### 09:30 Plans \^(m[0-9a-z]{6})$/m.exec(day)?.[1];
   expect(day).toContain('\n- Agreed on the plan (source: mail 2026-12-14 "plans")\n');
-  // The plan's notes in one commit, the review in a second.
-  expect(git('log', '--format=%s').stdout.trim().split('\n')).toHaveLength(3);
-  expect(git('show', '--name-only', '--format=', 'HEAD~1').stdout.trim().split('\n').sort()).toEqual(['daily/2026-12-14.md', 'projects/web-shop.md']);
-  const subject = git('log', '-1', '--format=%s', 'HEAD~1').stdout.trim();
+  // The plan's notes in one commit, then one empty commit for its archive moves, which names no inbox file or folder,
+  // then the review; the archived files stay out of git.
+  const subjects = git('log', '--format=%s').stdout.trim().split('\n');
+  expect(subjects.slice(0, 2)).toEqual(['test: view daily/2026-12-14.md', 'test: move 2 inbox files to archive/2026-12-14']);
+  expect(subjects).toHaveLength(4);
+  expect(git('show', '--name-only', '--format=', 'HEAD~1').stdout.trim()).toBe('');
+  expect(git('ls-files', 'archive').stdout).toBe('');
+  expect(git('show', '--name-only', '--format=', 'HEAD~2').stdout.trim().split('\n').sort()).toEqual(['daily/2026-12-14.md', 'projects/web-shop.md']);
+  const subject = subjects[2];
   expect(subject).not.toMatch(/call-notes|secret-plans/);
   expect(/^test: plan (.+) in /.exec(subject)?.[1].split(' ').sort()).toEqual([...found, meeting].sort());
   // Each filed file's hash with its inbox path before its archive move, and with its archived path after.
   expect(readFileSync(join(home, 'filed-hashes.txt'), 'utf8')).toMatch(new RegExp('^([0-9a-f]{64})\tinbox/web-shop/call-notes\\.txt\n\\1\tarchive/2026-12-14/web-shop/call-notes\\.txt\n' +
     '([0-9a-f]{64})\tinbox/secret-plans\\.eml\n\\2\tarchive/2026-12-14/secret-plans\\.eml\n$'));
+});
+
+test('a run whose move commit fails reports it, and its archived hash row is stored, so the content is not filed twice', async () => {
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n');
+  writeFileSync(join(vault, 'inbox/a.txt'), 'Same\n');
+  expect(git('init', '-q').status).toBe(0);
+  expect(git('commit', '-q', '--allow-empty', '-m', 'init').status).toBe(0);
+  // A git lock held by another client.
+  writeFileSync(join(vault, '.git/index.lock'), '');
+  const out: string[] = [];
+  const plan = { files: [{ file: 'a.txt', source: 'file a.txt 2026-12-14' }] };
+  await expect((async () => {
+    for await (const line of applyPlan(home, vault, {}, templates, plan, '2026-12-14', { client: 'test' })) out.push(String(line));
+  })()).rejects.toThrow(/not committed/);
+  expect(out.slice(0, 2)).toEqual(['archived a.txt to archive/2026-12-14/a.txt', expect.stringMatching(/^Error: 1 inbox file moved but not committed: git commit failed/)]);
+  expect(readFileSync(join(home, 'filed-hashes.txt'), 'utf8')).toMatch(/^([0-9a-f]{64})\tinbox\/a\.txt\n\1\tarchive\/2026-12-14\/a\.txt\n$/);
+});
+
+test('a move that stops the run leaves the files moved before it their commit', { skip: process.getuid?.() === 0 }, async () => {
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n');
+  writeFileSync(join(vault, 'inbox/a.txt'), 'A\n');
+  mkdirSync(join(vault, 'inbox/w'));
+  writeFileSync(join(vault, 'inbox/w/b.txt'), 'B\n');
+  // A folder that takes no file, so the second move fails.
+  mkdirSync(join(vault, 'archive/2026-12-14/w'), { recursive: true });
+  chmodSync(join(vault, 'archive/2026-12-14/w'), 0o500);
+  expect(git('init', '-q').status).toBe(0);
+  expect(git('commit', '-q', '--allow-empty', '-m', 'init').status).toBe(0);
+  try {
+    await expect(run({ files: [{ file: 'a.txt', source: 'file a.txt 2026-12-14' }, { file: 'w/b.txt', source: 'file b.txt 2026-12-14' }] })).rejects.toThrow(/EACCES/);
+  } finally {
+    chmodSync(join(vault, 'archive/2026-12-14/w'), 0o700);
+  }
+  expect(existsSync(join(vault, 'archive/2026-12-14/a.txt'))).toBe(true);
+  expect(git('log', '--format=%s').stdout.trim().split('\n')).toEqual(['test: move 1 inbox file to archive/2026-12-14', 'init']);
 });
 
 // Every file of the vault but .git, with its bytes as text.

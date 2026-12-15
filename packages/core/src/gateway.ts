@@ -10,7 +10,7 @@
 // startRepository starts the vault's git repository under the vault lock. writeNotes writes several notes in one batch
 // and one commit: record lines, meetings, new notes, the views of kinds.ts, front matter changes and the Home.md entry
 // of a new project. moveFile moves one inbox file to the archive, or back, under the lock and with no commit, as raw
-// material stays out of git, so no record of it is kept.
+// material stays out of git; commitMoves records a run's moves in one empty commit that names no file.
 import { randomBytes, randomInt } from 'node:crypto';
 import {
   accessSync, type BigIntStats, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, linkSync,
@@ -1520,8 +1520,9 @@ export type Move = { from: string; date: string } | { from: string; back: string
 // file never replaces another: a taken name gets -1, -2 and so on, chosen under the vault lock and taken by a hard link,
 // or where the volume has none by an exclusive copy, before the source goes. Each folder of the target path must have
 // its real path inside the vault; a missing one is made. The batch, op `move`, has no commit, as raw material stays out
-// of git, so nothing records the move. It reads no text, so neither the people policy nor the screen applies, and it
-// emits no event. `guard` checks the move under the lock before the move. The rest is the batch's.
+// of git: the caller records its run's moves with commitMoves. It reads no text, so neither the people policy nor the
+// screen applies, and it emits no event. `guard` checks the move under the lock before the move. The rest is the
+// batch's.
 export async function moveFile(home: string, vault: string, move: Move, options: Options & { guard?: Guard }) {
   checkClient(options.client);
   const { from } = move;
@@ -1611,6 +1612,29 @@ export async function moveFile(home: string, vault: string, move: Move, options:
     return [{ path: dest, text: '', added: [], put, keep: true }];
   }, () => []);
   return dest;
+}
+
+// Records the `count` moves of one run, by moveFile, in one empty commit under the vault lock: `<client>: move <count>
+// inbox files to archive/<date>`, or with `date` null `<client>: move <count> archived files back to inbox`. It names no
+// file, as raw material stays out of git, and leaves the user's staged changes as they are. No move, or a vault that
+// gets no commit (git.ts prepare), makes none, nor does a dry run, whose moves were not made. Throws when the commit
+// fails; the files stay moved.
+export async function commitMoves(home: string, vault: string, count: number, date: string | null, { client, wait = WAIT_MS, dryRun }: Options) {
+  checkClient(client);
+  const root = outsideVault(home, vault);
+  if (date !== null && !isDate(date)) throw new Error(`an archive date is YYYY-MM-DD: ${date}`);
+  if (count === 0 || dryRun) return;
+  const files = `${count} ${date === null ? 'archived' : 'inbox'} file${count === 1 ? '' : 's'}`;
+  let release;
+  try {
+    release = await lock(home, wait);
+    const base = prepare(root, [], client, 'move');
+    if (base) commit(base, `${client}: move ${files} ${date === null ? 'back to inbox' : `to archive/${date}`}`);
+  } catch (error) {
+    throw new Error(`${files} moved but not committed: ${(error as Error).message}`, { cause: error });
+  } finally {
+    release?.();
+  }
 }
 
 // Starts the git repository of the vault, which must have none, under the vault lock, with a first commit that holds

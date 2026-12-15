@@ -1,8 +1,8 @@
 // The batch commit of the write gateway, into the vault's own git repository. Before a batch writes, the user's own
 // state of each note it writes is committed, where it differs from HEAD; after the writes, the batch's change is a
 // commit of its own. So `git revert` of the agent's commit undoes exactly its change. Each commit holds only the
-// batch's notes and leaves the rest of the user's index as it was. A repository is started by `first`, which `sb init`
-// and `sb migrate vault` run.
+// batch's notes and leaves the rest of the user's index as it was; the commit of a run's moves holds none. A repository
+// is started by `first`, which `sb init` and `sb migrate vault` run.
 import { type SpawnSyncOptionsWithStringEncoding, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -110,6 +110,8 @@ function leftOut(root: string, path: string, index: Map<string, { mode: string; 
 // revert of an agent commit never takes them back.
 export function prepare(root: string, paths: string[], client: string, op: string): Base | undefined {
   if (uncommittable(root)) return undefined;
+  // The commit of a run's moves (commitMoves) holds no note: it is empty.
+  if (paths.length === 0) return { root, kept: [] };
   const born = run(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
   if (born.status !== 0 && born.status !== 1) throw new Error(`git rev-parse failed in ${root}: ${born.stderr.trim()}`);
   const index = new Map<string, { mode: string; tag: string }>();

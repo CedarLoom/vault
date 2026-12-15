@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { type Front, type FrontChange, frontMatter, unquote } from './front.ts';
-import { ConflictError, type Guard, moveFile, type NoteWrite, type Options, outsideVault, writeNotes } from './gateway.ts';
+import { commitMoves, ConflictError, type Guard, moveFile, type NoteWrite, type Options, outsideVault, writeNotes } from './gateway.ts';
 import { inboxFiles, localDate } from './inbox.ts';
 import { rules as readRules, type Rule } from './screen.ts';
 import { bare, levels } from './sections.ts';
@@ -622,8 +622,9 @@ const dailyOf = (date: string) => `daily/${date}.md`;
 const healthWrite = (date: string, lines: string[]): NoteWrite => ({ note: dailyOf(date), fresh: `# ${date}\n`, kind: 'view', view: 'Health', lines, screen: [] });
 
 // The Health step of the daily run: the check, the fixes that need no yes (each a move of a processed inbox file to
-// archive/<date>/, its own batch), and the lines of `### Health`, which the review writes. A fix that fails is reported
-// in the block and the run goes on. Returns the lines and the Done lines of the fixes made.
+// archive/<date>/, its own batch, all recorded in one commit), and the lines of `### Health`, which the review writes. A
+// fix that fails is reported in the block and the run goes on. Returns the lines, the Done lines of the fixes made and
+// the error of their commit when it failed.
 export async function healthStep(home: string, vault: string, config: HealthConfig, templates: string, date: string, filed: string[], options: Options) {
   const r = check(vault, config, templates, { date, filed });
   const done: string[] = [];
@@ -642,6 +643,12 @@ export async function healthStep(home: string, vault: string, config: HealthConf
       failed.push(`${f.id} (${(error as Error).message})`);
     }
   }
+  let uncommitted: Error | undefined;
+  try {
+    await commitMoves(home, vault, moves, date, options);
+  } catch (error) {
+    uncommitted = error as Error;
+  }
   const was = (c: string) => r.previous[c] ?? 0;
   const moved = Object.entries(counts).filter(([c, n]) => n !== was(c)).map(([c, n]) => `${c} ${n} (was ${was(c)})`);
   const asks = r.findings.filter((f) => f.ask);
@@ -650,7 +657,7 @@ export async function healthStep(home: string, vault: string, config: HealthConf
   const left = r.inbox - moves;
   const end = `<!-- health ${JSON.stringify({ counts })} -->`;
   if (!done.length && !failed.length && !moved.length && !asks.length && !copies.length && !r.streaks.length && !r.unreadable.length) {
-    return { lines: [`- Ok: ${r.notes.toLocaleString('en-US')} notes checked, ${left ? `inbox ${left} files` : 'inbox empty'}, nothing for you.`, end], done };
+    return { lines: [`- Ok: ${r.notes.toLocaleString('en-US')} notes checked, ${left ? `inbox ${left} files` : 'inbox empty'}, nothing for you.`, end], done, uncommitted };
   }
   const pack = (h: { heading: string; packs: string[] }) => `## ${h.heading} (${h.packs.length ? `${h.packs.join(', ')} pack` : 'core'})`;
   const lines = [
@@ -665,7 +672,7 @@ export async function healthStep(home: string, vault: string, config: HealthConf
     ...(r.unreadable.length || r.notChecked.length ? [`- Not checked: ${[...r.unreadable, ...r.notChecked].join('; ')}.`] : []),
     end,
   ];
-  return { lines, done };
+  return { lines, done, uncommitted };
 }
 
 // The open question with the id, by a check of every kind on the date.
@@ -713,8 +720,9 @@ export async function answerNo(home: string, vault: string, config: HealthConfig
 
 // The answer yes, with `--yes`: makes the question's changes as the vault is then and records the answer with a
 // Done line per change, the undo data, under `### Health` of `date`. A move is its own batch, followed by the record;
-// front matter changes and the record are one batch, op `answer`, so one commit. Throws ConflictError, and changes
-// nothing, for a question answered no or whose changes under the lock differ from those computed before it.
+// front matter changes and the record are one batch, op `answer`, so one commit; a move gets its own commit before the
+// record (commitMoves). Throws ConflictError, and changes nothing, for a question answered no or whose changes under the
+// lock differ from those computed before it; an error after the record when the move's commit failed.
 export async function answerYes(home: string, vault: string, config: HealthConfig, templates: string, id: string, date: string, options: Options) {
   outsideVault(home, vault);
   const changed = new ConflictError(`the question ${id} changed after it was read; run it again`);
@@ -739,12 +747,21 @@ export async function answerYes(home: string, vault: string, config: HealthConfi
     // The record's place is checked before the move, so a move never lands without its Done line.
     await writeNotes(home, vault, 'view', [healthWrite(date, [...record, `- Done ${id}: moved ${q(move.from)} to ${q(move.from)}`])], { ...options, dryRun: true });
     const done = `- Done ${id}: moved ${q(move.from)} to ${q(await moveFile(home, vault, { from: move.from, date }, { ...options, guard }))}`;
+    let uncommitted: Error | undefined;
+    try {
+      await commitMoves(home, vault, 1, date, options);
+    } catch (error) {
+      uncommitted = error as Error;
+    }
+    const also = uncommitted ? `; ${uncommitted.message}` : '';
     try {
       await writeNotes(home, vault, 'view', [healthWrite(date, [...record, done])], options);
     } catch (error) {
-      throw new Error(`${done.slice(2)}, but the answer was not recorded: ${(error as Error).message}`, { cause: error });
+      throw new Error(`${done.slice(2)}, but the answer was not recorded: ${(error as Error).message}${also}`, { cause: error });
     }
-    return [done.slice(2), `recorded ${id}: yes in ${dailyOf(date)}`];
+    const out = [done.slice(2), `recorded ${id}: yes in ${dailyOf(date)}`];
+    if (uncommitted) throw new Error(`${out.join('; ')}; but ${uncommitted.message}`, { cause: uncommitted });
+    return out;
   }
   const writes: NoteWrite[] = [];
   const done: string[] = [];
@@ -869,7 +886,8 @@ export function previewUndo(home: string, vault: string, id: string, date: strin
 
 // Reverses each change with the id, with `--yes`, and records the answer no under `### Health` of `date`, so the change
 // is not made again. The front matter reversals and the record are one batch, op `undo`; a move back is its own batch,
-// and a move that fails is reported while the others still run. A front matter row whose text changed since refuses
+// and a move that fails is reported while the others still run. The moves back get one commit before the record
+// (commitMoves); a failed one is reported too. A front matter row whose text changed since refuses
 // the batch. Throws ConflictError, and changes nothing, when the steps under the lock differ from those computed before
 // it.
 export async function undo(home: string, vault: string, id: string, date: string, options: Options) {
@@ -918,7 +936,20 @@ export async function undo(home: string, vault: string, id: string, date: string
       failed.push((error as Error).message);
     }
   }
-  if (back > 0 && fronts.length === 0) await writeNotes(home, vault, 'view', [healthWrite(date, record)], options);
-  if (failed.length) throw new Error(`${out.length ? `${out.join('; ')}; but ` : ''}not reversed: ${failed.join('; ')}`);
+  const problems = failed.length ? [`not reversed: ${failed.join('; ')}`] : [];
+  try {
+    await commitMoves(home, vault, back, null, options);
+  } catch (error) {
+    problems.push((error as Error).message);
+  }
+  if (back > 0 && fronts.length === 0) {
+    try {
+      await writeNotes(home, vault, 'view', [healthWrite(date, record)], options);
+    } catch (error) {
+      if (problems.length === 0) throw error;
+      problems.push(`the answer was not recorded: ${(error as Error).message}`);
+    }
+  }
+  if (problems.length) throw new Error(`${out.length ? `${out.join('; ')}; but ` : ''}${problems.join('; ')}`);
   return [...out, `recorded ${id}: no in ${dailyOf(date)}`];
 }

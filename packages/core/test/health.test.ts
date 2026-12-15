@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { answerNo, answerYes, check, ensureVault, type HealthConfig, previewAnswer, previewUndo, summary, undo } from '../src/index.ts';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
@@ -419,6 +420,37 @@ test('undo goes on with the other moves when its first move back fails after its
   }
   assert.equal(readFileSync(at('inbox/b.txt'), 'utf8'), 'b');
   assert.equal(existsSync(at('archive/2026-12-01/web/a.txt')), true);
+});
+
+test('an undo records its moves back in one empty commit before its record', async () => {
+  const { home, vault, at } = scratch();
+  // A git identity and config of the scratch folder's own: never the real ones.
+  writeFileSync(join(home, 'gitconfig'), '');
+  vi.stubEnv('GIT_CONFIG_GLOBAL', join(home, 'gitconfig'));
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+  for (const role of ['AUTHOR', 'COMMITTER']) {
+    vi.stubEnv(`GIT_${role}_NAME`, 'Test');
+    vi.stubEnv(`GIT_${role}_EMAIL`, 'test@example.com');
+  }
+  const git = (...args: string[]) => spawnSync('git', args, { cwd: vault, encoding: 'utf8' }).stdout;
+  try {
+    const id = 'H-00000010';
+    mkdirSync(at('archive/2026-12-01'), { recursive: true });
+    writeFileSync(at('archive/2026-12-01/b.txt'), 'b');
+    writeFileSync(at('archive/2026-12-01/c.txt'), 'c');
+    writeFileSync(at('daily/2026-12-01.md'), [
+      '# 2026-12-01', '', '## Review', '', '### Health', '',
+      `- Done ${id}: moved "inbox/b.txt" to "archive/2026-12-01/b.txt"`,
+      `- Done ${id}: moved "inbox/c.txt" to "archive/2026-12-01/c.txt"`, '',
+    ].join('\n'));
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'init');
+    await undo(home, vault, id, '2026-12-14', { client: 'test' });
+    assert.deepEqual(git('log', '--format=%s').trim().split('\n'), ['test: view daily/2026-12-14.md', 'test: move 2 archived files back to inbox', 'init']);
+    assert.equal(git('show', '--name-only', '--format=', 'HEAD~1'), '');
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 test('a Health heading with a block id holds the Done lines undo reads', () => {

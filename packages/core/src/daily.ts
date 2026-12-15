@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
 import { basename, join } from 'node:path';
-import { type Addition, ConflictError, inboxFolder, moveFile, type NoteWrite, type Options, outsideVault, textsOf, writeNotes } from './gateway.ts';
+import { type Addition, commitMoves, ConflictError, inboxFolder, moveFile, type NoteWrite, type Options, outsideVault, textsOf, writeNotes } from './gateway.ts';
 import { CONFLICT, type HealthConfig, healthStep, INGEST } from './health.ts';
 import { inboxFiles, isGeneral, mdFiles, mergedAway, named, projectNotes, projectShaped } from './inbox.ts';
 import type { Kind } from './kinds.ts';
@@ -63,8 +63,8 @@ function contentHash(bytes: Buffer) {
 // filed-hashes.txt: outside the vault, so they are neither synced nor indexed with the notes. A row that is no hash
 // matches nothing. The user may edit it. A row counts only while its file is in the vault, so a vault restored to before
 // a run files that content again. A filed file gets a row with its inbox path before its archive move and one with its
-// archived path after, as nothing records the move: a file that a failed or cut-off move left in inbox/ is then planned
-// as a duplicate, archived unread, rather than filed twice.
+// archived path after, as the moves' commit names no file: a file that a failed or cut-off move left in inbox/ is then
+// planned as a duplicate, archived unread, rather than filed twice.
 const hashFile = (home: string) => join(home, 'filed-hashes.txt');
 
 // Appends a row; a store whose last row lacks its newline, as an editor may save it, gets one first.
@@ -444,8 +444,8 @@ function review(home: string, vault: string, date: string, active: { id: string;
 
 // `sb daily apply`: checks the plan whole, then writes its lines, each new project note's Tasks embed in Home.md and the
 // weekly status as one batch (op `plan`), moves each planned file to archive/<date>/ (a file of inbox/<folder>/ to
-// archive/<date>/<folder>/), duplicates last, or a file a Skip: term marks to inbox/skipped/, runs the Health step and
-// writes the review to daily/<date>.md. Yields each
+// archive/<date>/<folder>/), duplicates last, or a file a Skip: term marks to inbox/skipped/, records the archive moves
+// in one commit (commitMoves), runs the Health step and writes the review to daily/<date>.md. Yields each
 // line to print as its step is done, and the Error of a part left out, such as a Home.md entry, while the run goes on.
 // A run that stops after the batch leaves the files it did not move in inbox/, each with its hash stored, so a rerun
 // refuses to file one again and takes it only as a duplicate.
@@ -521,42 +521,55 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
   const dayText = plan.weekly && lstatSync(join(vault, name), { throwIfNoEntry: false }) ? readFileSync(join(vault, name), 'utf8') : '';
   if (sectionRows(dayText, ['## Weekly status'])?.some((row) => row.startsWith('- '))) yield `weekly status in ${name}`;
   const archived: string[] = [];
-  for (const f of [...checked.files.filter((x) => !x.duplicate), ...checked.files.filter((x) => x.duplicate)]) {
-    const rule = marked.get(f);
-    if (rule !== undefined) {
-      try {
-        skip(vault, join(vault, 'inbox', f.file), rule);
-        yield `skipped ${f.file} by the rule ${JSON.stringify(rule)}`;
-      } catch (error) {
-        yield error as Error;
+  // When a move stops the run, the files moved before it still get their commit; the move's error is thrown after it.
+  let stopped: { error: unknown } | undefined;
+  try {
+    for (const f of [...checked.files.filter((x) => !x.duplicate), ...checked.files.filter((x) => x.duplicate)]) {
+      const rule = marked.get(f);
+      if (rule !== undefined) {
+        try {
+          skip(vault, join(vault, 'inbox', f.file), rule);
+          yield `skipped ${f.file} by the rule ${JSON.stringify(rule)}`;
+        } catch (error) {
+          yield error as Error;
+        }
+        continue;
       }
-      continue;
+      // Under the lock, the file must still hold the content the plan was checked with; a changed one stays in inbox/.
+      let changed = false;
+      const guard = {
+        check: () => {
+          changed = contentHash(readFileSync(join(vault, 'inbox', f.file))) !== f.hash;
+          if (changed) throw new ConflictError(`inbox/${f.file} changed after the plan was checked, so it stays in inbox/ for a new plan`);
+        },
+      };
+      if (f.hash && !f.duplicate) storeHash(home, f.hash, `inbox/${f.file}`);
+      // A duplicate of its own inbox row, which a failed move left, gets the archived row its move would have stored.
+      const own = f.duplicate && f.hash !== null && filedHashes(home, vault).get(f.hash) === `inbox/${f.file}`;
+      let dest;
+      try {
+        dest = await moveFile(home, vault, { from: `inbox/${f.file}`, date }, { ...options, guard });
+      } catch (error) {
+        if (!changed) throw error;
+        yield error as Error;
+        continue;
+      }
+      archived.push(f.file);
+      yield `archived ${f.file} to ${dest}${f.duplicate ? ' (duplicate)' : ''}`;
+      if (f.hash && (!f.duplicate || own)) storeHash(home, f.hash, dest);
     }
-    // Under the lock, the file must still hold the content the plan was checked with; a changed one stays in inbox/.
-    let changed = false;
-    const guard = {
-      check: () => {
-        changed = contentHash(readFileSync(join(vault, 'inbox', f.file))) !== f.hash;
-        if (changed) throw new ConflictError(`inbox/${f.file} changed after the plan was checked, so it stays in inbox/ for a new plan`);
-      },
-    };
-    if (f.hash && !f.duplicate) storeHash(home, f.hash, `inbox/${f.file}`);
-    // A duplicate of its own inbox row, which a failed move left, gets the archived row its move would have stored.
-    const own = f.duplicate && f.hash !== null && filedHashes(home, vault).get(f.hash) === `inbox/${f.file}`;
-    let dest;
-    try {
-      dest = await moveFile(home, vault, { from: `inbox/${f.file}`, date }, { ...options, guard });
-    } catch (error) {
-      if (!changed) throw error;
-      yield error as Error;
-      continue;
-    }
-    archived.push(f.file);
-    yield `archived ${f.file} to ${dest}${f.duplicate ? ' (duplicate)' : ''}`;
-    if (f.hash && (!f.duplicate || own)) storeHash(home, f.hash, dest);
+  } catch (error) {
+    stopped = { error };
   }
+  try {
+    await commitMoves(home, vault, archived.length, date, options);
+  } catch (error) {
+    yield error as Error;
+  }
+  if (stopped) throw stopped.error;
   const health = await healthStep(home, vault, config, templates, date, archived, options);
   for (const done of health.done) yield `health: ${done.slice(2)}`;
+  if (health.uncommitted) yield health.uncommitted;
   const tasks = dueTasks(vault, date);
   for (const message of tasks.errors) yield new Error(message);
   const body = review(home, vault, date, active, plan, health.lines, tasks.lines);

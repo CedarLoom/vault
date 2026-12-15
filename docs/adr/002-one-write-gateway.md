@@ -19,7 +19,7 @@ Agents write vault files directly by a 16 KB prose contract in `templates/core.m
 
 - Formats, additive writes, sources, rule screening and consent become guarantees for writes through the core, not hopes in a prompt.
 - The guard steers agents; it is not a security boundary. A shell command bypasses it and with it the screen, consent check and commit. A host that must not write into the vault gets no shell access to it.
-- Every write through the core lands in its batch's git commit, whose subject records it and which gives undo through `git revert`. Archive moves of inbox files and writes in a vault without a repository leave no record.
+- Every write through the core lands in its batch's git commit, whose subject records it and which gives undo through `git revert`. The archive moves of inbox files of one daily run, the moves of one Health run, an answer or an undo get one empty commit whose subject gives their count and names no file: a record only, which `git revert` cannot undo. Writes in a vault without a repository leave no record.
 - `scripts/*.mjs` are ported into `packages/core` and deleted; scheduler lines change to `sb` subcommands ([migration-plan.md §5](../architecture/migration-plan.md)).
 
 ## Block ids under Obsidian Tasks 8.7.0
