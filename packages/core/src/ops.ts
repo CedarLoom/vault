@@ -490,7 +490,7 @@ function checkTicked(after: string) {
 
 // The vault's real path, after outsideVault, when the config folder's `tokens/`, where the grants lie (token.ts), is not
 // the vault: else a preview would write its grant into the vault.
-function tokensOutside(home: string, vault: string) {
+export function tokensOutside(home: string, vault: string) {
   const root = outsideVault(home, vault);
   const tokens = statSync(join(home, 'tokens'), { throwIfNoEntry: false });
   const top = statSync(root);

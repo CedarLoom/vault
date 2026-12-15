@@ -80,15 +80,15 @@ export function noteRefusal(paths: string[], { roles, consent }: Policy) {
 // Riya_Patel or people/Riya%20Patel.md.
 const blanks = String.raw`(?:[\s_]|%20)+`;
 // A name as it is compared: in Unicode NFC, lowercase, with each run of blanks as one space and none around it.
-const key = (name: string) => name.normalize('NFC').toLowerCase().replace(new RegExp(blanks, 'g'), ' ').trim();
+export const key = (name: string) => name.normalize('NFC').toLowerCase().replace(new RegExp(blanks, 'g'), ' ').trim();
 // The names as whole words, longest first, so a full name wins over an alias inside it.
-const words = (names: string[], flags: string) => {
+export const words = (names: string[], flags: string) => {
   const sorted = [...names].sort((a, b) => b.length - a.length);
   const escaped = sorted.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll(' ', blanks));
   return new RegExp(`(?<![\\p{L}\\p{N}])(?:${escaped.join('|')})(?![\\p{L}\\p{N}])`, flags);
 };
 // The text with each run of percent escapes decoded, as in a link target such as people/Riya%20Patel.md.
-const decode = (text: string) => text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+export const decode = (text: string) => text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
   try {
     return decodeURIComponent(run);
   } catch {
@@ -96,32 +96,38 @@ const decode = (text: string) => text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => 
   }
 });
 
-// Each name and alias of the person notes in people/, folded, with its person's label: the group folder when it is a
-// label, else the label of the note's relation. Null where no label fits, or where two persons of one name differ. The
-// notes of the labels at the top of people/ are no persons.
-function persons(root: string) {
+// Each person note of people/: its path, its name and aliases folded by `key`, without an empty one or a label, and its
+// label: the group folder when it is a label, else the label of the note's relation. The notes of the labels at the top
+// of people/ are no persons.
+export function personNotes(root: string) {
   let paths;
   try {
     paths = notePaths(root, 'people');
   } catch (error) {
-    if (code(error) === 'ENOENT') return new Map<string, string | null>();
+    if (code(error) === 'ENOENT') return [];
     throw error;
   }
-  const found = new Map<string, string | null>();
-  for (const path of paths) {
+  return paths.flatMap((path) => {
     const parts = path.slice(0, -'.md'.length).split('/');
     const name = parts.at(-1)!;
-    if (parts.length === 2 && labels.includes(name)) continue;
+    if (parts.length === 2 && labels.includes(name)) return [];
     const front = parse(readFileSync(join(root, path), 'utf8')).front;
     // Its aliases are unknown, so one of them could reach the vault. The path could name the person.
     if (front && 'error' in front) throw new Error('a note in people/ has broken front matter: run sb validate');
     const data = front?.data ?? {};
     const label = parts.length === 3 && labels.includes(parts[1]) ? parts[1] : relationLabels.get(String(data.relation));
     const aliases = [data.aliases].flat().filter((alias): alias is string => typeof alias === 'string');
-    for (const each of [name, ...aliases].map(key)) {
-      if (each.trim() === '' || labels.includes(each)) continue;
-      found.set(each, !found.has(each) || found.get(each) === (label ?? null) ? (label ?? null) : null);
-    }
+    const names = [name, ...aliases].map(key).filter((each) => each.trim() !== '' && !labels.includes(each));
+    return [{ path, names, label }];
+  });
+}
+
+// Each name and alias of the person notes in people/, folded, with its person's label (personNotes). Null where no
+// label fits, or where two persons of one name differ.
+function persons(root: string) {
+  const found = new Map<string, string | null>();
+  for (const { names, label } of personNotes(root)) {
+    for (const each of names) found.set(each, !found.has(each) || found.get(each) === (label ?? null) ? (label ?? null) : null);
   }
   return found;
 }

@@ -1,5 +1,5 @@
-// The batch commit of the write gateway: commits the text it wrote to its notes, and nothing else, into the vault's own
-// git repository. It never changes another path of the user's index, and creates a repository only by `first`, which
+// The batch commit of the write gateway: commits the text it wrote to its notes, and the removal of the notes a forget
+// deleted, and nothing else, into the vault's own git repository. It never changes another path of the user's index, and creates a repository only by `first`, which
 // `sb migrate vault` runs after the user's yes.
 import { spawnSync } from 'node:child_process';
 import {
@@ -122,23 +122,27 @@ export function findCommit(root: string, head: string, subject: string) {
   return undefined;
 }
 
-// Commits each change's text as the note of its base, all on top of one head, and returns the commit. The tree is the
+// Commits each change's text as the note of its base, or its removal for a text of null (a forget's deleted note), all
+// on top of one head, and returns the commit. The tree is the
 // head's with only those notes changed, built in a temporary index, so the user's staged changes stay staged. The
 // user's index then takes the notes as committed, so the next commit keeps the batch's lines. As git does, the new index
 // is written to the index's lock file and renamed over the index; the lock holds off every other git command from the
 // staging to the branch move. The branch moves only if it still points at the head and the index still stages each
 // note as in the head; else the lock goes and the index stays as it was.
-export function commit(changes: { base: Base; text: string }[], message: string) {
+export function commit(changes: { base: Base; text: string | null }[], message: string) {
   const { root, head } = changes[0].base;
   if (changes.some(({ base }) => base.root !== root || base.head !== head)) throw new Error('the notes of one commit have one head');
   const entries = changes.map(({ base: { path, mode, blob: before }, text }) =>
-    ({ path, mode, before, blob: git(root, ['hash-object', '-w', `--path=${path}`, '--stdin'], { input: text }) }));
+    ({ path, mode, before, blob: text === null ? null : git(root, ['hash-object', '-w', `--path=${path}`, '--stdin'], { input: text }) }));
+  // The entry of a note in the index: its blob, or its removal.
+  const stage = (path: string, mode: string, blob: string | null, index: string) => git(root,
+    blob === null ? ['update-index', '--force-remove', '--', path] : ['update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], { index });
   const dir = mkdtempSync(join(tmpdir(), 'sb-index-'));
   let sha;
   try {
     const index = join(dir, 'index');
     git(root, ['read-tree', head], { index });
-    for (const { path, mode, blob } of entries) git(root, ['update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], { index });
+    for (const { path, mode, blob } of entries) stage(path, mode, blob, index);
     const tree = git(root, ['write-tree'], { index });
     sha = git(root, ['commit-tree', tree, '-p', head, '-F', '-'], { input: message });
   } finally {
@@ -179,7 +183,7 @@ export function commit(changes: { base: Base; text: string }[], message: string)
         throw new Error(`${path} was staged while the batch was written`);
       }
     }
-    for (const { path, mode, blob } of entries) git(root, ['update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], { index: lock });
+    for (const { path, mode, blob } of entries) stage(path, mode, blob, lock);
     git(root, ['update-ref', '-m', message, 'HEAD', sha, head]);
   } catch (error) {
     rmSync(lock, { force: true });

@@ -89,7 +89,7 @@ A person or note link in front matter is a quoted `"[[<name>]]"`, in a flow list
   - A session ticks an open commitment line the agent wrote, adding `[completion:: <date>]`.
   - A session supersedes an older accepted decision line the agent wrote, one that ends with `(source: ...)`, when a newer decision replaces it: `sb decision supersede <id>` with the new decision's options prints the change, the session shows it to the user, and after their yes runs it again with `--token`. The old line's `[status:: accepted]` becomes `[status:: superseded]` and the new line carries `[supersedes:: ^<id>]`. A decision with another status, or the user's own line, stays as it is. The daily run changes no decision line: it lists the case in its review instead.
   - A session adds a new alias to a person note's `aliases`.
-  - "forget <person>" of the `crm` pack deletes the lines it listed, or this person from a line naming others, after the user's yes.
+  - "forget <person>" of the `crm` pack: `sb forget <note>` prints the rows it deletes and edits, the session shows them to the user, and after their yes runs it again with `--token`. It deletes the person note and those rows, and takes this person out of a row naming others.
   - A Health change the user said yes to, which carries an undo id.
 - Every line the agent writes ends with a source, such as `(source: mail 2026-12-01 "Q3 plan")`, `(source: session web-shop 2026-12-01)` or `(source: chat)`.
 - A possible rule conflict is filed, said to the user and listed in the daily review. Nothing is blocked.

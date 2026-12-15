@@ -3,11 +3,12 @@
 // `tokens/<sha256 of the token>.json`, readable only by the user: the op, the line's block id or the Health finding's
 // id, the date the edit writes and `bind`, a hash of the vault's real path and the change (for a tick the note path,
 // line number and line before and after the edit; for a supersede those and the new line as given and as written; for
-// a health answer or its undo the changes), never their text.
+// a health answer or its undo the changes; for a forget each note's path, bytes before and text after), never their
+// text. A forget's id is `person`, never the person's note: an unused grant stays in the folder.
 // The token guides an agent to show the user the change first; it is no boundary against the agent, which reads it.
 import { createHash, randomBytes } from 'node:crypto';
 import {
-  chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync,
+  chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -19,8 +20,8 @@ export class TokenError extends Error {
 
 // What a token allows: the op, the block id of its line or the Health id, the date the edit writes and the hash of the
 // change shown.
-export type Grant = { op: 'tick' | 'supersede' | 'answer' | 'undo'; id: string; date: string; bind: string };
-const ops: unknown[] = ['tick', 'supersede', 'answer', 'undo'];
+export type Grant = { op: 'tick' | 'forget' | 'supersede' | 'answer' | 'undo'; id: string; date: string; bind: string };
+const ops: unknown[] = ['tick', 'forget', 'supersede', 'answer', 'undo'];
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
@@ -83,4 +84,33 @@ export function grantOf(home: string, token: string): Grant {
 // Uses the token up: its grant file goes. Throws when it is gone.
 export function redeem(home: string, token: string) {
   unlinkSync(file(home, token));
+}
+
+// Removes every unused grant of the op, such as the forget previews a forget made obsolete. A grant file that is no
+// regular file or no grant stays.
+export function dropGrants(home: string, op: Grant['op']) {
+  let names;
+  try {
+    names = readdirSync(folder(home));
+  } catch (error) {
+    if (code(error) === 'ENOENT') return;
+    throw error;
+  }
+  for (const name of names.filter((each) => /^[0-9a-f]{64}\.json$/.test(each))) {
+    const path = join(folder(home), name);
+    let grant;
+    try {
+      // Read through one descriptor opened without following a link, so the file checked is the file read.
+      const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        if (!fstatSync(fd).isFile()) continue;
+        grant = JSON.parse(readFileSync(fd, 'utf8'));
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      continue;
+    }
+    if (grant?.op === op) unlinkSync(path);
+  }
 }

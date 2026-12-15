@@ -43,6 +43,7 @@ export type VaultEvent =
   | { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string }
   | { type: 'item.state_changed'; id: string; from: string; to: string; note: string; client: string; at: string }
   | { type: 'decision.superseded'; id: string; by: string; note: string; client: string; at: string }
+  | { type: 'person.forgotten'; count: number; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
 // The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit, the audit line and the events.
 // `dryRun` runs every check of the batch and returns its lines without writing anything (append, addIds).
@@ -50,7 +51,7 @@ export type Options = { client: string; wait?: number; onEvent?: (event: VaultEv
 // The kinds of batch: lines added under their headings, a new note, an empty section filled, a task line ticked, a
 // decision line superseded by a new one, block ids added to lines in place, a view written, a front matter change, an
 // inbox file moved, or a batch of several notes: a daily plan, a health answer or its undo.
-type Op = 'append' | 'create' | 'fill' | 'tick' | 'supersede' | 'ids' | 'view' | 'front' | 'move' | Multi;
+type Op = 'append' | 'create' | 'fill' | 'tick' | 'supersede' | 'ids' | 'view' | 'front' | 'move' | 'forget' | Multi;
 type Multi = 'plan' | 'answer' | 'undo';
 const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'answer' || op === 'undo';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
@@ -438,13 +439,15 @@ function writeAudit(fd: number, size: number, text: string) {
 }
 
 // The audit record of a batch: its client, op, the ids of an append, a tick, a supersede (the old line's, then the new
-// one's), an ids batch or a batch of several notes,
-// for a move the hash of both its paths, and its commit, never a note's text or path, as a path can name a person.
+// one's), an ids batch or a batch of several notes, for a move the hash of both its paths, for a forget the id of its
+// daily line and the counts of the notes and mentions it changed, and its commit, never a note's text or path, as a path
+// can name a person.
 type Batch = { at: string; client: string } & (
   | { op: 'append' | 'tick' | 'supersede' | 'ids'; ids: string[] }
   | { op: 'create' | 'fill' | 'view' | 'front' }
   | { op: Multi; ids: string[] }
   | { op: 'move'; moved: string }
+  | { op: 'forget'; ids: string[]; notes: number; mentions: number }
 );
 // The ops whose batch is found by its block ids and holds no hash of its write.
 const withIds = (op: unknown) => op === 'append' || op === 'ids';
@@ -456,19 +459,21 @@ type BlockedRecord = { at: string; client: string; op: Op; blocked: string };
 // before the note write, with the branch head the commit builds on, or why the batch gets no commit; a create or fill
 // adds `written`, the SHA-256 of the note's path in the vault, a NUL and its bytes after the write: the only sign of its
 // write without new block ids, bound to its path without naming it. A tick, a supersede, a view and a front matter
-// change hold it too; a batch of several notes holds one per note with the block ids it adds there, and a move the hash
-// of its target path and a NUL. Complete: the whole record, written when its audit line failed.
-type Written = { hash: string; ids: string[] };
+// change hold it too; a batch of several notes holds one per note with the block ids it adds there, a forget one per note
+// it writes with its counts too, and a move the hash of its target path and a NUL. A note a forget deletes has none: its
+// sign would be its absence. Complete: the whole record, written when its audit line failed.
+type Written = { hash: string; ids: string[]; notes?: number; mentions?: number };
 type Pending = Batch & { head: string | null; uncommitted?: Uncommitted; written?: string | Written[] };
 type Journal = { pending: Pending } | { record: AuditRecord };
 
 const journalFile = (home: string) => join(home, 'audit.pending');
-// The start of the commit subject of a batch; the note's path follows it.
+// The start of the commit subject of a batch; the note's path follows it, but for a forget, whose subject names no path.
 const subject = (batch: Batch) => batch.op === 'append' ? `${batch.client}: add ${batch.ids.join(' ')} to ` :
   batch.op === 'tick' ? `${batch.client}: tick ${batch.ids[0]} in ` :
   batch.op === 'supersede' ? `${batch.client}: supersede ${batch.ids[0]} by ${batch.ids[1]} in ` :
   batch.op === 'ids' ? `${batch.client}: id ${batch.ids.join(' ')} in ` :
   isMulti(batch.op) && 'ids' in batch ? `${batch.client}: ${batch.op}${batch.ids.length > 0 ? ` ${batch.ids.join(' ')}` : ''} in ` :
+  batch.op === 'forget' ? `${batch.client}: forget a person in ${batch.notes} notes, ${batch.mentions} mentions, ${batch.ids.join(' ')}` :
   `${batch.client}: ${batch.op} `;
 const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 
@@ -502,6 +507,7 @@ const isIds = (ids: unknown): ids is string[] =>
   Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === 'string' && /^[a-z][0-9a-z]{6}$/.test(id));
 const isHash = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const plainOps: unknown[] = ['create', 'fill', 'view', 'front'];
+const isCount = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
 const isBatch = (value: Record<string, unknown>) =>
   typeof value.at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value.at) && typeof value.client === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value.client) &&
   (withIds(value.op) ? isIds(value.ids) :
@@ -509,6 +515,7 @@ const isBatch = (value: Record<string, unknown>) =>
     value.op === 'supersede' ? isIds(value.ids) && value.ids.length === 2 && value.ids.every((id) => id.startsWith('d')) :
     isMulti(value.op) ? Array.isArray(value.ids) && (value.ids.length === 0 || isIds(value.ids)) :
     value.op === 'move' ? value.ids === undefined && isHash(value.moved) :
+    value.op === 'forget' ? Array.isArray(value.ids) && (value.ids.length === 0 || isIds(value.ids)) && isCount(value.notes) && isCount(value.mentions) :
     plainOps.includes(value.op) && value.ids === undefined) &&
   (value.op === 'move' || value.moved === undefined) &&
   (value.uncommitted === undefined || reasons.includes(value.uncommitted as Uncommitted));
@@ -520,18 +527,23 @@ const batchOf = (value: Record<string, unknown>): Batch => {
   }
   if (isMulti(value.op)) return { at, client, op: value.op, ids: value.ids as string[] };
   if (value.op === 'move') return { at, client, op: 'move', moved: value.moved as string };
+  if (value.op === 'forget') {
+    return { at, client, op: 'forget', ids: value.ids as string[], notes: value.notes as number, mentions: value.mentions as number };
+  }
   return { at, client, op: value.op as 'create' | 'fill' | 'view' | 'front' };
 };
 // A pending create, fill, tick, supersede, view, front or move holds the hash of its write, a batch of several
 // notes one per note; an append or ids batch holds none.
 const isWritten = (value: Record<string, unknown>) =>
   withIds(value.op) ? value.written === undefined :
-  isMulti(value.op) ? Array.isArray(value.written) && value.written.length > 0 &&
-    value.written.every((entry) => isHash(entry?.hash) && Array.isArray(entry.ids) && (entry.ids.length === 0 || isIds(entry.ids))) :
+  isMulti(value.op) || value.op === 'forget' ? Array.isArray(value.written) && value.written.length > 0 &&
+    value.written.every((entry) => isHash(entry?.hash) && Array.isArray(entry.ids) && (entry.ids.length === 0 || isIds(entry.ids)) &&
+      (value.op === 'forget' ? isCount(entry.notes) && isCount(entry.mentions) : entry.notes === undefined && entry.mentions === undefined)) :
   isHash(value.written);
 // The known fields of a pending write sign.
 const pendingWritten = (written: unknown) => Array.isArray(written) ?
-  written.map(({ hash, ids }: Written): Written => ({ hash, ids: [...ids] })) : written as string | undefined;
+  written.map(({ hash, ids, notes, mentions }: Written): Written => ({ hash, ids: [...ids], ...(notes !== undefined && { notes, mentions }) })) :
+  written as string | undefined;
 const isSha = (value: unknown): value is string => typeof value === 'string' && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 
 // The journal a batch left behind, or undefined when there is none. A journal that is not a regular file or not of
@@ -644,6 +656,10 @@ function complete(file: string, root: string, { head, uncommitted, written, ...b
       if (Array.isArray(written)) {
         // Only the notes whose write landed: by the bytes of their write or, after a later edit, by a block id.
         const landed = written.filter(({ hash, ids }) => files.some((file) => file.hash === hash || (ids.length > 0 && idsOf(ids).test(file.text))));
+        if (landed.length > 0 && batch.op === 'forget') {
+          const sum = (key: 'notes' | 'mentions') => landed.reduce((total, entry) => total + entry[key]!, 0);
+          return { ...batch, ids: landed.flatMap(({ ids }) => ids), notes: sum('notes'), mentions: sum('mentions'), commit: null, uncommitted: uncommitted ?? 'commit-failed' };
+        }
         if (landed.length > 0 && 'ids' in batch) {
           return { ...batch, ids: landed.flatMap(({ ids }) => ids), commit: null, uncommitted: uncommitted ?? 'commit-failed' };
         }
@@ -746,9 +762,11 @@ function current(file: string, snapshot: Snapshot, write: boolean) {
 // The change of one note of a batch, checked against the note as it is: the note's path in the repository, through the
 // real folders as git does not follow a symbolic link; its text before, undefined for a new note, and after; the lines it
 // adds; `put`, the write itself, which runs after the journal; `keep`, why the batch gets no commit when that is known
-// before git is asked; and for a move `moved`, the hash of its source and target paths.
+// before git is asked; for a move `moved`, the hash of its source and target paths; and for a forget `counts`, the notes
+// and mentions the step changes, and `gone` for the note it deletes, whose `text` is then empty.
 type Step = {
   path: string; before: string | undefined; text: string; added: Added[]; put: () => void; keep?: Uncommitted; moved?: string;
+  counts?: { notes: number; mentions: number }; gone?: true;
 };
 
 // A people folder behind a symbolic link holds people notes under another path, which the people policy does not read,
@@ -765,7 +783,12 @@ function peopleFolder(root: string) {
 function recordOf(op: Op, at: string, client: string, steps: Step[]): Batch {
   if (op === 'create' || op === 'fill' || op === 'view' || op === 'front') return { at, client, op };
   if (op === 'move') return { at, client, op, moved: steps[0].moved! };
-  return { at, client, op, ids: steps.flatMap((step) => step.added.map((entry) => entry.id)) };
+  const ids = steps.flatMap((step) => step.added.map((entry) => entry.id));
+  if (op === 'forget') {
+    const sum = (key: 'notes' | 'mentions') => steps.reduce((total, step) => total + step.counts![key], 0);
+    return { at, client, op, ids, notes: sum('notes'), mentions: sum('mentions') };
+  }
+  return { at, client, op, ids };
 }
 // The hash of a step's write, by its path and text: its sign on disk for a pending journal (complete).
 const writtenOf = (step: Step) => sha256(`${step.path}\0${step.text}`);
@@ -816,7 +839,8 @@ async function batch(
       const at = new Date().toISOString();
       const record = recordOf(op, at, client, list);
       const writtenBy = (steps: Step[]) => (withIds(op) ? {} :
-        { written: isMulti(op) ? steps.map((step): Written => ({ hash: writtenOf(step), ids: step.added.map((entry) => entry.id) })) : writtenOf(steps[0]) });
+        { written: isMulti(op) || op === 'forget' ? steps.filter((step) => !step.gone).map((step): Written =>
+          ({ hash: writtenOf(step), ids: step.added.map((entry) => entry.id), ...step.counts })) : writtenOf(steps[0]) });
       const base = kept ? { head: null, uncommitted: kept.uncommitted } : { head: (bases[0] as Base).head };
       let done = 0;
       let stopped: unknown;
@@ -846,7 +870,11 @@ async function batch(
       let uncommitted: Uncommitted | undefined;
       const failures = [];
       if (stopped !== undefined) {
-        failures.push({ error: stopped as Error, what: `${list.slice(done).map((step) => step.path).join(', ')} stayed as they were` });
+        // A forget names no path, as a path can name the person: of the error that stopped it, only its code.
+        if (op === 'forget') {
+          const code = (stopped as NodeJS.ErrnoException).code ?? (stopped instanceof ConflictError ? 'a note changed after it was read' : 'the write failed');
+          failures.push({ error: new Error(code, { cause: stopped }), what: `${list.length - done} of its notes stayed as they were` });
+        } else failures.push({ error: stopped as Error, what: `${list.slice(done).map((step) => step.path).join(', ')} stayed as they were` });
         // The journal names only what landed, so a recovery looks for the commit and audit line this batch makes.
         try {
           writeJournal(home, { pending: { ...final, ...base, ...writtenBy(landed) } });
@@ -858,8 +886,8 @@ async function batch(
         uncommitted = kept.uncommitted;
       } else {
         try {
-          const changes = landed.map((step, i) => ({ base: bases[i] as Base, text: step.text }));
-          sha = commit(changes, `${subject(final)}${landed.map((step) => step.path).join(', ')}`);
+          const changes = landed.map((step, i) => ({ base: bases[i] as Base, text: step.gone ? null : step.text }));
+          sha = commit(changes, op === 'forget' ? subject(final) : `${subject(final)}${landed.map((step) => step.path).join(', ')}`);
         } catch (error) {
           if (error instanceof IndexError) {
             sha = error.sha;
@@ -913,8 +941,11 @@ async function batch(
     });
   }
   if (failures.length > 0) {
-    const what = failures.map(({ error, what }) => `${what}: ${error.message}`).join('; ');
+    // A forget names no path of its notes, as a path can name the person.
+    const plain = (text: string) => (op === 'forget' ? landed.reduce((each, step) => each.replaceAll(step.path, 'a note'), text) : text);
+    const what = failures.map(({ error, what }) => plain(`${what}: ${error.message}`)).join('; ');
     const done = withIds(op) ? `${added.map((entry) => entry.id).join(' ')} were written` :
+      op === 'forget' ? `${landed.length} of its notes were written` :
       isMulti(op) ? `${landed.map((step) => step.path).join(', ')} were written` : `the ${op} was written`;
     throw new Error(`${note}: ${done} but ${what}`, { cause: failures[0].error });
   }
@@ -1308,6 +1339,68 @@ export async function supersede(home: string, snapshot: Snapshot, change: Supers
     },
     (pair, at) => [{ type: 'decision.superseded', id, by: pair[1].id, note, client: options.client, at }]);
   return added;
+}
+
+// Removes the note, after a last check that it is still the note read, as `replace` checks.
+function remove(file: string, path: string, read: Stat) {
+  if (!same(stat(lstatSync(file, { bigint: true })), read)) throw new ConflictError(`${path} changed while it was written; read it again`);
+  unlinkSync(file);
+}
+
+// One note of a forget (forget.ts): its snapshot, none for a daily note to create, and its text after the forget, null
+// for the person note it deletes; for the daily note `line`, the line added under `## Log` with a new block id; and the
+// notes and mentions it counts.
+export type ForgetNote = { note: string; snapshot?: Snapshot; text: string | null; line?: string; notes: number; mentions: number };
+// A forget: its notes in the order they are written, the person note last; the new texts the screen reads; and its
+// token's guard, which checks the forget as previewed again.
+export type Forget = { notes: ForgetNote[]; texts: string[]; guard?: Guard };
+
+// Forgets a person: each note of the change as given, in one batch and one commit whose subject, audit line and
+// `person.forgotten` event hold the counts and no name or path. A note that changed after its snapshot refuses the
+// forget (ConflictError); a missing daily note is created, one that appeared meanwhile refuses it. The guard runs under
+// the lock and the token goes with the first write. The rest is the batch's (batch).
+export async function forget(home: string, vault: string, change: Forget, options: Options) {
+  checkClient(options.client);
+  const { notes, texts, guard } = change;
+  const mentions = notes.reduce((total, entry) => total + entry.mentions, 0);
+  return batch(home, vault, 'the forget', 'forget', () => texts, options,
+    () => {
+      for (const entry of notes) {
+        if (entry.line !== undefined && entry.text === null) throw new Error(`a forget adds no line to a note it deletes: ${entry.note}`);
+        if (entry.line !== undefined) validate({ kind: 'log', text: entry.line });
+      }
+    },
+    (write) => {
+      guard?.check();
+      const root = realpathSync(vault);
+      const list = notes.map((entry): Step => {
+        const counts = { notes: entry.notes, mentions: entry.mentions };
+        if (entry.snapshot) {
+          const file = locate(vault, entry.note);
+          const now = current(file, entry.snapshot, write);
+          const path = relative(root, file).split(sep).join('/');
+          if (entry.text === null) return { path, before: now.text, text: '', added: [], counts, gone: true, put: () => remove(file, entry.note, now.stat) };
+          const { text, added } = entry.line === undefined ? { text: entry.text, added: [] } : insert(entry.text, entry.note, [{ kind: 'log', text: entry.line }]);
+          return { path, before: now.text, text, added, counts, put: () => replace(file, entry.note, text, now.stat) };
+        }
+        if (entry.text === null || entry.line === undefined) throw new Error(`a forget creates only its daily note: ${entry.note}`);
+        const where = locateNew(vault, entry.note);
+        const file = join(where.folder, ...where.missing, where.name);
+        if (where.missing.length === 0 && lstatSync(file, { throwIfNoEntry: false })) throw new ConflictError(`${entry.note} appeared after it was read; read it again`);
+        const { text, added } = insert(entry.text, entry.note, [{ kind: 'log', text: entry.line }]);
+        const path = relative(where.root, file).split(sep).join('/');
+        return { path, before: undefined, text, added, counts, put: () => putNew(where.folder, where.missing, file, text, 0o644, entry.note) };
+      });
+      if (guard && list[0]) {
+        const put = list[0].put;
+        list[0].put = () => {
+          guard.redeem();
+          put();
+        };
+      }
+      return list;
+    },
+    (_, at) => [{ type: 'person.forgotten', count: mentions, at }]);
 }
 
 // One write of a batch of several notes (writeNotes). `fresh` is the text a missing note starts as.

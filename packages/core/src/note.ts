@@ -48,30 +48,45 @@ function title(rest: string) {
   return end === 0 || text[end - 1] === ' ' || text[end - 1] === '\t' ? text.slice(0, end).trimEnd() : text;
 }
 
+// What each line of a note's text is below its front matter, which holds `front` lines: code (a fence marker, `open`
+// when it opens a code block and `close` when it closes one, or a line inside a code block), the level of a heading, or
+// text (level 0). `fence` is the opening marker of a code block that never closes.
+export function rows(lines: string[], front: number) {
+  const kinds: ({ code: true; open?: true; close?: true } | { code: false; level: number })[] = [];
+  // The opening marker of the code block the line is in: a `#` line in it is code, not a heading.
+  let fence: string | undefined;
+  for (let i = front; i < lines.length; i++) {
+    const text = i === 0 ? first(lines[i]) : content(lines[i]);
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
+    if (fence) {
+      const close = marker?.startsWith(fence) && text.trim() === marker;
+      if (close) fence = undefined;
+      kinds.push(close ? { code: true, close } : { code: true });
+    } else if (marker && !(marker[0] === '`' && text.trimStart().slice(marker.length).includes('`'))) {
+      // Not when a backtick follows a backtick marker: that is an inline code span, such as ```npm i```.
+      fence = marker;
+      kinds.push({ code: true, open: true });
+    } else {
+      kinds.push({ code: false, level: /^ {0,3}(#{1,6})(?:[ \t]|$)/.exec(text)?.[1].length ?? 0 });
+    }
+  }
+  return { kinds, fence };
+}
+
 export function parse(text: string): Note {
   const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const front = frontMatter(lines);
   const note: Note = { front, lines: [], sections: [] };
-  // The opening marker of the code block the line is in: a `#` line in it is code, not a heading.
-  let fence: string | undefined;
-  for (let i = front?.lines.length ?? 0; i < lines.length; i++) {
-    const line = lines[i];
-    const text = i === 0 ? first(line) : content(line);
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
-    if (fence) {
-      if (marker?.startsWith(fence) && text.trim() === marker) fence = undefined;
-    } else if (marker && !(marker[0] === '`' && text.trimStart().slice(marker.length).includes('`'))) {
-      // Not when a backtick follows a backtick marker: that is an inline code span, such as ```npm i```.
-      fence = marker;
-    } else {
-      const heading = /^ {0,3}(#{1,6})(?:[ \t]|$)/.exec(text);
-      if (heading) {
-        note.sections.push({ level: heading[1].length, title: title(text.slice(heading[0].length)), heading: line, lines: [] });
-        continue;
-      }
-    }
-    (note.sections.at(-1)?.lines ?? note.lines).push(line);
-  }
+  const start = front?.lines.length ?? 0;
+  const { kinds, fence } = rows(lines, start);
+  kinds.forEach((kind, k) => {
+    const line = lines[start + k];
+    if (!kind.code && kind.level > 0) {
+      const text = start + k === 0 ? first(line) : content(line);
+      const heading = /^ {0,3}#{1,6}(?:[ \t]|$)/.exec(text)!;
+      note.sections.push({ level: kind.level, title: title(text.slice(heading[0].length)), heading: line, lines: [] });
+    } else (note.sections.at(-1)?.lines ?? note.lines).push(line);
+  });
   if (fence) note.fence = fence;
   return note;
 }
