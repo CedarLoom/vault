@@ -214,6 +214,24 @@ test('forget audit: one commit without a name or path deletes the note from the 
   expect(readFileSync(join(home, 'audit.jsonl'), 'utf8')).not.toMatch(/sam|riya|people|shop/i);
 });
 
+test('forget commits only its result: the person\'s uncommitted text and an untracked person note never enter history', async () => {
+  put('projects/shop.md', shop);
+  git('init', '-q', '-b', 'main');
+  git('add', 'projects/shop.md');
+  git('commit', '-q', '-m', 'start');
+  // The person note is untracked; the project note has an uncommitted line naming the person.
+  put('projects/shop.md', `${shop}- 2026-12-05 Sam Lee told me the secret plan (source: chat)\n`);
+  const edit = [...edits, { note: 'projects/shop.md', line: 21, text: null }];
+  const preview = await previewForget(home, vault, input({ edits: edit }), options);
+  await forgetPerson(home, vault, input({ edits: edit }), preview.token!, options);
+  expect(git('log', '--format=%s').trim().split('\n')).toHaveLength(2);
+  expect(git('show', '--name-status', '--format=', 'HEAD').trim().split('\n').sort()).toEqual(['A\tdaily/2026-12-15.md', 'M\tprojects/shop.md']);
+  const blobs = git('rev-list', '--all', '--objects').trim().split('\n').map((line) => line.split(' ')[0]);
+  const texts = blobs.map((sha) => spawnSync('git', ['-C', vault, 'cat-file', '-p', sha], { encoding: 'utf8' }).stdout);
+  expect(texts.some((text) => text.includes('secret plan') || text.includes('# Sam Lee'))).toBe(false);
+  expect(audit()[0]).toMatchObject({ op: 'forget', commit: git('rev-parse', 'HEAD').trim() });
+});
+
 test('forget refused: a label note, a path outside people/, a linked person note, a note that is not UTF-8', async () => {
   put('people/team.md', '# Team\n');
   put('projects/shop.md', shop);

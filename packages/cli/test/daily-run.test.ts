@@ -27,7 +27,9 @@ function scratch(templates: string[] = [], thresholds = {}) {
   writeFileSync(join(plugin, 'templates/crm.md'), pack('crm', 'People'));
   writeFileSync(join(plugin, 'templates/focus.md'), pack('focus', 'Focus'));
   writeFileSync(join(plugin, 'templates/wins.md'), pack('wins', 'Wins'));
-  const env = { PATH: process.env.PATH, HOME: home, ...(process.env.TZ && { TZ: process.env.TZ }) };
+  // No git identity, so init starts no repository and the run writes no commit, on every machine.
+  writeFileSync(join(home, '.gitconfig'), '[user]\n\tuseConfigOnly = true\n');
+  const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', ...(process.env.TZ && { TZ: process.env.TZ }) };
   const sbRun = (args: string[]) => spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
   assert.equal(sbRun(['init', '--vault', '~/brain']).status, 0);
   writeFileSync(join(home, '.config/second-brain/config.json'), JSON.stringify({ vault: '~/brain', thresholds, templates, ...(templates.includes('crm') && { consent: { crm: '2020-01-01' } }) }));

@@ -2,6 +2,7 @@ export {
   type Added, type Addition, addIds, append, ConflictError, LockError, type Options, read, RuleError, type Snapshot,
   startRepository, type VaultEvent,
 } from './gateway.ts';
+export { gitStatus } from './git.ts';
 export { applyPlan, applyWeekly, duplicates, transcripts } from './daily.ts';
 export { dashboard, type DashboardConfig } from './dashboard.ts';
 export { type Day, day } from './day.ts';

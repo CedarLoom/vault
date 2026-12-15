@@ -23,7 +23,7 @@ import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { editFront, type FrontChange } from './front.ts';
-import { type Base, commit, findCommit, first, IndexError, prepare, type Uncommitted, uncommittedReasons } from './git.ts';
+import { type Base, commit, findCommit, first, prepare, type Uncommitted, uncommittedReasons } from './git.ts';
 import { type Kind, kinds, type View, viewParts, views } from './kinds.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
@@ -802,7 +802,7 @@ function current(file: string, snapshot: Snapshot, write: boolean) {
 // before git is asked; for a move `moved`, the hash of its source and target paths; and for a forget `counts`, the notes
 // and mentions the step changes, and `gone` for the note it deletes, whose `text` is then empty.
 type Step = {
-  path: string; before: string | undefined; text: string; added: Added[]; put: () => void; keep?: Uncommitted; moved?: string;
+  path: string; text: string; added: Added[]; put: () => void; keep?: Uncommitted; moved?: string;
   counts?: { notes: number; mentions: number }; gone?: true;
 };
 
@@ -835,15 +835,13 @@ const writtenOf = (step: Step) => sha256(`${step.path}\0${step.text}`);
 // (people.ts); `validate` throws for a change the gateway refuses by its shape; `steps(write)` checks the notes and
 // returns their changes, none when nothing changes. Inside the lock, a journal an earlier batch left behind is completed
 // first (recover). The batch's record goes to the journal before the writes; the batch is committed to the vault's git
-// repository, one commit for all its notes, when each note was clean there (git.ts), one audit line records it and the
-// journal goes. When a note write fails after earlier ones landed, the batch commits and records those and throws an
+// repository, one commit for all its notes that git may hold (git.ts), one audit line records it and the journal goes. When a note write fails after earlier ones landed, the batch commits and records those and throws an
 // error that names them; when the first fails, it writes nothing. After the lock, `onEvent` gets the events `eventsOf`
 // gives; its error propagates, inside the error below when there is one. Throws RuleError, and writes nothing to the
 // vault, when the policy refuses the batch or a line breaks a rule of the screen (refuse); ConflictError, and writes
 // nothing, when a note changed after it was read or, for a create, exists; LockError when the lock stays held for `wait`
 // ms; an error, and writes nothing, when the vault's people folder is a symbolic link or a journal left behind cannot be
-// completed; an error that names the note when its commit, its git index entry or its audit line failed, after its
-// events. A dry run runs the checks of the policy, the lines and the notes without the lock and returns the steps'
+// completed; an error that names the note when its commit or its audit line failed, after its events. A dry run runs the checks of the policy, the lines and the notes without the lock and returns the steps'
 // lines. It checks no write access (lock, audit log, a read-only note) and writes no note, folder, journal, audit line,
 // commit or event; a batch the policy or the screen refuses throws its RuleError without them.
 async function batch(
@@ -871,14 +869,16 @@ async function batch(
     const log = openAudit(home);
     try {
       recover(home, root, log);
-      const bases = list.map((step) => (step.keep ? { uncommitted: step.keep } : prepare(root, step.path, step.before)));
-      const kept = bases.find((base): base is { uncommitted: Uncommitted } => 'uncommitted' in base);
+      const keep = list.find((step) => step.keep)?.keep;
+      const prepared = keep ? { uncommitted: keep } : prepare(root, list.map((step) => step.path), client, op);
+      // A batch whose every note stays out of git has no commit, for the first note's reason.
+      const kept = 'uncommitted' in prepared ? prepared : prepared.kept.length === 0 ? { uncommitted: prepared.left! } : undefined;
       const at = new Date().toISOString();
       const record = recordOf(op, at, client, list);
       const writtenBy = (steps: Step[]) => (withIds(op) ? {} :
         { written: isMulti(op) || op === 'forget' ? steps.filter((step) => !step.gone).map((step): Written =>
           ({ hash: writtenOf(step), ids: step.added.map((entry) => entry.id), ...step.counts })) : writtenOf(steps[0]) });
-      const base = kept ? { head: null, uncommitted: kept.uncommitted } : { head: (bases[0] as Base).head };
+      const base = kept ? { head: null, uncommitted: kept.uncommitted } : { head: (prepared as Base).head };
       let done = 0;
       let stopped: unknown;
       try {
@@ -923,16 +923,15 @@ async function batch(
         uncommitted = kept.uncommitted;
       } else {
         try {
-          const changes = landed.map((step, i) => ({ base: bases[i] as Base, text: step.gone ? null : step.text }));
-          sha = commit(changes, op === 'forget' ? subject(final) : `${subject(final)}${landed.map((step) => step.path).join(', ')}`);
+          // Only the notes git may hold, in the commit and in its subject: a note kept out of git stays out of both.
+          const prep = prepared as Base;
+          const paths = new Set(landed.map((step) => step.path));
+          const committed = prep.kept.filter((path) => paths.has(path));
+          if (committed.length === 0) uncommitted = prep.left;
+          else sha = commit({ ...prep, kept: committed }, op === 'forget' ? subject(final) : `${subject(final)}${committed.join(', ')}`);
         } catch (error) {
-          if (error instanceof IndexError) {
-            sha = error.sha;
-            failures.push({ error, what: 'not staged' });
-          } else {
-            uncommitted = 'commit-failed';
-            failures.push({ error: error as Error, what: 'not committed' });
-          }
+          uncommitted = 'commit-failed';
+          failures.push({ error: error as Error, what: 'not committed' });
         }
       }
       const audit: AuditRecord = { ...final, commit: sha, ...(uncommitted && { uncommitted }) };
@@ -1041,7 +1040,7 @@ export async function append(home: string, snapshot: Snapshot, additions: Additi
       const consented = consent === undefined ? now.text : withConsent(now.text, note, consent);
       const { text, added } = insert(consented, note, items);
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
-      return [{ path, before: now.text, text, added, put: () => replace(file, note, text, now.stat) }];
+      return [{ path, text, added, put: () => replace(file, note, text, now.stat) }];
     },
     (added, at) => added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: items[i].kind, note, client: options.client, at })));
 }
@@ -1089,7 +1088,7 @@ export async function addIds(home: string, snapshot: Snapshot, options: Options)
       const now = current(file, snapshot, write);
       const { text, added } = withBlockIds(now.text, note);
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
-      return [{ path, before: now.text, text, added, put: () => replace(file, note, text, now.stat) }];
+      return [{ path, text, added, put: () => replace(file, note, text, now.stat) }];
     },
     () => []);
 }
@@ -1167,7 +1166,7 @@ export async function create(home: string, vault: string, path: string, text: st
     }
     const put = () => putNew(folder, missing, file, bytes, mode, path);
     return [{
-      path: relative(root, file).split(sep).join('/'), before: undefined, text: bytes, added: [], put,
+      path: relative(root, file).split(sep).join('/'), text: bytes, added: [], put,
       ...(options.private && { keep: 'private' as const }),
     }];
   }, () => []);
@@ -1259,7 +1258,7 @@ export async function fill(home: string, snapshot: Snapshot, given: string, line
     const result = filled(consent === undefined ? now.text : withConsent(now.text, note, consent), note, heading, block);
     line = result.line;
     const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
-    return [{ path, before: now.text, text: result.text, added: [], put: () => replace(file, note, result.text, now.stat) }];
+    return [{ path, text: result.text, added: [], put: () => replace(file, note, result.text, now.stat) }];
   }, () => []);
   return { line };
 }
@@ -1299,7 +1298,7 @@ export async function tick(home: string, snapshot: Snapshot, change: Tick, optio
       const changed = [...lines.slice(0, line - 1), after, ...lines.slice(line)].join('');
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
       return [{
-        path, before: now.text, text: changed, added: [{ id, line, text }],
+        path, text: changed, added: [{ id, line, text }],
         put: () => {
           redeem();
           replace(file, note, changed, now.stat);
@@ -1368,7 +1367,7 @@ export async function supersede(home: string, snapshot: Snapshot, change: Supers
       const old = { id, line: next.line <= moved ? moved + 1 : moved, text: edited };
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
       return [{
-        path, before: now.text, text: final, added: [old, next],
+        path, text: final, added: [old, next],
         put: () => {
           redeem();
           replace(file, note, final, now.stat);
@@ -1417,9 +1416,9 @@ export async function forget(home: string, vault: string, change: Forget, option
           const file = locate(vault, entry.note);
           const now = current(file, entry.snapshot, write);
           const path = relative(root, file).split(sep).join('/');
-          if (entry.text === null) return { path, before: now.text, text: '', added: [], counts, gone: true, put: () => remove(file, entry.note, now.stat) };
+          if (entry.text === null) return { path, text: '', added: [], counts, gone: true, put: () => remove(file, entry.note, now.stat) };
           const { text, added } = entry.line === undefined ? { text: entry.text, added: [] } : insert(entry.text, entry.note, [{ kind: 'log', text: entry.line }]);
-          return { path, before: now.text, text, added, counts, put: () => replace(file, entry.note, text, now.stat) };
+          return { path, text, added, counts, put: () => replace(file, entry.note, text, now.stat) };
         }
         if (entry.text === null || entry.line === undefined) throw new Error(`a forget creates only its daily note: ${entry.note}`);
         const where = locateNew(vault, entry.note);
@@ -1427,7 +1426,7 @@ export async function forget(home: string, vault: string, change: Forget, option
         if (where.missing.length === 0 && lstatSync(file, { throwIfNoEntry: false })) throw new ConflictError(`${entry.note} appeared after it was read; read it again`);
         const { text, added } = insert(entry.text, entry.note, [{ kind: 'log', text: entry.line }]);
         const path = relative(where.root, file).split(sep).join('/');
-        return { path, before: undefined, text, added, counts, put: () => putNew(where.folder, where.missing, file, text, 0o644, entry.note) };
+        return { path, text, added, counts, put: () => putNew(where.folder, where.missing, file, text, 0o644, entry.note) };
       });
       if (guard && list[0]) {
         const put = list[0].put;
@@ -1778,11 +1777,11 @@ export async function writeNotes(
       out.push(...added.map((entry) => ({ ...entry, note })));
       const bytes = text;
       if (now) {
-        list.push({ path: relative(root, file).split(sep).join('/'), before: now.text, text: bytes, added, put: () => replace(file, note, bytes, now.stat) });
+        list.push({ path: relative(root, file).split(sep).join('/'), text: bytes, added, put: () => replace(file, note, bytes, now.stat) });
       } else {
         const where = locateNew(vault, note);
         const path = relative(where.root, file).split(sep).join('/');
-        list.push({ path, before: undefined, text: bytes, added, put: () => putNew(where.folder, where.missing, file, bytes, 0o644, note) });
+        list.push({ path, text: bytes, added, put: () => putNew(where.folder, where.missing, file, bytes, 0o644, note) });
       }
     }
     if (options.guard) {
@@ -1935,14 +1934,14 @@ export async function moveFile(home: string, vault: string, move: Move, options:
       redeem?.();
       put();
     };
-    return [{ path: dest, before: undefined, text: '', added: [], put: guarded, keep: 'raw', moved: sha256(`${from}\0${dest}`) }];
+    return [{ path: dest, text: '', added: [], put: guarded, keep: 'raw', moved: sha256(`${from}\0${dest}`) }];
   }, () => []);
   return dest;
 }
 
 // Starts the git repository of the vault, which must have none, under the vault lock, with a first commit that holds
-// the notes of the snapshots as read and nothing else (git.ts first). `sb migrate vault` runs it after the user's yes,
-// with the notes it is about to give block ids, so each later commit of theirs can be reverted. A note that group or
+// the notes of the snapshots and nothing else (git.ts first). `sb init` runs it on a vault without a repository, and
+// `sb migrate vault` after the user's yes, so each later commit of an agent can be reverted. A note that group or
 // others cannot read stays out, as git stores its objects readable by others; with no note left, the first commit holds
 // none. Throws ConflictError, and starts nothing, when a note changed after it was read. It writes no note, so it has
 // no audit line, journal or event. Returns the commit.
@@ -1956,9 +1955,9 @@ export async function startRepository(
     const files = snapshots.flatMap((snapshot) => {
       if (realpathSync(snapshot.vault) !== root) throw new Error(`${snapshot.path} is not a note of ${vault}`);
       const file = locate(vault, snapshot.path);
-      const { text, stat: now } = current(file, snapshot, false);
+      const { stat: now } = current(file, snapshot, false);
       if ((now.mode & 0o044n) !== 0o044n) return [];
-      return [{ path: relative(root, file).split(sep).join('/'), text, mode: (now.mode & 0o100n) === 0n ? '100644' : '100755' }];
+      return [relative(root, file).split(sep).join('/')];
     });
     return first(root, files, (count) => `${client}: start the repository with ${count} notes`);
   } finally {

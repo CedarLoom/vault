@@ -1,5 +1,7 @@
 // The setup commands of `sb`: the config folder ($SECOND_BRAIN_HOME) names exactly one vault.
-//   sb init --vault <path> [--offline]   writes the config once, then creates the vault; --offline also sets offline
+//   sb init --vault <path> [--git] [--offline]   writes the config once, then creates the vault and, where it has
+//                                        none, its git repository with a first commit of its notes; --git starts one
+//                                        also inside another repository; --offline also sets offline
 //   sb ensure [--online]                 creates what is missing of the configured vault and prints its path; --online
 //                                        exits 1 while offline is on
 //   sb offline on|off                    switches the web off or back on for the skills that use it
@@ -7,17 +9,20 @@
 //                                        one on; adding crm records today as its consent date unless one is set
 //   sb templates remove <id>             switches a pack off; removing crm withdraws its consent date
 // Each prints its result. Exit 0, 1 for `ensure --online` while offline is on, 2 on a bad call or an error.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { checkVaultPath, ensureVault, localDate, packs } from '@second-brain/core';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  checkVaultPath, ensureVault, gitStatus, localDate, notePaths, packs, read, type Snapshot, startRepository,
+} from '@second-brain/core';
 import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
 
-type Command = (args: string[]) => number;
+type Command = (args: string[]) => Promise<number>;
 
 // Runs the command's work, printing what it returns, or its error as `sb <name>: <message>` with exit 2.
-const command = (name: string, usage: string, work: (args: string[]) => string | number | undefined): Command => (args) => {
+const command = (name: string, usage: string, work: (args: string[]) => string | number | undefined | Promise<string | undefined>): Command => async (args) => {
   let out;
   try {
-    out = work(args);
+    out = await work(args);
   } catch (error) {
     console.error(`sb ${name}: ${(error as Error).message}`);
     return 2;
@@ -37,19 +42,46 @@ const configured = () => {
   return config;
 };
 
-const init = command('init', 'usage: sb init --vault <path> [--offline]', (args) => {
+// Starts the vault's git repository with a first commit of its notes, where it has none and git can, and says what
+// happened; a note that is no valid UTF-8 stays out and is named. Git stays optional: without it, sb writes no commits.
+async function repository(vault: string, nested: boolean) {
+  if (existsSync(join(vault, '.git'))) return 'git: the vault keeps its repository';
+  const status = gitStatus(vault, nested);
+  if (!status.ok) return `${status.reason}; the vault gets no commits until it has a repository${status.reason.startsWith('git: inside') ? ' (sb init --git)' : ''}`;
+  const snapshots: Snapshot[] = [];
+  const skipped: string[] = [];
+  for (const path of notePaths(vault)) {
+    try {
+      snapshots.push(read(vault, path));
+    } catch (error) {
+      skipped.push(`${path} (${(error as Error).message})`);
+    }
+  }
+  let sha;
+  try {
+    sha = await startRepository(configHome(), vault, snapshots, { client: 'sb' });
+  } catch (error) {
+    return `git: no repository started: ${(error as Error).message}`;
+  }
+  return `git: started the repository at ${sha}${skipped.length > 0 ? `, without the notes it could not read: ${skipped.join(', ')}` : ''}`;
+}
+
+const init = command('init', 'usage: sb init --vault <path> [--git] [--offline]', async (args) => {
   const [flag, raw, ...rest] = args;
-  const offline = rest.length === 1 && rest[0] === '--offline';
-  if (flag !== '--vault' || raw === undefined || (rest.length > 0 && !offline)) return undefined;
+  const offline = rest.includes('--offline');
+  const nested = rest.includes('--git');
+  if (flag !== '--vault' || raw === undefined || new Set(rest).size !== rest.length || rest.some((arg) => arg !== '--offline' && arg !== '--git')) return undefined;
   const vault = checkVaultPath(raw);
   const config = loadConfig();
   if (config !== null && config.vault !== vault) {
     throw new Error(`${configFile()} already names the vault ${config.vault}; set SECOND_BRAIN_HOME to another folder for a second brain`);
   }
-  // The vault first: a vault that cannot be created leaves no config behind that names it.
+  // The vault and its repository first: a vault that cannot be created leaves no config behind that names it.
   ensureVault(vault, configFile(), true);
+  mkdirSync(configHome(), { recursive: true });
+  // On stderr: stdout stays the vault path.
+  console.error(await repository(vault, nested));
   if (config === null) {
-    mkdirSync(configHome(), { recursive: true });
     // offline in the same write, so no failed second write leaves the web on.
     writeFileSync(configFile(), configJson({ vault, thresholds: {}, templates: [], ...(offline && { offline: true }) }), { flag: 'wx' });
   } else if (offline) {

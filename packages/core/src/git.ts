@@ -1,27 +1,21 @@
-// The batch commit of the write gateway: commits the text it wrote to its notes, and the removal of the notes a forget
-// deleted, and nothing else, into the vault's own git repository. It never changes another path of the user's index, and creates a repository only by `first`, which
-// `sb migrate vault` runs after the user's yes.
-import { spawnSync } from 'node:child_process';
-import {
-  closeSync, existsSync, fstatSync, futimesSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+// The batch commit of the write gateway, into the vault's own git repository. Before a batch writes, the user's own
+// state of each note it writes is committed, where it differs from HEAD; after the writes, the batch's change is a
+// commit of its own. So `git revert` of the agent's commit undoes exactly its change. Each commit holds only the
+// batch's notes and leaves the rest of the user's index as it was. A repository is started by `first`, which `sb init`
+// and `sb migrate vault` run.
+import { type SpawnSyncOptionsWithStringEncoding, spawnSync } from 'node:child_process';
+import { existsSync, lstatSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-// Why a batch has no commit; `raw` for a move of an inbox file, as raw material stays out of git.
-export const uncommittedReasons = ['no-repository', 'no-commit', 'detached-head', 'note-not-clean', 'commit-failed', 'private', 'raw'] as const;
+// Why a batch, or a note of it, has no commit; `raw` for a move of an inbox file, as raw material stays out of git.
+export const uncommittedReasons = [
+  'no-repository', 'no-identity', 'detached-head', 'repository-busy', 'ignored', 'private', 'case-variant',
+  'nested-repository', 'skip-worktree', 'commit-failed', 'raw',
+] as const;
 export type Uncommitted = (typeof uncommittedReasons)[number];
-// The branch moved to `sha`, but the user's index kept the note before the batch, so it stages the batch's removal.
-export class IndexError extends Error {
-  name = 'IndexError';
-  sha: string;
-  constructor(message: string, sha: string, options?: ErrorOptions) {
-    super(message, options);
-    this.sha = sha;
-  }
-}
-// A note that can take the batch's commit: the branch head and the note's mode and blob in it, or for a new note no blob.
-export type Base = { root: string; path: string; head: string; mode: string; blob: string | null };
+// The batch's commit to come: the head after the user's edits were committed, the paths the commits hold, and why the
+// first left-out path stays out.
+export type Base = { root: string; head: string; kept: string[]; left?: Uncommitted };
 
 // Variables that point git at another repository, index or object store, as `git rev-parse --local-env-vars` lists
 // them. A caller such as a git hook sets them; the vault's repository must not depend on them.
@@ -31,14 +25,18 @@ const local = [
   'GIT_REPLACE_REF_BASE', 'GIT_PREFIX', 'GIT_SHALLOW_FILE', 'GIT_COMMON_DIR',
 ];
 
+// The environment without them.
+function scrubbed() {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' };
+  for (const name of local) delete env[name];
+  return env;
+}
+
 // Runs git in the vault `root`, never in a repository above it, and returns its exit status and output. Paths are
 // literal pathspecs, except for a command that takes no pathspec magic (`literal: false`), such as check-ignore, which
 // reads its paths as names.
-function run(root: string, args: string[], { input, index, literal = true }: { input?: string; index?: string; literal?: boolean } = {}) {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const name of local) delete env[name];
-  Object.assign(env, { GIT_CEILING_DIRECTORIES: dirname(root), GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
-  if (index) env.GIT_INDEX_FILE = index;
+function run(root: string, args: string[], { input, literal = true }: { input?: string; literal?: boolean } = {}) {
+  const env = { ...scrubbed(), GIT_CEILING_DIRECTORIES: dirname(root) };
   const result = spawnSync('git', [...(literal ? ['--literal-pathspecs'] : []), '-C', root, ...args], {
     env, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -48,72 +46,142 @@ function run(root: string, args: string[], { input, index, literal = true }: { i
 
 function git(root: string, args: string[], options?: Parameters<typeof run>[2]) {
   const result = run(root, args, options);
-  if (result.status !== 0) throw new Error(`git ${args[0]} failed in ${root}: ${result.stderr.trim()}`);
+  const name = args.find((arg, i) => !arg.startsWith('-') && args[i - 1] !== '-c');
+  if (result.status !== 0) throw new Error(`git ${name} failed in ${root}: ${result.stderr.trim()}`);
   return result.stdout.trim();
 }
 
-// The base of the note's commit, or why the batch gets none. `root` is the vault's real path, `path` the note's path
-// in it and `text` the note as the gateway read it, or undefined for a note the batch creates. A note with changes that
-// are not in HEAD, staged or not, gets no commit: the commit would carry them. So does a note that HEAD holds under
-// another case or in a submodule. A new note gets one only where HEAD and the index hold nothing at its path and no
-// ignore rule matches it: a commit would carry a file the user keeps out of the repository.
-export function prepare(root: string, path: string, text: string | undefined): Base | { uncommitted: Uncommitted } {
-  if (!existsSync(join(root, '.git'))) return { uncommitted: 'no-repository' };
-  if (run(root, ['symbolic-ref', '-q', 'HEAD']).status !== 0) return { uncommitted: 'detached-head' };
-  const resolved = run(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
-  if (resolved.status === 1) return { uncommitted: 'no-commit' };
-  if (resolved.status !== 0) throw new Error(`git rev-parse failed in ${root}: ${resolved.stderr.trim()}`);
-  const head = resolved.stdout.trim();
-  // Nothing staged and nothing untracked or ignored at the note's path.
-  if (git(root, ['status', '--porcelain=v1', '-z', '--ignored', '--untracked-files=all', '--', path]) !== '') {
-    return { uncommitted: 'note-not-clean' };
-  }
-  const listed = run(root, ['ls-tree', '-z', head, '--', path]).stdout;
-  if (text === undefined) {
-    const ignored = run(root, ['check-ignore', '-q', '--no-index', '--', path], { literal: false });
-    if (ignored.status === 0) return { uncommitted: 'note-not-clean' };
-    if (ignored.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${ignored.stderr.trim()}`);
-    if (listed !== '' || git(root, ['ls-files', '-z', '--', path]) !== '') return { uncommitted: 'note-not-clean' };
-    return { root, path, head, mode: '100644', blob: null };
-  }
-  const entry = /^(100644|100755) blob ([0-9a-f]+)\t([^\0]*)\0$/.exec(listed);
-  // The text read, not the working tree as status sees it: status skips a note marked assume-unchanged or
-  // skip-worktree. Git on macOS lists a name with decomposed accents composed, so names compare in NFC.
-  if (!entry || entry[3].normalize('NFC') !== path.normalize('NFC') || git(root, ['hash-object', `--path=${path}`, '--stdin'], { input: text }) !== entry[2]) {
-    return { uncommitted: 'note-not-clean' };
-  }
-  return { root, path, head, mode: entry[1], blob: entry[2] };
+// A commit of `paths` only, or, for `undefined`, of the index: no hook of the vault runs and nothing is signed, as a
+// hook could rewrite the subject the recovery looks for or stop a commit after its notes landed, and the subject stays
+// as written. Paths go as arguments, which git on macOS composes as it composes the names it stores.
+function commitOnly(root: string, message: string, paths: string[] | undefined, allowEmpty = false) {
+  git(root, [
+    '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', 'commit', ...(paths ? ['--only'] : []),
+    '--cleanup=verbatim', '-q', ...(allowEmpty ? ['--allow-empty'] : []), '-m', message, '--', ...(paths ?? []),
+  ]);
 }
 
-// Starts a repository in the vault `root`, which must have none, and commits `files`, each a note's path and text as
-// read, as its first commit: the commit holds those paths and nothing else, and the index stages them as committed.
-// A file an ignore rule of the vault matches stays out; with no file left the commit holds none, so the branch never
-// stays without a commit. `message` gives the commit message for the count of files it holds. Git's identity is
-// checked before the repository starts, so a commit that cannot be made starts none. Returns the commit.
-export function first(root: string, files: { path: string; text: string; mode: string }[], message: (count: number) => string) {
+// Stages the working-tree state of `paths`, removals included, a thousand at a time, within the argument limit, with
+// no hook of the vault.
+function add(root: string, paths: string[]) {
+  for (let i = 0; i < paths.length; i += 1000) git(root, ['-c', 'core.hooksPath=/dev/null', 'add', '-A', '--', ...paths.slice(i, i + 1000)]);
+}
+
+// The NUL-separated entries of a git listing.
+const entries = (out: string) => out.split('\0').filter((entry) => entry !== '');
+const nfc = (path: string) => path.normalize('NFC');
+
+// Why the batch gets no commit at all, or undefined: no repository, no identity to commit with, a merge, rebase or
+// other operation in progress, whose state a commit would change (a stopped rebase also detaches HEAD), or a detached
+// HEAD, whose commits vanish on the next checkout.
+function stateOf(root: string): Uncommitted | undefined {
+  if (!existsSync(join(root, '.git'))) return 'no-repository';
+  if (['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT'].some((ident) => run(root, ['var', ident]).status !== 0)) return 'no-identity';
+  const busy = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
+    .some((name) => existsSync(resolve(root, git(root, ['rev-parse', '--git-path', name]))));
+  if (busy || git(root, ['ls-files', '-u', '-z']) !== '') return 'repository-busy';
+  if (run(root, ['symbolic-ref', '-q', 'HEAD']).status !== 0) return 'detached-head';
+  return undefined;
+}
+
+// Why the note at `path` stays out of the commits, or undefined. `index` maps the index's paths to their mode and tag,
+// `head` holds HEAD's paths, both in NFC.
+function leftOut(root: string, path: string, index: Map<string, { mode: string; tag: string }>, head: Set<string>): Uncommitted | undefined {
+  const ignored = run(root, ['check-ignore', '-q', '--no-index', '--', path], { literal: false });
+  if (ignored.status === 0) return 'ignored';
+  if (ignored.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${ignored.stderr.trim()}`);
+  const file = lstatSync(join(root, path), { throwIfNoEntry: false });
+  // Git stores its objects readable by others.
+  if (file && (file.mode & 0o044) !== 0o044) return 'private';
+  const name = nfc(path);
+  const folded = name.toLowerCase();
+  const variant = (paths: Iterable<string>) => [...paths].some((other) => other !== name && other.toLowerCase() === folded);
+  if (variant(index.keys()) || variant(head)) return 'case-variant';
+  const parts = path.split('/');
+  for (let i = 1; i < parts.length; i++) {
+    const folder = parts.slice(0, i).join('/');
+    if (existsSync(join(root, folder, '.git')) || index.get(nfc(folder))?.mode === '160000') return 'nested-repository';
+  }
+  const tag = index.get(name)?.tag;
+  if (tag !== undefined && (tag === 'S' || tag !== tag.toUpperCase())) return 'skip-worktree';
+  return undefined;
+}
+
+// Prepares the commits of a batch that writes `paths` of the vault `root`, its real path, or says why it gets none.
+// Every check runs before git writes anything. The user's own state of each kept path that differs from HEAD (a
+// change, an untracked file, a removal) is then committed as `<client>: the user's edits to <paths>, before <op>`, so
+// the batch's own commit holds only its change; a forget makes no such commit, so the text it removes never enters
+// the history in the batch that removes it. A branch without a commit first gets an empty one. Throws when such a
+// commit fails: the batch then writes nothing. These commits stay when the batch's own write then fails: they hold
+// only the user's state. Agent lines an earlier batch left without a commit, such as during a merge, go into the next
+// user's-edits commit, so a revert of an agent commit never takes them back.
+export function prepare(root: string, paths: string[], client: string, op: string): Base | { uncommitted: Uncommitted } {
+  const state = stateOf(root);
+  if (state) return { uncommitted: state };
+  const born = run(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
+  if (born.status !== 0 && born.status !== 1) throw new Error(`git rev-parse failed in ${root}: ${born.stderr.trim()}`);
+  const index = new Map<string, { mode: string; tag: string }>();
+  for (const entry of entries(git(root, ['ls-files', '-s', '-z']))) {
+    const [, mode, path] = /^(\d+) [0-9a-f]+ \d\t(.*)$/s.exec(entry)!;
+    index.set(nfc(path), { mode, tag: 'H' });
+  }
+  for (const entry of entries(git(root, ['ls-files', '-v', '-z']))) {
+    const known = index.get(nfc(entry.slice(2)));
+    if (known) known.tag = entry[0];
+  }
+  const head = new Set(born.status === 0 ? entries(git(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD'])).map(nfc) : []);
+  const kept: string[] = [];
+  let left: Uncommitted | undefined;
+  for (const path of paths) {
+    const reason = leftOut(root, path, index, head);
+    if (reason) left ??= reason;
+    else kept.push(path);
+  }
+  // shortcut: a batch's paths go to status, diff and commit in one argument list; batches write tens of notes, so
+  // chunk them when one grows near the argument limit.
+  if (kept.length === 0) return { root, head: '', kept, ...(left && { left }) };
+  if (born.status === 1) commitOnly(root, `${client}: start the history`, [], true);
+  if (op !== 'forget') {
+    const changed = entries(git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...kept]))
+      .length > 0;
+    if (changed) {
+      add(root, kept.filter((path) => existsSync(join(root, path)) || index.has(nfc(path))));
+      // A path only the index held is gone with the add; HEAD's and the working tree's remain.
+      const mine = kept.filter((path) => existsSync(join(root, path)) || head.has(nfc(path)));
+      const edited = mine.length > 0 ? entries(git(root, ['diff', '--cached', '--name-only', '-z', 'HEAD', '--', ...mine])) : [];
+      if (edited.length > 0) commitOnly(root, `${client}: the user's edits to ${edited.join(', ')}, before ${op}`, mine);
+    }
+  }
+  return { root, head: git(root, ['rev-parse', 'HEAD']), kept, ...(left && { left }) };
+}
+
+// Commits the working-tree state of the batch's kept paths with `message`, and returns the commit. Known limit: a
+// user edit that lands between the batch's write and this commit goes into the commit, and a revert takes it back.
+export function commit({ root, kept }: Base, message: string) {
+  add(root, kept.filter((path) => existsSync(join(root, path)) || run(root, ['ls-files', '--error-unmatch', '--', path]).status === 0));
+  const tracked = (path: string) => run(root, ['cat-file', '-e', `HEAD:${path}`], { literal: false }).status === 0;
+  commitOnly(root, message, kept.filter((path) => existsSync(join(root, path)) || tracked(path)), true);
+  return git(root, ['rev-parse', 'HEAD']);
+}
+
+// Starts a repository in the vault `root`, which must have none, and commits `paths` as its first commit: the commit
+// holds those notes as they are on disk and nothing else. A file an ignore rule of the vault matches stays out; with
+// no file left the commit holds none, so the branch never stays without a commit. `message` gives the commit message
+// for the count of files it holds. Git's identity is checked before the repository starts, so a commit that cannot be
+// made starts none. Returns the commit.
+export function first(root: string, paths: string[], message: (count: number) => string) {
   if (existsSync(join(root, '.git'))) throw new Error(`${root} already has a git repository`);
   for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) git(root, ['var', ident]);
   git(root, ['init', '-q']);
-  const kept = files.filter(({ path }) => {
+  const kept = paths.filter((path) => {
     const ignored = run(root, ['check-ignore', '-q', '--no-index', '--', path], { literal: false });
     if (ignored.status !== 0 && ignored.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${ignored.stderr.trim()}`);
     return ignored.status === 1;
   });
-  const entries = kept.map(({ path, text, mode }) =>
-    `${mode},${git(root, ['hash-object', '-w', `--path=${path}`, '--stdin'], { input: text })},${path}`);
-  const dir = mkdtempSync(join(tmpdir(), 'sb-index-'));
-  let sha;
-  try {
-    const index = join(dir, 'index');
-    for (const entry of entries) git(root, ['update-index', '--add', '--cacheinfo', entry], { index });
-    sha = git(root, ['commit-tree', git(root, ['write-tree'], { index }), '-F', '-'], { input: message(kept.length) });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  // The empty old value: the branch must still have no commit.
-  git(root, ['update-ref', '-m', message(kept.length), 'HEAD', sha, '']);
-  for (const entry of entries) git(root, ['update-index', '--add', '--cacheinfo', entry]);
-  return sha;
+  add(root, kept);
+  // The new index holds only the kept notes.
+  commitOnly(root, message(kept.length), undefined, true);
+  return git(root, ['rev-parse', 'HEAD']);
 }
 
 // The commit after `head` on the current branch whose subject starts with `subject`, or undefined when there is none.
@@ -126,79 +194,23 @@ export function findCommit(root: string, head: string, subject: string) {
   return undefined;
 }
 
-// Commits each change's text as the note of its base, or its removal for a text of null (a forget's deleted note), all
-// on top of one head, and returns the commit. The tree is the
-// head's with only those notes changed, built in a temporary index, so the user's staged changes stay staged. The
-// user's index then takes the notes as committed, so the next commit keeps the batch's lines. As git does, the new index
-// is written to the index's lock file and renamed over the index; the lock holds off every other git command from the
-// staging to the branch move. The branch moves only if it still points at the head and the index still stages each
-// note as in the head; else the lock goes and the index stays as it was.
-export function commit(changes: { base: Base; text: string | null }[], message: string) {
-  const { root, head } = changes[0].base;
-  if (changes.some(({ base }) => base.root !== root || base.head !== head)) throw new Error('the notes of one commit have one head');
-  const entries = changes.map(({ base: { path, mode, blob: before }, text }) =>
-    ({ path, mode, before, blob: text === null ? null : git(root, ['hash-object', '-w', `--path=${path}`, '--stdin'], { input: text }) }));
-  // The entry of a note in the index: its blob, or its removal.
-  const stage = (path: string, mode: string, blob: string | null, index: string) => git(root,
-    blob === null ? ['update-index', '--force-remove', '--', path] : ['update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], { index });
-  const dir = mkdtempSync(join(tmpdir(), 'sb-index-'));
-  let sha;
-  try {
-    const index = join(dir, 'index');
-    git(root, ['read-tree', head], { index });
-    for (const { path, mode, blob } of entries) stage(path, mode, blob, index);
-    const tree = git(root, ['write-tree'], { index });
-    sha = git(root, ['commit-tree', tree, '-p', head, '-F', '-'], { input: message });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  const index = resolve(root, git(root, ['rev-parse', '--git-path', 'index']));
-  const lock = `${index}.lock`;
-  let fd;
-  try {
-    fd = openSync(lock, 'wx', 0o666);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`the git index is locked: ${lock} exists`);
-    throw error;
-  }
-  try {
-    try {
-      // The bytes and the time of one open index.
-      const source = openSync(index, 'r');
-      try {
-        const { atimeMs, mtimeMs } = fstatSync(source);
-        writeFileSync(fd, readFileSync(source));
-        // The index's time, rounded down: git reads again each file that changed in or after that second (racy git).
-        // The copy's own time would hide a staged file that the user changed again in the second it was staged.
-        futimesSync(fd, Math.floor(atimeMs / 1000), Math.floor(mtimeMs / 1000));
-      } finally {
-        closeSync(source);
-      }
-    } finally {
-      closeSync(fd);
+// Whether `sb init` can start a repository in `folder`, or why not: git runs, the folder lies in no repository, found
+// without the ceiling, unless `nested` (the user said yes to one there), and git has an identity to commit with. On
+// macOS, /usr/bin/git without the developer tools opens an install dialog, so it is not run there.
+export function gitStatus(folder: string, nested: boolean): { ok: true } | { ok: false; reason: string } {
+  const options: SpawnSyncOptionsWithStringEncoding = { env: scrubbed(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+  if (process.platform === 'darwin') {
+    const path = spawnSync('/bin/sh', ['-c', 'command -v git'], options).stdout.trim();
+    if (path === '/usr/bin/git' && spawnSync('/usr/bin/xcode-select', ['-p'], options).status !== 0) {
+      return { ok: false, reason: 'git: not installed, run xcode-select --install' };
     }
-    // A user may have staged a note since `prepare`: their entry stays, and the batch gets no commit. A new note has
-    // no entry to keep.
-    for (const { path, mode, before } of entries) {
-      const listed = run(root, ['ls-files', '-s', '-z', '--', path], { index: lock }).stdout;
-      const staged = /^(\d+) ([0-9a-f]+) 0\t([^\0]*)\0$/.exec(listed);
-      if (before === null ? listed !== '' :
-        !staged || staged[1] !== mode || staged[2] !== before || staged[3].normalize('NFC') !== path.normalize('NFC')) {
-        throw new Error(`${path} was staged while the batch was written`);
-      }
-    }
-    for (const { path, mode, blob } of entries) stage(path, mode, blob, lock);
-    git(root, ['update-ref', '-m', message, 'HEAD', sha, head]);
-  } catch (error) {
-    rmSync(lock, { force: true });
-    throw error;
   }
-  try {
-    renameSync(lock, index);
-  } catch (error) {
-    rmSync(lock, { force: true });
-    throw new IndexError(`${sha} holds the batch, but the git index kept ${entries.map(({ path }) => path).join(', ')} without it: ${(error as Error).message}`,
-      sha, { cause: error });
+  const probe = spawnSync('git', ['--version'], options);
+  if (probe.error || probe.status !== 0) return { ok: false, reason: 'git: not installed' };
+  const top = spawnSync('git', ['-C', folder, 'rev-parse', '--show-toplevel'], options);
+  if (top.status === 0 && !nested) return { ok: false, reason: `git: inside the repository ${top.stdout.trim()}` };
+  if (['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT'].some((ident) => run(folder, ['var', ident]).status !== 0)) {
+    return { ok: false, reason: 'git: no identity, set user.name and user.email' };
   }
-  return sha;
+  return { ok: true };
 }

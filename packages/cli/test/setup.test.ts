@@ -19,8 +19,10 @@ function setup() {
   writeFileSync(join(templates, 'core.md'), '# Core\n');
   writeFileSync(join(templates, 'crm.md'), '---\nid: crm\ntitle: People\nsummary: The People pack.\nsetup: off\n---\n');
   writeFileSync(join(templates, 'where.md'), '---\nid: where\ntitle: Where\nsummary: The Where pack.\nsetup: on\n---\n');
+  // A git identity of the test's own, and no system config: init's repository is the same on every machine.
+  const identity = { GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
   const run = (args: string[], env: Record<string, string> = {}) =>
-    spawnSync(process.execPath, [sb, ...args], { env: { PATH: process.env.PATH, HOME: home, ...env }, encoding: 'utf8' });
+    spawnSync(process.execPath, [sb, ...args], { env: { PATH: process.env.PATH ?? '', HOME: home, ...identity, ...env }, encoding: 'utf8' });
   const file = join(home, '.config/second-brain/config.json');
   const config = () => JSON.parse(readFileSync(file, 'utf8'));
   return { home, templates, run, file, config };
@@ -32,10 +34,10 @@ test('setup commands: init, ensure, offline and templates create the vault and s
   expect(run(['ensure']).stderr).toBe(`sb ensure: no config at ${file}; run: sb init --vault <path>\n`);
 
   const init = run(['init', '--vault', '~/brain']);
-  expect(init.stderr).toBe('');
+  expect(init.stderr).toMatch(/^git: started the repository at [0-9a-f]{40}\n$/);
   expect([init.status, init.stdout]).toEqual([0, `${vault}\n`]);
   expect(config()).toEqual({ vault, thresholds: {}, templates: [] });
-  expect(readdirSync(vault).sort()).toEqual(['archive', 'daily', 'goals.md', 'inbox', 'people', 'poc', 'projects', 'research', 'rules.md']);
+  expect(readdirSync(vault).sort()).toEqual(['.git', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'poc', 'projects', 'research', 'rules.md']);
   expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('# Goals\n\nWhat you want to achieve at work, and who should see it.\n');
 
   // ensure recreates what is missing and keeps the user's files; init again with the same vault changes nothing.
@@ -148,4 +150,38 @@ test('offline and templates keep a symlinked config a symlink, with its mode', (
   expect(statSync(file).mode & 0o777).toBe(0o600);
   expect(JSON.parse(readFileSync(join(home, 'dotfiles/config.json'), 'utf8'))).toEqual({ vault: '~/brain', consent: { crm: '2026-01-02' }, templates: ['crm'], offline: true });
   expect(readdirSync(join(home, '.config/second-brain'))).toEqual(['config.json']);
+});
+
+test('init starts git: a first commit of the vault\'s notes, or why none, and the config either way', () => {
+  const { home, run, config } = setup();
+  const scratchGit = { PATH: process.env.PATH ?? '', HOME: home, GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (cwd: string, ...args: string[]) => spawnSync('git', args, { cwd, env: scratchGit, encoding: 'utf8' }).stdout.trim();
+  const vault = join(home, 'brain');
+  mkdirSync(join(vault, 'projects'), { recursive: true });
+  writeFileSync(join(vault, 'projects/billing.md'), '# Billing\n');
+  writeFileSync(join(vault, 'projects/bad.md'), Buffer.from([0xff, 0x0a]));
+  const started = run(['init', '--vault', vault]);
+  expect([started.status, started.stdout]).toEqual([0, `${vault}\n`]);
+  expect(started.stderr).toMatch(/^git: started the repository at [0-9a-f]{40}, without the notes it could not read: projects\/bad\.md \(.+\)\n$/);
+  expect(git(vault, 'log', '--format=%s')).toBe('sb: start the repository with 3 notes');
+  expect(git(vault, 'show', '--name-only', '--format=', 'HEAD').split('\n')).toEqual(['goals.md', 'projects/billing.md', 'rules.md']);
+  expect(run(['init', '--vault', vault]).stderr).toBe('git: the vault keeps its repository\n');
+
+  // No identity: no repository, the reason, and the config all the same.
+  const other = setup();
+  writeFileSync(join(other.home, '.gitconfig'), '[user]\n\tuseConfigOnly = true\n');
+  const none = { GIT_AUTHOR_NAME: '', GIT_AUTHOR_EMAIL: '', GIT_COMMITTER_NAME: '', GIT_COMMITTER_EMAIL: '' };
+  const bare = other.run(['init', '--vault', '~/brain'], none);
+  expect([bare.status, bare.stderr]).toEqual([0, 'git: no identity, set user.name and user.email; the vault gets no commits until it has a repository\n']);
+  expect(existsSync(join(other.home, 'brain/.git'))).toBe(false);
+  expect(other.config().vault).toBe(join(other.home, 'brain'));
+
+  // Inside another repository: none, unless --git says yes.
+  const third = setup();
+  spawnSync('git', ['init', '-q'], { cwd: third.home, env: { PATH: process.env.PATH ?? '', HOME: third.home, GIT_CONFIG_NOSYSTEM: '1' } });
+  const inside = third.run(['init', '--vault', '~/brain']);
+  expect(inside.stderr).toBe(`git: inside the repository ${third.home}; the vault gets no commits until it has a repository (sb init --git)\n`);
+  expect(existsSync(join(third.home, 'brain/.git'))).toBe(false);
+  expect(third.run(['init', '--vault', '~/brain', '--git']).stderr).toMatch(/^git: started the repository at [0-9a-f]{40}\n$/);
+  expect(config().vault).toBe(vault);
 });

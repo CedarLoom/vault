@@ -7,6 +7,7 @@ import {
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { type NoteWrite, writeNotes } from '../src/gateway.ts';
 import { type Addition, append, previewSupersede, previewTick, read, supersedeDecision, tickTask, type VaultEvent } from '../src/index.ts';
 
 // A test sets `fault.writeSync` or `fault.renameSync` to stand in for the gateway's, `real` being node's, and
@@ -115,23 +116,53 @@ test('a note whose name has decomposed accents gets its commit', async () => {
   expect(git(vault, 'status', '--porcelain')).toBe('');
 });
 
-test('the commit runs inside the lock and holds only batch files; staged changes stay staged', async () => {
+const added = (id: string) => `${plain}- 2026-12-12 Sent the invoices (source: chat) ^${id}\n`;
+const subjects = () => git(vault, 'log', '--format=%s').trim().split('\n');
+
+test('commits a dirty note: the user\'s edits, then the agent\'s line, and a revert takes back only the agent\'s', async () => {
+  const start = repository();
+  writeFileSync(note, `${plain}- user line\n`);
+  const { id } = await write();
+  expect(subjects()).toEqual([`cli: add ${id} to projects/billing.md`, 'cli: the user\'s edits to projects/billing.md, before append', 'start']);
+  expect(git(vault, 'diff', start, 'HEAD^', '--', path)).toContain('\n+- user line\n');
+  expect(git(vault, 'show', '--format=', 'HEAD', '--', path).split('\n').filter((line) => /^[+-]/.test(line) && !/^(\+\+\+|---) /.test(line)))
+    .toEqual([`+- 2026-12-12 Sent the invoices (source: chat) ^${id}`]);
+  expect(JSON.parse(auditLines()[0])).toMatchObject({ ids: [id], commit: git(vault, 'rev-parse', 'HEAD').trim() });
+  git(vault, 'revert', '--no-edit', 'HEAD');
+  expect(readFileSync(note, 'utf8')).toBe(`${plain}- user line\n`);
+});
+
+test('commits an untracked note as the user wrote it first, so a revert keeps the file', async () => {
+  repository();
+  git(vault, 'rm', '-q', '--cached', path);
+  git(vault, 'commit', '-q', '-m', 'untrack');
+  const { id } = await write();
+  expect(git(vault, 'show', 'HEAD^:projects/billing.md')).toBe(plain);
+  expect(git(vault, 'show', 'HEAD:projects/billing.md')).toBe(added(id));
+  git(vault, 'revert', '--no-edit', 'HEAD');
+  expect(readFileSync(note, 'utf8')).toBe(plain);
+});
+
+test('a staged edit of the note goes into the user\'s commit with its unstaged edit', async () => {
+  repository();
+  writeFileSync(note, `${plain}- staged line\n`);
+  git(vault, 'add', path);
+  writeFileSync(note, `${plain}- staged line\n- unstaged line\n`);
+  await write();
+  expect(git(vault, 'show', 'HEAD^:projects/billing.md')).toBe(`${plain}- staged line\n- unstaged line\n`);
+  expect(git(vault, 'status', '--porcelain')).toBe('');
+});
+
+test('the commits hold only the batch\'s note; staged and untracked files elsewhere stay as they were', async () => {
   const start = repository();
   writeFileSync(join(vault, 'other.md'), 'other, staged\n');
   git(vault, 'add', 'other.md');
   writeFileSync(join(vault, 'other.md'), 'other, staged and edited\n');
   writeFileSync(join(vault, 'new.md'), 'new\n');
-  // Records whether the vault lock exists when the branch moves.
-  const hook = join(vault, '.git', 'hooks', 'reference-transaction');
-  const seen = join(dir, 'seen');
-  writeFileSync(hook, `#!/bin/sh\n[ "$1" = prepared ] || exit 0\nif [ -e ${JSON.stringify(join(home, 'vault.lock'))} ]; ` +
-    `then echo locked; else echo unlocked; fi >> ${JSON.stringify(seen)}\n`);
-  chmodSync(hook, 0o755);
   const status = git(vault, 'status', '--porcelain');
   const staged = git(vault, 'diff', '--cached');
   expect(status).toBe('MM other.md\n?? new.md\n');
   await write();
-  expect(readFileSync(seen, 'utf8')).toBe('locked\n');
   expect(git(vault, 'rev-parse', 'HEAD^').trim()).toBe(start);
   expect(git(vault, 'show', '--name-only', '--format=', 'HEAD')).toBe('projects/billing.md\n');
   expect(git(vault, 'status', '--porcelain')).toBe(status);
@@ -139,31 +170,135 @@ test('the commit runs inside the lock and holds only batch files; staged changes
   expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('other, staged and edited\n');
 });
 
-test.each<[string, () => void, string, string]>([
-  ['an unstaged edit', () => writeFileSync(note, `${plain}- user line\n`), 'note-not-clean', ' M'],
-  ...['--assume-unchanged', '--skip-worktree'].map((flag): [string, () => void, string, string] => [`an edit under ${flag}`, () => {
+test.each<[string, () => void, string]>([
+  ...['--assume-unchanged', '--skip-worktree'].map((flag): [string, () => void, string] => [`a note under ${flag}`, () => {
     git(vault, 'update-index', flag, path);
-    writeFileSync(note, `${plain}- user line\n`);
-  }, 'note-not-clean', '']),
-  ['a staged edit', () => {
-    writeFileSync(note, `${plain}- user line\n`);
-    git(vault, 'add', path);
-  }, 'note-not-clean', 'MM'],
-  ['an untracked note', () => {
-    git(vault, 'rm', '-q', '--cached', path);
-    git(vault, 'commit', '-q', '-m', 'untrack');
-  }, 'note-not-clean', '??'],
-  ['a detached head', () => git(vault, 'checkout', '-q', '--detach'), 'detached-head', ' M'],
-])('no commit for a note with %s: the write lands and the audit line says why', async (_, change, reason, status) => {
+  }, 'skip-worktree']),
+  ['a note readable only by the user', () => chmodSync(note, 0o600), 'private'],
+  ['a note the index holds under another case', () => {
+    const blob = git(vault, 'hash-object', '-w', note).trim();
+    git(vault, 'update-index', '--add', '--cacheinfo', `100644,${blob},projects/BILLING.md`);
+  }, 'case-variant'],
+  ['a detached head', () => git(vault, 'checkout', '-q', '--detach'), 'detached-head'],
+  ['no identity', () => {
+    for (const name of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']) vi.stubEnv(name, undefined);
+    writeFileSync(join(dir, 'gitconfig'), '[user]\n\tuseConfigOnly = true\n');
+  }, 'no-identity'],
+])('commit leaves out, repository states: no commit for %s, the write lands, git changes nothing and the audit line says why', async (_, change, reason) => {
   repository();
   change();
   const head = git(vault, 'rev-parse', 'HEAD').trim();
+  const index = readFileSync(join(vault, '.git', 'index'));
   const { id, events } = await write();
-  expect(readFileSync(note, 'utf8')).toMatch(new RegExp(`\\(source: chat\\) \\^${id}\\n$`));
+  expect(readFileSync(note, 'utf8')).toBe(added(id));
   expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(head);
-  expect(git(vault, 'status', '--porcelain', '--untracked-files=all')).toBe(status && `${status} projects/billing.md\n`);
+  expect(readFileSync(join(vault, '.git', 'index'))).toEqual(index);
   expect(JSON.parse(auditLines()[0])).toMatchObject({ ids: [id], commit: null, uncommitted: reason });
   expect(events).toHaveLength(1);
+});
+
+test('repository states: no commit during a merge with a conflict, which stays unmerged', async () => {
+  repository();
+  git(vault, 'checkout', '-q', '-b', 'side');
+  writeFileSync(join(vault, 'other.md'), 'side\n');
+  git(vault, 'commit', '-q', '-am', 'side');
+  git(vault, 'checkout', '-q', 'main');
+  writeFileSync(join(vault, 'other.md'), 'main\n');
+  git(vault, 'commit', '-q', '-am', 'main');
+  expect(spawnSync('git', ['merge', '-q', 'side'], { cwd: vault }).status).toBe(1);
+  const { id } = await write();
+  expect(git(vault, 'status', '--porcelain', '--', 'other.md')).toBe('UU other.md\n');
+  expect(JSON.parse(auditLines()[0])).toMatchObject({ ids: [id], commit: null, uncommitted: 'repository-busy' });
+});
+
+test('repository states: no commit during a stopped rebase, which keeps its state', async () => {
+  repository();
+  git(vault, 'checkout', '-q', '-b', 'side');
+  writeFileSync(join(vault, 'other.md'), 'side\n');
+  git(vault, 'commit', '-q', '-am', 'side');
+  expect(spawnSync('git', ['rebase', '-q', '--exec', 'false', 'HEAD^'], { cwd: vault }).status).toBe(1);
+  const head = git(vault, 'rev-parse', 'HEAD').trim();
+  const { id } = await write();
+  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(head);
+  expect(JSON.parse(auditLines()[0])).toMatchObject({ ids: [id], commit: null, uncommitted: 'repository-busy' });
+});
+
+test('an unborn branch gets an empty start commit, then the batch\'s commits; a staged file stays staged and out', async () => {
+  git(vault, 'init', '-q', '-b', 'main');
+  writeFileSync(join(vault, 'staged.md'), 'staged\n');
+  git(vault, 'add', 'staged.md');
+  const { id } = await write();
+  expect(subjects()).toEqual([`cli: add ${id} to projects/billing.md`, 'cli: the user\'s edits to projects/billing.md, before append', 'cli: start the history']);
+  expect(git(vault, 'show', '--name-only', '--format=', 'HEAD~2')).toBe('');
+  expect(git(vault, 'show', 'HEAD:projects/billing.md')).toBe(added(id));
+  expect(git(vault, 'status', '--porcelain')).toBe('A  staged.md\n');
+});
+
+test('vault hooks: none runs, and the subject stays as written', async () => {
+  repository();
+  const seen = join(dir, 'seen');
+  for (const name of ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'post-index-change']) {
+    writeFileSync(join(vault, '.git', 'hooks', name), `#!/bin/sh\necho ${name} >> ${JSON.stringify(seen)}\n[ -n "$1" ] && echo HOOKED > "$1"\nexit 0\n`);
+    chmodSync(join(vault, '.git', 'hooks', name), 0o755);
+  }
+  const { id } = await write();
+  expect(existsSync(seen)).toBe(false);
+  expect(subjects()[0]).toBe(`cli: add ${id} to projects/billing.md`);
+});
+
+test('commit leaves out an ignored note of a batch of two: the commit and its subject hold only the other note', async () => {
+  repository();
+  writeFileSync(join(vault, '.gitignore'), 'projects/jane-doe.md\n');
+  writeFileSync(join(vault, 'projects/jane-doe.md'), plain);
+  git(vault, 'add', '.gitignore');
+  git(vault, 'commit', '-q', '-m', 'ignore');
+  const writes: NoteWrite[] = ['projects/jane-doe.md', path].map((at) => ({ note: at, kind: 'append', additions: [log] }));
+  await writeNotes(home, vault, 'plan', writes, { client: 'cli' });
+  expect(git(vault, 'show', '--name-only', '--format=%s', 'HEAD').trim().split('\n')).toEqual([expect.stringMatching(/^cli: plan .* projects\/billing\.md$/), '', path]);
+  expect(git(vault, 'log', '--format=%s')).not.toContain('jane-doe');
+  // Only the ignored note: no commit, and the reason.
+  await writeNotes(home, vault, 'plan', [{ note: 'projects/jane-doe.md', kind: 'append', additions: [{ kind: 'log', text: '- 2026-12-13 Paid (source: chat)' }] }], { client: 'cli' });
+  expect(JSON.parse(auditLines()[1])).toMatchObject({ commit: null, uncommitted: 'ignored' });
+});
+
+test('commit leaves out a note in a nested repository, and neither repository changes', async () => {
+  repository();
+  const sub = join(vault, 'sub');
+  mkdirSync(sub);
+  git(sub, 'init', '-q', '-b', 'main');
+  writeFileSync(join(sub, 'n.md'), plain);
+  git(sub, 'add', '.');
+  git(sub, 'commit', '-q', '-m', 'sub');
+  git(vault, '-c', 'advice.addEmbeddedRepo=false', 'add', 'sub');
+  git(vault, 'commit', '-q', '-m', 'add sub');
+  const head = git(vault, 'rev-parse', 'HEAD').trim();
+  const [entry] = await append(home, read(vault, 'sub/n.md'), [log], { client: 'cli' });
+  expect(readFileSync(join(sub, 'n.md'), 'utf8')).toContain(` ^${entry.id}\n`);
+  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(head);
+  expect(JSON.parse(auditLines()[0])).toMatchObject({ ids: [entry.id], commit: null, uncommitted: 'nested-repository' });
+});
+
+test('a failed commit keeps the write and its audit line and names the written ids', async () => {
+  const start = repository();
+  writeFileSync(join(vault, '.git', 'index.lock'), '');
+  const events: VaultEvent[] = [];
+  await expect(append(home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) }))
+    .rejects.toThrow(/^projects\/billing\.md: l[0-9a-z]{6} were written but not committed: git add failed in .*index\.lock/s);
+  const entry = JSON.parse(auditLines()[0]);
+  expect(entry).toMatchObject({ commit: null, uncommitted: 'commit-failed' });
+  expect(readFileSync(note, 'utf8')).toContain(` ^${entry.ids[0]}\n`);
+  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
+  expect(events.map((event) => event.id)).toEqual(entry.ids);
+});
+
+test('a failed commit of the user\'s edits writes nothing', async () => {
+  const start = repository();
+  writeFileSync(note, `${plain}- user line\n`);
+  writeFileSync(join(vault, '.git', 'index.lock'), '');
+  await expect(write()).rejects.toThrow(/git add failed in .*index\.lock/s);
+  expect(readFileSync(note, 'utf8')).toBe(`${plain}- user line\n`);
+  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
+  expect(existsSync(join(home, 'audit.pending'))).toBe(false);
 });
 
 test('no repository: the write lands, nothing runs git init and a repository above the vault stays as it was', async () => {
@@ -178,38 +313,6 @@ test('no repository: the write lands, nothing runs git init and a repository abo
   expect(git(dir, 'diff', '--cached', '--name-only')).toBe('');
   expect(JSON.parse(auditLines()[0])).toMatchObject({ ids: [id], commit: null, uncommitted: 'no-repository' });
   expect(events).toHaveLength(1);
-});
-
-test('no first commit: append lands without a commit, records no-commit and recovers its journal', async () => {
-  git(vault, 'init', '-q', '-b', 'main');
-  const { id, events } = await write();
-  expect(readFileSync(note, 'utf8')).toBe(`${plain}- 2026-12-12 Sent the invoices (source: chat) ^${id}\n`);
-  expect(spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], { cwd: vault }).status).toBe(1);
-  expect(JSON.parse(auditLines()[0])).toMatchObject({ ids: [id], commit: null, uncommitted: 'no-commit' });
-  expect(events).toHaveLength(1);
-  // A pending journal with uncommitted: no-commit from a crash is accepted and completed by the next write.
-  const pending = { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: [id], head: null, uncommitted: 'no-commit' };
-  writeFileSync(join(home, 'audit.jsonl'), '');
-  writeFileSync(join(home, 'audit.pending'), JSON.stringify({ pending }));
-  const next = await write();
-  expect(auditLines().slice(0, 2).map((line) => JSON.parse(line))).toEqual([
-    { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: [id], commit: null, uncommitted: 'no-commit' },
-    { at: next.events[0].at, client: 'cli', op: 'append', ids: [next.id], commit: null, uncommitted: 'no-commit' },
-  ]);
-  expect(existsSync(join(home, 'audit.pending'))).toBe(false);
-});
-
-test('a failed commit keeps the write and its audit line and names the written ids', async () => {
-  const start = repository();
-  writeFileSync(join(vault, '.git', 'index.lock'), '');
-  const events: VaultEvent[] = [];
-  await expect(append(home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) }))
-    .rejects.toThrow(/^projects\/billing\.md: l[0-9a-z]{6} were written but not committed: the git index is locked: .*index\.lock exists$/);
-  const entry = JSON.parse(auditLines()[0]);
-  expect(entry).toMatchObject({ commit: null, uncommitted: 'commit-failed' });
-  expect(readFileSync(note, 'utf8')).toContain(` ^${entry.ids[0]}\n`);
-  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
-  expect(events.map((event) => event.id)).toEqual(entry.ids);
 });
 
 test('audit mode: audit.jsonl in the config folder has mode 0600', async () => {
@@ -231,49 +334,6 @@ test('audit mode: an audit.jsonl readable by others becomes 0600 and keeps its l
   expect(auditLines()).toHaveLength(3);
 });
 
-test('no commit for a note in a submodule: the write lands and the audit line says why', async () => {
-  repository();
-  const sub = join(vault, 'sub');
-  mkdirSync(sub);
-  git(sub, 'init', '-q', '-b', 'main');
-  writeFileSync(join(sub, 'n.md'), plain);
-  git(sub, 'add', '.');
-  git(sub, 'commit', '-q', '-m', 'sub');
-  git(vault, '-c', 'advice.addEmbeddedRepo=false', 'add', 'sub');
-  git(vault, 'commit', '-q', '-m', 'add sub');
-  const head = git(vault, 'rev-parse', 'HEAD').trim();
-  const [added] = await append(home, read(vault, 'sub/n.md'), [log], { client: 'cli' });
-  expect(readFileSync(join(sub, 'n.md'), 'utf8')).toContain(` ^${added.id}\n`);
-  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(head);
-  expect(JSON.parse(auditLines()[0])).toMatchObject({ ids: [added.id], commit: null, uncommitted: 'note-not-clean' });
-});
-
-test('a branch that moved before the commit leaves the user\'s index as it was', async () => {
-  const start = repository();
-  const hook = join(vault, '.git', 'hooks', 'reference-transaction');
-  writeFileSync(hook, '#!/bin/sh\n[ "$1" = prepared ] && exit 1\nexit 0\n');
-  chmodSync(hook, 0o755);
-  await expect(write()).rejects.toThrow(/were written but not committed: git update-ref failed/);
-  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
-  expect(git(vault, 'status', '--porcelain')).toBe(' M projects/billing.md\n');
-  expect(JSON.parse(auditLines()[0])).toMatchObject({ commit: null, uncommitted: 'commit-failed' });
-});
-
-test('no other git command changes the user\'s index while the branch moves', async () => {
-  const start = repository();
-  // At the branch move, stages a user edit to other.md, then rejects the move.
-  const hook = join(vault, '.git', 'hooks', 'reference-transaction');
-  const seen = join(dir, 'seen');
-  writeFileSync(hook, '#!/bin/sh\n[ "$1" = prepared ] || exit 0\necho edit >> other.md\n' +
-    `if git add other.md 2>/dev/null; then echo staged; else echo held; fi >> ${JSON.stringify(seen)}\nexit 1\n`);
-  chmodSync(hook, 0o755);
-  await expect(write()).rejects.toThrow(/were written but not committed: git update-ref failed/);
-  expect(readFileSync(seen, 'utf8')).toBe('held\n');
-  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
-  expect(git(vault, 'diff', '--cached')).toBe('');
-  expect(existsSync(join(vault, '.git', 'index.lock'))).toBe(false);
-});
-
 test('a staged file edited in the second of its staging keeps its unstaged edit', async () => {
   repository();
   // Git compares only the size and the whole seconds of the mtime, as on a file system without finer times.
@@ -289,39 +349,6 @@ test('a staged file edited in the second of its staging keeps its unstaged edit'
   utimesSync(other, then, then);
   await write();
   expect(git(vault, 'status', '--porcelain', '--', 'other.md')).toBe('MM other.md\n');
-});
-
-test('an index that cannot take the batch after the branch moved: the audit line keeps the commit', async () => {
-  repository();
-  // After the branch moved, the index becomes a folder, so the new index cannot replace it.
-  const hook = join(vault, '.git', 'hooks', 'reference-transaction');
-  writeFileSync(hook, '#!/bin/sh\n[ "$1" = committed ] || exit 0\nrm .git/index && mkdir -p .git/index/x\n');
-  chmodSync(hook, 0o755);
-  const events: VaultEvent[] = [];
-  const error = await append(home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) })
-    .catch((error: Error) => error);
-  const head = git(vault, 'rev-parse', 'HEAD').trim();
-  expect((error as Error).message).toMatch(new RegExp(`^projects/billing\\.md: ${events[0].id} were written but not staged: ` +
-    `${head} holds the batch, but the git index kept projects/billing\\.md without it: `));
-  expect(JSON.parse(auditLines()[0])).toEqual({ at: events[0].at, client: 'cli', op: 'append', ids: [events[0].id], commit: head });
-  expect(existsSync(join(vault, '.git', 'index.lock'))).toBe(false);
-});
-
-test('a note staged before the git index lock keeps its staged entry, and the batch gets no commit', async () => {
-  const start = repository();
-  writeFileSync(join(dir, 'user.md'), `${plain}user\n`);
-  const staged = git(vault, 'hash-object', '-w', join(dir, 'user.md')).trim();
-  fault.openSync = (file) => {
-    if (String(file).endsWith('index.lock')) {
-      fault.openSync = undefined;
-      git(vault, 'update-index', '--cacheinfo', `100644,${staged},${path}`);
-    }
-  };
-  await expect(write()).rejects.toThrow(/were written but not committed: projects\/billing\.md was staged while the batch/);
-  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
-  expect(git(vault, 'ls-files', '-s', '--', path)).toBe(`100644 ${staged} 0\t${path}\n`);
-  expect(existsSync(join(vault, '.git', 'index.lock'))).toBe(false);
-  expect(JSON.parse(auditLines()[0])).toMatchObject({ commit: null, uncommitted: 'commit-failed' });
 });
 
 test('a listener that changes the additions still gets one event per line with its kind', async () => {

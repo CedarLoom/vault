@@ -93,12 +93,12 @@ test('create: a note that is not private gets mode 0644', async () => {
   expect(audit()[0]).toMatchObject({ op: 'create', commit: null, uncommitted: 'no-repository' });
 });
 
-test('create with no first commit: the note is written and records no-commit', async () => {
+test('create with no first commit: an empty start commit, then the create\'s commit', async () => {
   git('init', '-q', '-b', 'main');
   await create(home, vault, 'career/digests/2026-10.md', '# October\n', { client: 'cli' });
   expect(readFileSync(join(vault, 'career/digests/2026-10.md'), 'utf8')).toBe('# October\n');
-  expect(audit()[0]).toMatchObject({ op: 'create', commit: null, uncommitted: 'no-commit' });
-  expect(spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], { cwd: vault }).status).toBe(1);
+  expect(git('log', '--format=%s').trim().split('\n')).toEqual(['cli: create career/digests/2026-10.md', 'cli: start the history']);
+  expect(audit()[0]).toMatchObject({ op: 'create', commit: git('rev-parse', 'HEAD').trim() });
 });
 
 test('create: a file at the path stays byte for byte, and nothing is logged', async () => {
@@ -120,7 +120,7 @@ test('create: a folder linked outside the vault is refused and nothing is writte
 test('create: a path an ignore rule matches gets no commit and stays unstaged', async () => {
   repository({ '.gitignore': 'career/cases/*-prep.md\n' });
   await create(home, vault, 'career/cases/2026-10-prep.md', '# Prep\n', { client: 'cli' });
-  expect(audit()[0]).toMatchObject({ op: 'create', commit: null, uncommitted: 'note-not-clean' });
+  expect(audit()[0]).toMatchObject({ op: 'create', commit: null, uncommitted: 'ignored' });
   expect(git('log', '--format=%s').trim()).toBe('start');
   expect(git('ls-files', 'career').trim()).toBe('');
 });
