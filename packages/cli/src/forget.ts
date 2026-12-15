@@ -1,27 +1,24 @@
-// `sb forget <people note> [--first-name] [--edits] [--yes]`: previews the forget of the person of the note, such as
-// people/Sam Lee.md, in the configured vault (packages/core forget.ts) and prints it as JSON: the rows it deletes,
-// edits and still needs a text for, the front matter rows it removes, what it keeps, the daily line, the counts and
-// what stays outside the notes. It writes nothing. `--edits` reads from standard input the new texts of rows that
-// name others, as a JSON list of `{ "note", "line", "text" }`, `text` null to delete the row; `--first-name` takes the
-// rows that name the person only by the first name or by a name another person note shares too. The same call with
-// `--yes` forgets the person as the vault is when it runs, once no row needs a text, and prints as JSON the counts and the daily line.
+// `sb forget <people note> [--yes]`: previews the forget of the person of the note, such as people/Sam Lee.md, in the
+// configured vault (packages/core forget.ts) and prints it as JSON: the note it deletes, the rows that mention the
+// person, the other files that name them and what stays outside the notes. It writes nothing. The same call with
+// `--yes` deletes only the person note and prints the same JSON; the mentions stay for the user to remove by hand.
 // After a forget with `--yes`, even a failed one, the search index syncs when there is one, so no row of it keeps the
-// forgotten text. Exit 0 on success, 1 when the core refuses the forget, a rule or a change after it was read, 2 on a
-// bad call, such as edits that are not JSON, a failed index sync or another error.
-import { existsSync, readFileSync } from 'node:fs';
+// note's text. Exit 0 on success, 1 when the core refuses the forget or the note changed after it was read, 2 on a bad
+// call, a failed index sync or another error.
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { ConflictError, forgetPerson, localDate, previewForget, RuleError, ShapeError } from '@second-brain/core';
+import { ConflictError, forgetPerson, previewForget, ShapeError } from '@second-brain/core';
 import { sync } from '@second-brain/index';
 import { configHome, configuredVault } from './config.ts';
 
-const usage = 'usage: sb forget <people note> [--first-name] [--edits] [--yes] [< edits]';
+const usage = 'usage: sb forget <people note> [--yes]';
 const client = 'sb';
 
 async function forget(args: string[]): Promise<number> {
   let parsed;
   try {
-    parsed = parseArgs({ args, allowPositionals: true, options: { 'first-name': { type: 'boolean' }, edits: { type: 'boolean' }, yes: { type: 'boolean' } } });
+    parsed = parseArgs({ args, allowPositionals: true, options: { yes: { type: 'boolean' } } });
   } catch {
     parsed = undefined;
   }
@@ -29,32 +26,25 @@ async function forget(args: string[]): Promise<number> {
     console.error(usage);
     return 2;
   }
-  const { 'first-name': firstName, edits, yes = false } = parsed.values;
-  let input;
-  try {
-    input = { person: parsed.positionals[0], date: localDate(), firstName: firstName === true, edits: edits ? JSON.parse(readFileSync(0, 'utf8')) : [] };
-  } catch (error) {
-    console.error(`sb forget: the edits are not JSON: ${(error as Error).message}`);
-    return 2;
-  }
+  const { yes = false } = parsed.values;
+  const person = parsed.positionals[0];
   let result;
   let home: string | undefined;
   let vault: string | undefined;
   try {
-    if (!Array.isArray(input.edits)) throw new ShapeError('the edits are a JSON list of { "note", "line", "text" }');
     home = configHome();
     vault = configuredVault();
-    result = yes ? await forgetPerson(home, vault, input, { client }) : await previewForget(home, vault, input, { client });
+    result = yes ? await forgetPerson(home, vault, person, { client }) : await previewForget(home, vault, person, { client });
   } catch (error) {
     console.error(`sb forget: ${(error as Error).message}`);
     synced(yes, home, vault);
-    return error instanceof ShapeError || error instanceof RuleError || error instanceof ConflictError ? 1 : 2;
+    return error instanceof ShapeError || error instanceof ConflictError ? 1 : 2;
   }
   console.log(JSON.stringify(result));
   return synced(yes, home, vault) ? 0 : 2;
 }
 
-// After a forget, even one that failed after some notes changed, the search index syncs when there is one, so no row
+// After a forget, even one whose commit failed after the delete, the search index syncs when there is one, so no row
 // of it keeps text the vault no longer holds. False when the sync fails.
 function synced(yes: boolean, home: string | undefined, vault: string | undefined) {
   if (!yes || home === undefined || vault === undefined || !existsSync(join(home, 'index.sqlite'))) return true;

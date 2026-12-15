@@ -16,7 +16,7 @@ function run(dir: string, args: string[], input = '') {
   return spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8', input });
 }
 
-test('forget preview then yes: the preview prints as JSON and writes nothing; --yes refuses while a row naming others needs a text, then forgets', () => {
+test('forget preview then yes: the preview prints as JSON and writes nothing; --yes deletes only the person note and prints the same JSON', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sb-forget-'));
   scratch.push(dir);
   const vault = join(dir, 'vault');
@@ -26,35 +26,38 @@ test('forget preview then yes: the preview prints as JSON and writes nothing; --
   writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault }));
   writeFileSync(join(vault, 'people', 'Sam Lee.md'), '# Sam Lee\n');
   writeFileSync(join(vault, 'people', 'Riya Patel.md'), '# Riya Patel\n');
-  writeFileSync(join(vault, 'projects', 'shop.md'), '# Shop\n\n- Call Sam Lee (source: chat)\n- Lunch with Sam Lee and Riya Patel (source: chat)\n- Ship it (source: chat)\n');
-  const before = readFileSync(join(vault, 'projects', 'shop.md'), 'utf8');
+  const shop = '# Shop\n\n- Call Sam Lee (source: chat)\n- Lunch with Sam and Riya Patel (source: chat)\n- Ship it (source: chat)\n';
+  writeFileSync(join(vault, 'projects', 'shop.md'), shop);
+  const json = {
+    person: 'people/Sam Lee.md', names: ['sam lee'], delete: 'people/Sam Lee.md',
+    mentions: [
+      { note: 'projects/shop.md', line: 3, text: '- Call Sam Lee (source: chat)' },
+      { note: 'projects/shop.md', line: 4, text: '- Lunch with Sam and Riya Patel (source: chat)', unsure: true },
+    ],
+    files: [],
+    stays: [
+      'git history keeps the note as last committed',
+      'dashboard.html in the config folder until sb dashboard runs again',
+      'daily-plan.json in the config folder until the next daily run',
+      'index.sqlite in the config folder until its next sync, and its freed pages until SQLite reuses them',
+    ],
+  };
 
-  const first = run(dir, ['forget', 'people/Sam Lee.md']);
-  expect([first.stderr, first.status]).toEqual(['', 0]);
-  const preview = JSON.parse(first.stdout);
-  expect(preview.needs).toEqual([{ note: 'projects/shop.md', line: 4, text: '- Lunch with Sam Lee and Riya Patel (source: chat)' }]);
-  expect(preview.counts).toEqual({ notes: 2, mentions: 1 });
-  expect(readFileSync(join(vault, 'projects', 'shop.md'), 'utf8')).toBe(before);
-  expect(existsSync(join(dir, 'config', 'tokens'))).toBe(false);
-  // --yes while a row still needs a text: refused, nothing written.
-  const early = run(dir, ['forget', 'people/Sam Lee.md', '--yes']);
-  expect([early.stdout, early.stderr, early.status]).toEqual(['', 'sb forget: 1 rows still need a text; give them with --edits\n', 1]);
-  expect(readFileSync(join(vault, 'projects', 'shop.md'), 'utf8')).toBe(before);
+  const preview = run(dir, ['forget', 'people/Sam Lee.md']);
+  expect([preview.stderr, preview.status]).toEqual(['', 0]);
+  expect(JSON.parse(preview.stdout)).toEqual(json);
   expect(existsSync(join(vault, 'people', 'Sam Lee.md'))).toBe(true);
 
-  const edits = JSON.stringify([{ note: 'projects/shop.md', line: 4, text: '- Lunch with Riya Patel (source: chat)' }]);
-  const second = run(dir, ['forget', 'people/Sam Lee.md', '--edits'], edits);
-  expect([second.stderr, second.status]).toEqual(['', 0]);
-  expect(JSON.parse(second.stdout).needs).toEqual([]);
-  expect(readFileSync(join(vault, 'projects', 'shop.md'), 'utf8')).toBe(before);
-
-  const done = run(dir, ['forget', 'people/Sam Lee.md', '--edits', '--yes'], edits);
+  const done = run(dir, ['forget', 'people/Sam Lee.md', '--yes']);
   expect([done.stderr, done.status]).toEqual(['', 0]);
-  expect(JSON.parse(done.stdout)).toMatchObject({ notes: 2, mentions: 2 });
+  expect(JSON.parse(done.stdout)).toEqual(json);
   expect(existsSync(join(vault, 'people', 'Sam Lee.md'))).toBe(false);
-  expect(readFileSync(join(vault, 'projects', 'shop.md'), 'utf8')).toBe('# Shop\n\n- Lunch with Riya Patel (source: chat)\n- Ship it (source: chat)\n');
+  expect(readFileSync(join(vault, 'projects', 'shop.md'), 'utf8')).toBe(shop);
 
   expect(run(dir, ['forget']).status).toBe(2);
-  expect(run(dir, ['forget', 'people/Riya Patel.md', '--edits'], '{}').status).toBe(1);
-  expect(run(dir, ['forget', 'people/Riya Patel.md', '--edits'], 'x').status).toBe(2);
+  // Valid edits on stdin, so only the gone option can fail the call.
+  expect(run(dir, ['forget', 'people/Riya Patel.md', '--edits'], '[]').status).toBe(2);
+  expect(run(dir, ['forget', 'people/Riya Patel.md', '--first-name']).status).toBe(2);
+  expect(run(dir, ['forget', 'projects/shop.md']).status).toBe(1);
+  expect(existsSync(join(vault, 'people', 'Riya Patel.md'))).toBe(true);
 });

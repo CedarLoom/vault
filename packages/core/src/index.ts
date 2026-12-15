@@ -7,7 +7,7 @@ export { applyPlan, applyWeekly, duplicates, transcripts } from './daily.ts';
 export { dashboard, type DashboardConfig } from './dashboard.ts';
 export { type Day, day } from './day.ts';
 export { check, type Finding, type HealthConfig, type Report, summary } from './health.ts';
-export { type ForgetEdit, type ForgetInput, forgetPerson, type ForgetPreview, previewForget } from './forget.ts';
+export { forgetPerson, type ForgetPreview, previewForget } from './forget.ts';
 export { localDate, msgText, saveInbox } from './inbox.ts';
 export { type Kind, kinds } from './kinds.ts';
 export { type Line, parseLine, serializeLine } from './line.ts';

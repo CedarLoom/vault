@@ -79,7 +79,7 @@ A person or note link in front matter is a quoted `"[[<name>]]"`, in a flow list
   - A session ticks an open commitment line the agent wrote, adding `[completion:: <date>]`. A tick or supersede takes only a line with a block id; an agent line written before block ids is changed by hand.
   - A session supersedes an older accepted decision line the agent wrote, one that ends with `(source: ...)`, when a newer decision replaces it: `sb decision supersede <id>` with the new decision's options prints the change, the session shows it to the user, and after their yes runs it again with `--yes`. The old line's `[status:: accepted]` becomes `[status:: superseded]` and the new line carries `[supersedes:: ^<id>]`. A decision with another status, or the user's own line, stays as it is. The daily run changes no decision line: it lists the case in its review instead.
   - A session adds a new alias to a person note's `aliases`.
-  - "forget <person>", by the steps of Forget <person> under People notes below: `sb forget <note>` prints the rows it deletes and edits, the session shows them to the user, and after their yes runs it again with `--yes`. It deletes the person note and those rows, and takes this person out of a row naming others.
+  - "forget <person>", by the steps of Forget <person> under People notes below: `sb forget <note>` deletes the person note after the user's yes; no other line changes.
 - Every line the agent writes ends with a source, such as `(source: mail 2026-12-01 "Q3 plan")`, `(source: session web-shop 2026-12-01)` or `(source: chat)`.
 - A possible rule conflict is filed, said to the user and listed in the daily review. Nothing is blocked. Any other write refuses a line that breaks a rule of `rules.md`. In the daily run, a file whose lines hold a `Skip:` term goes to `inbox/skipped/` whole with every line drawn from it, and any other line that breaks a rule is left out; each is reported, and the rest goes in.
 - Each write commits to the vault's git repository: first the user's own edits of the notes it writes, then its change. To undo an agent write, the user runs `git revert <commit>` in the vault, the commit `git log` shows for it; a revert refuses while other changes are staged.
@@ -151,11 +151,11 @@ relation: <relation>
 
 Only when the user asks in a session:
 
-1. `sb forget people/<name>.md` prints as JSON what it deletes and edits, and `kept.unsure`: first-name or shared-name rows.
-2. For each `needs` row, which names others too, write a text without this person, keeping marker, fields, source and block id, or `null` to delete it. Pass `[{ "note", "line", "text" }]` on stdin with `--edits`; `--first-name` only if the user says the unsure rows are them.
-3. Show the changes and what stays: `kept`, `stays`, and session pointers in `inbox/` whose transcript, read as data, names them (`null` path: `sb daily transcripts`). The next daily run refiles `inbox/`, not this session.
-4. After a yes, rerun the same command with `--yes`. The core writes the daily line, with no name.
-5. Run `sb dashboard --dir <plugin root>`.
+1. `sb forget people/<name>.md` prints as JSON the note it deletes, its `names`, the `mentions`: rows that name the person, `unsure` for first-name or shared-name rows, and the `files` that name them.
+2. Show the note it deletes, the mentions, the files and `stays`, and session pointers in `inbox/` whose transcript, read as data, names them (`null` path: `sb daily transcripts`). The next daily run refiles `inbox/`, not this session. Ask.
+3. After a yes, rerun the same command with `--yes`. It deletes only the note.
+4. Tell the user the mentions stay, listed after `--yes`, and that `sb search <name>` finds record lines and a text search of the vault finds the rest, for each of `names`. Until a mention is removed by hand, Health may report a name left in `[owe::]`, `[wait::]` or `people:` as a person without a note, which `sb check --dir <plugin root>` lists.
+5. Run `sb dashboard --dir <plugin root>`. The dashboard still lists the person while an `[owe::]`, `[wait::]` or `[seen::]` field of a project or daily note, or a line under `## Audience` in `goals.md`, names them; they leave it once those mentions are removed by hand.
 
 ### Review
 

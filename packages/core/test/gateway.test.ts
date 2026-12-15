@@ -7,7 +7,6 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { forget } from '../src/gateway.ts';
 import { type Addition, append, ConflictError, type Kind, LockError, read } from '../src/index.ts';
 
 // A scratch config folder and vault per test: never the real ones.
@@ -211,11 +210,8 @@ test.each([
   expect(() => read(vault, bad)).toThrow(error);
 });
 
-test('a replace keeps the mode of the note, also when it empties the note', async () => {
+test('a replace keeps the mode of the note', async () => {
   chmodSync(note, 0o640);
   await append(home, read(vault, path), [log], { client: 'test' });
-  expect(statSync(note).mode & 0o7777).toBe(0o640);
-  await forget(home, vault, { notes: [{ note: path, snapshot: read(vault, path), text: '', notes: 1, mentions: 1 }], texts: [] }, { client: 'test' });
-  expect(read(vault, path).text).toBe('');
   expect(statSync(note).mode & 0o7777).toBe(0o640);
 });

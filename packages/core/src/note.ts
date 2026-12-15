@@ -48,24 +48,23 @@ function title(rest: string) {
   return end === 0 || text[end - 1] === ' ' || text[end - 1] === '\t' ? text.slice(0, end).trimEnd() : text;
 }
 
-// What each line of a note's text is below its front matter, which holds `front` lines: code (a fence marker, `open`
-// when it opens a code block and `close` when it closes one, or a line inside a code block), the level of a heading, or
-// text (level 0). `fence` is the opening marker of a code block that never closes.
-export function rows(lines: string[], front: number) {
-  const kinds: ({ code: true; open?: true; close?: true } | { code: false; level: number })[] = [];
+// What each line of a note's text is below its front matter, which holds `front` lines: code (a fence marker or a line
+// inside a code block), the level of a heading, or text (level 0). `fence` is the opening marker of a code block that
+// never closes.
+function rows(lines: string[], front: number) {
+  const kinds: ({ code: true } | { code: false; level: number })[] = [];
   // The opening marker of the code block the line is in: a `#` line in it is code, not a heading.
   let fence: string | undefined;
   for (let i = front; i < lines.length; i++) {
     const text = i === 0 ? first(lines[i]) : content(lines[i]);
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
     if (fence) {
-      const close = marker?.startsWith(fence) && text.trim() === marker;
-      if (close) fence = undefined;
-      kinds.push(close ? { code: true, close } : { code: true });
+      if (marker?.startsWith(fence) && text.trim() === marker) fence = undefined;
+      kinds.push({ code: true });
     } else if (marker && !(marker[0] === '`' && text.trimStart().slice(marker.length).includes('`'))) {
       // Not when a backtick follows a backtick marker: that is an inline code span, such as ```npm i```.
       fence = marker;
-      kinds.push({ code: true, open: true });
+      kinds.push({ code: true });
     } else {
       kinds.push({ code: false, level: /^ {0,3}(#{1,6})(?:[ \t]|$)/.exec(text)?.[1].length ?? 0 });
     }

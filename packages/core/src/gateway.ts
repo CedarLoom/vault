@@ -36,7 +36,7 @@ export type VaultEvent =
   | { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string }
   | { type: 'item.state_changed'; id: string; from: string; to: string; note: string; client: string; at: string }
   | { type: 'decision.superseded'; id: string; by: string; note: string; client: string; at: string }
-  | { type: 'person.forgotten'; count: number; at: string }
+  | { type: 'person.forgotten'; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
 // The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit and the events.
 // `dryRun` runs every check of the batch and returns its lines without writing anything.
@@ -389,13 +389,11 @@ function replace(file: string, path: string, text: string, read: Stat) {
   }
 }
 
-// The record of a batch, which its commit subject states: its client, op, the ids of an append, a tick, a supersede
-// (the old line's, then the new one's) or a batch of several notes, and for a forget the id of its daily line and the
-// counts of the notes and mentions it changed.
+// The record of a batch, which its commit subject states: its client, op, and the ids of an append, a tick, a
+// supersede (the old line's, then the new one's) or a batch of several notes.
 type Batch = { client: string } & (
   | { op: 'append' | 'tick' | 'supersede' | Multi; ids: string[] }
-  | { op: 'create' | 'fill' | 'view' | 'move' }
-  | { op: 'forget'; ids: string[]; notes: number; mentions: number }
+  | { op: 'create' | 'fill' | 'view' | 'move' | 'forget' }
 );
 // The commit subject of a batch, `<client>: <op>` and what it did; the note's path follows it, but for a forget, whose
 // subject names no path. So `git log` of the vault is the record of the batches.
@@ -403,7 +401,7 @@ const subject = (batch: Batch) => batch.op === 'append' ? `${batch.client}: appe
   batch.op === 'tick' ? `${batch.client}: tick ${batch.ids[0]} in ` :
   batch.op === 'supersede' ? `${batch.client}: supersede ${batch.ids[0]} by ${batch.ids[1]} in ` :
   isMulti(batch.op) && 'ids' in batch ? `${batch.client}: ${batch.op}${batch.ids.length > 0 ? ` ${batch.ids.join(' ')}` : ''} in ` :
-  batch.op === 'forget' ? `${batch.client}: forget a person in ${batch.notes} notes, ${batch.mentions} mentions, ${batch.ids.join(' ')}` :
+  batch.op === 'forget' ? `${batch.client}: forget a person` :
   `${batch.client}: ${batch.op} `;
 
 // Emits a `rule.blocked` event for each rule that blocked a batch or some of its lines, and returns the failures of
@@ -448,14 +446,11 @@ function current(file: string, snapshot: Snapshot, write: boolean) {
 // The change of one note of a batch, checked against the note as it is: the note's path in the repository, through the
 // real folders as git does not follow a symbolic link; its text before, undefined for a new note, and after; the lines it
 // adds; `put`, the write itself, which runs after git's checks; `keep` for a write that stays out of git, when that is
-// known before git is asked; and for a forget `counts`, the notes and mentions the step changes, the note it deletes
-// having an empty `text`.
-type Step = {
-  path: string; text: string; added: Added[]; put: () => void; keep?: true; counts?: { notes: number; mentions: number };
-};
+// known before git is asked. A note the step deletes has an empty `text`.
+type Step = { path: string; text: string; added: Added[]; put: () => void; keep?: true };
 
 // A people folder behind a symbolic link: forget's scan of the vault (notePaths) skips a linked folder while
-// personNotes reads through it, so a forget would miss rows. The vault takes no write. Its name in any case, as a
+// personNotes reads through it, so a forget would miss mentions. The vault takes no write. Its name in any case, as a
 // volume that ignores case finds it.
 function peopleFolder(root: string) {
   for (const name of readdirSync(root)) {
@@ -467,13 +462,8 @@ function peopleFolder(root: string) {
 
 // The record of a batch of these steps by `client`, for its commit subject.
 function recordOf(op: Op, client: string, steps: Step[]): Batch {
-  if (op === 'create' || op === 'fill' || op === 'view' || op === 'move') return { client, op };
-  const ids = steps.flatMap((step) => step.added.map((entry) => entry.id));
-  if (op === 'forget') {
-    const sum = (key: 'notes' | 'mentions') => steps.reduce((total, step) => total + step.counts![key], 0);
-    return { client, op, ids, notes: sum('notes'), mentions: sum('mentions') };
-  }
-  return { client, op, ids };
+  if (op === 'create' || op === 'fill' || op === 'view' || op === 'move' || op === 'forget') return { client, op };
+  return { client, op, ids: steps.flatMap((step) => step.added.map((entry) => entry.id)) };
 }
 
 // Runs a batch on the notes `steps` returns, `note` naming them in an error. `texts(root)`, given the vault's real
@@ -557,11 +547,7 @@ async function batch(
     const landed = list.slice(0, done);
     const failures = [];
     if (stopped !== undefined) {
-      // A forget names no path, as a path can name the person: of the error that stopped it, only its code.
-      if (op === 'forget') {
-        const code = (stopped as NodeJS.ErrnoException).code ?? (stopped instanceof ConflictError ? 'a note changed after it was read' : 'the write failed');
-        failures.push({ error: new Error(code, { cause: stopped }), what: `${list.length - done} of its notes stayed as they were` });
-      } else failures.push({ error: stopped as Error, what: `${list.slice(done).map((step) => step.path).join(', ')} stayed as they were` });
+      failures.push({ error: stopped as Error, what: `${list.slice(done).map((step) => step.path).join(', ')} stayed as they were` });
     }
     // Only the notes git may hold, in the commit and in its subject: a note kept out of git stays out of both.
     const paths = new Set(landed.map((step) => step.path));
@@ -591,11 +577,8 @@ async function batch(
     });
   }
   if (failures.length > 0) {
-    // A forget names no path of its notes, as a path can name the person.
-    const plain = (text: string) => (op === 'forget' ? landed.reduce((each, step) => each.replaceAll(step.path, 'a note'), text) : text);
-    const what = failures.map(({ error, what }) => plain(`${what}: ${error.message}`)).join('; ');
+    const what = failures.map(({ error, what }) => `${what}: ${error.message}`).join('; ');
     const done = op === 'append' ? `${added.map((entry) => entry.id).join(' ')} were written` :
-      op === 'forget' ? `${landed.length} of its notes were written` :
       isMulti(op) ? `${landed.map((step) => step.path).join(', ')} were written` : `the ${op} was written`;
     throw new Error(`${note}: ${done} but ${what}`, { cause: failures[0].error });
   }
@@ -863,53 +846,19 @@ function remove(file: string, path: string, read: Stat) {
   unlinkSync(file);
 }
 
-// One note of a forget (forget.ts): its snapshot, none for a daily note to create, and its text after the forget, null
-// for the person note it deletes; for the daily note `line`, the line added under `## Log` with a new block id; and the
-// notes and mentions it counts.
-export type ForgetNote = { note: string; snapshot?: Snapshot; text: string | null; line?: string; notes: number; mentions: number };
-// A forget: its notes in the order they are written, the person note last; the new texts the screen reads; and its
-// guard, which checks under the lock that the forget is still the one computed before it.
-export type Forget = { notes: ForgetNote[]; texts: string[]; guard?: Guard };
-
-// Forgets a person: each note of the change as given, in one batch and one commit whose subject and `person.forgotten`
-// event hold the counts and no name or path. A note that changed after its snapshot refuses the
-// forget (ConflictError); a missing daily note is created, one that appeared meanwhile refuses it. The guard runs under
-// the lock. The rest is the batch's (batch).
-export async function forget(home: string, vault: string, change: Forget, options: Options) {
+// Forgets a person: deletes the person note of the snapshot, in one batch and one commit whose subject and
+// `person.forgotten` event name no person or path. A note that changed after its snapshot refuses the forget
+// (ConflictError) and writes nothing. The rest is the batch's (batch).
+export async function forget(home: string, vault: string, snapshot: Snapshot, options: Options) {
   checkClient(options.client);
-  const { notes, texts, guard } = change;
-  const mentions = notes.reduce((total, entry) => total + entry.mentions, 0);
-  return batch(home, vault, 'the forget', 'forget', () => texts, options,
-    () => {
-      for (const entry of notes) {
-        if (entry.line !== undefined && entry.text === null) throw new Error(`a forget adds no line to a note it deletes: ${entry.note}`);
-        if (entry.line !== undefined) validate({ kind: 'log', text: entry.line });
-      }
-    },
+  const file = locate(vault, snapshot.path);
+  return batch(home, vault, 'the forget', 'forget', () => [], options, () => {},
     (write) => {
-      guard?.check();
-      const root = realpathSync(vault);
-      const list = notes.map((entry): Step => {
-        const counts = { notes: entry.notes, mentions: entry.mentions };
-        if (entry.snapshot) {
-          const file = locate(vault, entry.note);
-          const now = current(file, entry.snapshot, write);
-          const path = relative(root, file).split(sep).join('/');
-          if (entry.text === null) return { path, text: '', added: [], counts, put: () => remove(file, entry.note, now.stat) };
-          const { text, added } = entry.line === undefined ? { text: entry.text, added: [] } : insert(entry.text, entry.note, [{ kind: 'log', text: entry.line }]);
-          return { path, text, added, counts, put: () => replace(file, entry.note, text, now.stat) };
-        }
-        if (entry.text === null || entry.line === undefined) throw new Error(`a forget creates only its daily note: ${entry.note}`);
-        const where = locateNew(vault, entry.note);
-        const file = join(where.folder, ...where.missing, where.name);
-        if (where.missing.length === 0 && lstatSync(file, { throwIfNoEntry: false })) throw new ConflictError(`${entry.note} appeared after it was read; read it again`);
-        const { text, added } = insert(entry.text, entry.note, [{ kind: 'log', text: entry.line }]);
-        const path = relative(where.root, file).split(sep).join('/');
-        return { path, text, added, counts, put: () => putNew(where.folder, where.missing, file, text, 0o644, entry.note) };
-      });
-      return list;
+      const now = current(file, snapshot, write);
+      const path = relative(realpathSync(vault), file).split(sep).join('/');
+      return [{ path, text: '', added: [], put: () => remove(file, snapshot.path, now.stat) }];
     },
-    (_, at) => [{ type: 'person.forgotten', count: mentions, at }]);
+    (_, at) => [{ type: 'person.forgotten', at }]);
 }
 
 // One write of a batch of several notes (writeNotes). `fresh` is the text a missing note starts as.
