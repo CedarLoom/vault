@@ -3,6 +3,8 @@
 ## Commands
 
 - `pnpm install`: installs the dev dependencies of the tests.
+- `pnpm manifests`: generates the four host manifests, the marketplace and the four hook files from `hosts/plugin.json`.
+- `pnpm manifests --check`: fails when a generated manifest, marketplace or hook file differs from `hosts/plugin.json`.
 - `pnpm -r build`: builds the TypeScript packages in `packages/` to their `dist/`. The commands of the `sb` cli register in `packages/cli/src/index.ts`.
 - `pnpm test`: the manifest lint and the tests of the scripts and packages, under Vitest. CI builds the packages and runs it in `.github/workflows/checks.yml` on Node.js 26, on Linux for every pull request and push to main. No CI job runs on macOS.
 - `pnpm vt <path> '<name>'`: runs the tests whose file path contains `<path>` and whose name contains `<name>`, and fails unless a test passed and none failed. Check a single test with it: `vitest run -t` exits 0 when no test matches.
@@ -46,7 +48,7 @@
 - The CedarLoom brand tokens and fonts are an unchanged copy in `brand/`, from the CedarLoom/cedarloom commit that `brand/README.md` names.
 - One config folder (`$SECOND_BRAIN_HOME`) names one vault. No command reads two vaults.
 - The vault holds the user's notes: code creates what is missing and never overwrites or deletes a line or file there, apart from the in-place edits of Repo rules.
-- A change to a manifest's name, version or paths changes every manifest that Targets names and the marketplace in the same pull request.
+- Edit `hosts/plugin.json` (or `hosts/manifests.mjs`), run `pnpm manifests` and commit every generated file when changing a manifest's name, version, paths or hooks.
 - Clean slate: a change that replaces something removes the old form with every reference to it. No shims, fallbacks to old paths or formats, or commented-out code.
 - The vault path check in `packages/core/src/vault.ts`: [macOS privacy block](docs/agents/macos-privacy.md).
 

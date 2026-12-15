@@ -21,13 +21,15 @@
     ".": {
       "release-type": "simple",
       "extra-files": [
+        { "type": "json", "path": "hosts/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".claude-plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".codex-plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".antigravity-plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".github/plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": "packages/*/package.json", "jsonpath": "$.version", "glob": true },
         { "type": "generic", "path": "packages/cli/test/sb.test.ts" },
-        { "type": "generic", "path": "skills/brain-setup/SKILL.md" }
+        { "type": "generic", "path": "skills/brain-setup/SKILL.md" },
+        { "type": "generic", "path": "test/manifests.test.mjs" }
       ]
     }
   }

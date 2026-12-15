@@ -6,6 +6,7 @@
     "node": ">=26"
   },
   "scripts": {
+    "manifests": "node hosts/manifests.mjs",
     "test": "vitest run",
     "vt": "node .github/scripts/vt.mjs"
   },
