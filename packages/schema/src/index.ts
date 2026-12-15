@@ -179,15 +179,12 @@ export const Config = z.looseObject({
   vault: path,
   thresholds: z.record(z.string(), z.number().nonnegative()).optional(),
   templates: z.array(z.string()).optional(),
-  offline: z.boolean().optional(),
   people: z.enum(['names', 'roles']).optional(),
   // The date the user agreed to each pack that needs consent, such as crm for people notes.
   consent: z.strictObject({ crm: IsoDate }).partial().optional(),
   dashboard: z.enum(['on', 'off']).optional(),
   sessions: z.union([z.literal('off'), z.strictObject({ allow: z.array(path) })]).optional(),
   exports: path.optional(),
-  // The reminders of the daily review and session start; `review: false` silences the review reminder.
-  reminders: z.looseObject({ review: z.boolean() }).partial().optional(),
   // The vault layout the core writes, which `sb migrate vault` sets: vaultSchemaVersion.
   schema_version: z.number().int().positive().optional(),
 });

@@ -1213,10 +1213,10 @@ test('in roles mode a label note in a folder is no match: the plan files into th
   assert.equal(readNote('people/team.md'), '---\nconsent: 2020-01-01\n---\n# team\n\n## Log\n\n- 2020-01-01 A (source: file a.txt 2020-01-01)\n');
 });
 
-test('sb daily refuses a config with a bad value, so a typo never turns names, the dashboard or the web back on', () => {
+test('sb daily refuses a config with a bad value, so a typo never turns names or the dashboard back on', () => {
   for (const [key, value, error] of [
     ['people', 'Roles', /people: Invalid option: expected one of "names"\|"roles"/], ['dashboard', false, /dashboard: Invalid option: expected one of "on"\|"off"/],
-    ['offline', 'true', /offline: Invalid input: expected boolean/], ['templates', [1], /templates\.0: Invalid input: expected string/],
+    ['templates', [1], /templates\.0: Invalid input: expected string/],
     ['thresholds', { days: -1 }, /thresholds\.days: Too small/], ['sessions', 'on', /sessions: Invalid input/],
     ['vault', 'brain', /vault: Invalid string/], ['vault', '~', /a folder of its own/],
   ]) {

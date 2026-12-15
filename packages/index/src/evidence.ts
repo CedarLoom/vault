@@ -8,8 +8,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 export type Period = { since?: string; until?: string };
 
 // A criterion's evidence in the period. Every achievement line counts as a win, and a win with two criteria counts in
-// both (data-model.md §7). The gap rates the evidence as track-record's `next` mode does, strong, thin or missing:
-// `missing` without a win, `thin` when no win has an effect, null when the evidence is strong.
+// both (data-model.md §7). The gap rates the evidence strong, thin or missing: `missing` without a win, `thin` when
+// no win has an effect, null when the evidence is strong.
 export type Evidence = {
   criterion: string; wins: number; with_effect: number; last: string | null; gap: 'missing' | 'thin' | null;
 };

@@ -50,7 +50,7 @@ test.each([
     },
   ],
   [
-    'track-record/log-vault/vault/projects/platform.md',
+    'log-vault/vault/projects/platform.md',
     {
       lines: [],
       sections: [

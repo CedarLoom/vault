@@ -26,8 +26,8 @@ const indexed = (notes: Record<string, string>) => build(notes).home;
 
 const win = (day: string, line: string) => `# ${day}\n\n## Wins\n\n- ${day} ${line}\n`;
 
-// The golden track-record case `next` as `sb import track-record` writes it into a vault: criteria.md into
-// `## Review criteria` of goals.md, each win of wins/ as an achievement line in the daily note of its date.
+// A vault with review criteria in `## Review criteria` of goals.md and each win as an achievement line in the daily
+// note of its date.
 const next = {
   'goals.md': `# Goals
 
@@ -55,20 +55,20 @@ Target: Senior Engineer
 `,
   'daily/2026-05-20.md': win('2026-05-20', 'Wrote the API style guide [type:: win] [kind:: docs] [effect:: four teams ' +
     'adopted the guide for their new endpoints] [part:: drafted the guide and ran two review sessions] [seen:: my ' +
-    'manager] [criterion:: Communication] (source: track-record import wins/2026-05.md) ^a1'),
+    'manager] [criterion:: Communication] (source: file wins/2026-05.md) ^a1'),
   'daily/2026-08-12.md': win('2026-08-12', 'Cut the CI build time [type:: win] [kind:: delivery] [effect:: cut the CI ' +
     'build time from 22 to 9 minutes] [part:: split the test suite and added caching] [seen:: my manager] [criterion:: ' +
-    'Technical impact] (source: track-record import wins/2026-08.md) ^a2'),
+    'Technical impact] (source: file wins/2026-08.md) ^a2'),
   'daily/2026-09-18.md': win('2026-09-18', 'Mentored a new hire [type:: win] [kind:: collaboration] [part:: paired ' +
-    'with the new hire twice a week for a month] [seen:: my manager] [criterion:: Collaboration] (source: track-record ' +
-    'import wins/2026-09.md) ^a3'),
+    'with the new hire twice a week for a month] [seen:: my manager] [criterion:: Collaboration] (source: file ' +
+    'wins/2026-09.md) ^a3'),
   'daily/2026-10-02.md': win('2026-10-02', 'Moved payment retries to a queue [type:: win] [kind:: delivery] [effect:: ' +
     'failed payment retries dropped from about 400 to 30 a week] [part:: designed the queue and wrote the migration] ' +
-    '[seen:: the director of engineering] [criterion:: Technical impact] (source: track-record import ' +
+    '[seen:: the director of engineering] [criterion:: Technical impact] (source: file ' +
     'wins/2026-10.md) ^a4'),
 };
 
-test('evidence report: the vault version of the next seed gives wins, effects, last date and gap per criterion', () => {
+test('evidence report: the vault gives wins, effects, last date and gap per criterion', () => {
   expect(evidence(indexed(next))).toEqual([
     { criterion: 'Technical impact', wins: 2, with_effect: 2, last: '2026-10-02', gap: null },
     { criterion: 'Collaboration', wins: 1, with_effect: 0, last: '2026-09-18', gap: 'thin' },

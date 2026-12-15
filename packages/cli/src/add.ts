@@ -6,6 +6,7 @@
 // the core refuses it by its shape or a rule, 2 on a bad call or another error. After an error such as a failed commit
 // the line can stand in the note: a second run finds it as the twin. `sb task tick` is tick.ts's, `sb decision supersede`
 // supersede.ts's. `sb derived add` below writes a derived note.
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import {
   addAchievement, addCommitment, addDecision, addDerived, addLog, addMeeting, addTask, ConflictError, type Options, read,
@@ -13,7 +14,6 @@ import {
 } from '@second-brain/core';
 import { joinDashValues } from './args.ts';
 import { configHome, configuredVault } from './config.ts';
-import { source } from './import.ts';
 import { supersedeCommand } from './supersede.ts';
 import { tickCommand } from './tick.ts';
 
@@ -117,6 +117,29 @@ function command(kind: string) {
     else if (!result.dryRun) console.log(`added ${result.note}:${result.line} ^${result.id}`);
     return 0;
   };
+}
+
+// The bytes of the --from file as text, and its mode: a regular file only, read from one open file that follows no
+// symbolic link, and valid UTF-8 only. Or why it cannot be read.
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+function source(file: string): { text: string; mode: number } | string {
+  let fd;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ELOOP' ? 'a symbolic link, not a file' : (error as Error).message;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return 'not a regular file';
+    try {
+      return { text: utf8.decode(readFileSync(fd)), mode: stat.mode & 0o777 };
+    } catch {
+      return 'not valid UTF-8';
+    }
+  } finally {
+    closeSync(fd);
+  }
 }
 
 const derivedUsage = 'usage: sb derived add <path> --from <file> --derived-from <name> [--private] [--json]';

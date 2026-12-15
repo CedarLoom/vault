@@ -93,7 +93,7 @@ test.each([
   ['second-brain/daily/vault', { goals: 1, person: 1, project: 1, rules: 1 }, { decision: 1, log: 3, task: 1 }],
   ['second-brain/employer/vault', { goals: 1, person: 1, rules: 1 }, {}],
   ['second-brain/ingest/vault', { project: 2 }, { task: 2 }],
-  ['track-record/log-vault/vault', { daily: 2, project: 1 }, { achievement: 4 }],
+  ['log-vault/vault', { daily: 2, project: 1 }, { achievement: 4 }],
 ])('rebuild counts the notes and items per kind of golden %s', (path, notes, items) => {
   const db = build(join(golden, path));
   expect(counts(db, 'notes')).toEqual(notes);

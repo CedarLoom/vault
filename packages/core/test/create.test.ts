@@ -168,7 +168,7 @@ test('derived: a path outside career/ and views/, or linked into inbox/, is a Sh
   mkdirSync(join(vault, 'inbox'));
   symlinkSync(join(vault, 'inbox'), join(vault, 'career'));
   for (const path of ['projects/x.md', 'career/x.md', 'x.md']) {
-    await expect(addDerived(home, vault, { path, body: 'x\n', derivedFrom: 'track-record import' }, { client: 'cli' }))
+    await expect(addDerived(home, vault, { path, body: 'x\n', derivedFrom: 'wins 2026-10' }, { client: 'cli' }))
       .rejects.toThrow(ShapeError);
   }
   expect(existsSync(join(vault, 'inbox/x.md'))).toBe(false);
@@ -178,7 +178,7 @@ test('derived: a symbolic link at the path is a ConflictError and stays', async 
   mkdirSync(join(vault, 'career'));
   writeFileSync(join(dir, 'target.md'), 'secret\n');
   symlinkSync(join(dir, 'target.md'), join(vault, 'career/x.md'));
-  await expect(addDerived(home, vault, { path: 'career/x.md', body: 'x\n', derivedFrom: 'track-record import' }, { client: 'cli' }))
+  await expect(addDerived(home, vault, { path: 'career/x.md', body: 'x\n', derivedFrom: 'wins 2026-10' }, { client: 'cli' }))
     .rejects.toThrow(ConflictError);
   expect(readFileSync(join(dir, 'target.md'), 'utf8')).toBe('secret\n');
 });
@@ -187,12 +187,12 @@ test('derived roles: a note whose bytes equal the text as rewritten is skipped; 
   writeFileSync(join(home, 'config.json'), JSON.stringify({ vault: '/vault', people: 'roles' }));
   mkdirSync(join(vault, 'people'));
   writeFileSync(join(vault, 'people/Riya Patel.md'), '---\nrelation: manager\n---\n');
-  const input = { path: 'career/brag.md', body: 'Shipped with Riya Patel\n', derivedFrom: 'track-record import' };
-  const written = '---\nderived_from: track-record import\n---\nShipped with management\n';
+  const input = { path: 'career/brag.md', body: 'Shipped with Riya Patel\n', derivedFrom: 'wins 2026-10' };
+  const written = '---\nderived_from: wins 2026-10\n---\nShipped with management\n';
   expect(await addDerived(home, vault, input, { client: 'cli' })).toEqual({ note: 'career/brag.md' });
   expect(readFileSync(join(vault, 'career/brag.md'), 'utf8')).toBe(written);
   expect(await addDerived(home, vault, input, { client: 'cli' })).toEqual({ note: 'career/brag.md', skipped: 'duplicate' });
-  writeFileSync(join(vault, 'career/brag.md'), '---\nderived_from: track-record import\n---\nShipped with Riya Patel\n');
+  writeFileSync(join(vault, 'career/brag.md'), '---\nderived_from: wins 2026-10\n---\nShipped with Riya Patel\n');
   await expect(addDerived(home, vault, input, { client: 'cli' })).rejects.toThrow(ConflictError);
 });
 

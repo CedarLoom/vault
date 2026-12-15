@@ -12,7 +12,6 @@ A pack names no other folder or top-level file.
 - `people/`: one note per person, while the `crm` pack is on, also in a folder per group, such as `people/<group>/<name>.md`; one per group label in roles mode, at the top of `people/`.
 - `daily/`: one note per day.
 - `research/`: research notes and fixes, also in a folder per topic, such as `research/<topic>/`.
-- `poc/`: proofs of concept.
 - `goals.md`: the user's goals, audience and review criteria.
 - `rules.md`: the employer's and the user's rules.
 
@@ -49,7 +48,7 @@ A person or note link in front matter is a quoted `"[[<name>]]"`, in a flow list
 | `people` | front matter, every note | persons |
 | `project` | front matter, every note | a project note name |
 | `source` | front matter, every note | a source line |
-| `derived_from` | front matter, derived note in `career/` or `views/` | what the note was rendered from, such as `track-record import`; such a note takes no other field |
+| `derived_from` | front matter, derived note in `career/` or `views/` | what the note was rendered from, such as `brag skill`; such a note takes no other field |
 | `status` | front matter, project note | `active`, `paused`, `done` |
 | `status` | inline, decision line | `accepted`, `superseded` |
 | `aliases` | front matter, person or project note | other names of the person or project |

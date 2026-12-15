@@ -4,7 +4,7 @@ import { type Dirent, existsSync, mkdirSync, readdirSync, readlinkSync, realpath
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-export const vaultFolders = ['inbox', 'archive', 'projects', 'people', 'daily', 'research', 'poc'];
+export const vaultFolders = ['inbox', 'archive', 'projects', 'people', 'daily', 'research'];
 export const vaultFiles: Record<string, string> = {
   'goals.md': '# Goals\n\nWhat you want to achieve at work, and who should see it.\n',
   'rules.md': '# Rules\n\nWhat may and may not go into this vault, under your employer\'s rules.\n\n## Employer rules\n\n## Your rules\n',

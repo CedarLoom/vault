@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -124,6 +124,18 @@ test('derived add json: prints the note path, and the note holds derived_from an
   const kept = run(dir, ['derived', 'add', 'career/case.md', '--from', join(dir, 'case.md'), '--derived-from', 'case prep']);
   expect([kept.stdout, kept.stderr, kept.status]).toEqual(['added career/case.md\n', '', 0]);
   expect(statSync(join(dir, 'vault', 'career', 'case.md')).mode & 0o777).toBe(0o600);
+});
+
+test('derived add refuses a --from file that is a symbolic link or not valid UTF-8: exits 2 and writes nothing', () => {
+  const dir = home();
+  writeFileSync(join(dir, 'brag.md'), 'Shipped the shop\n');
+  symlinkSync(join(dir, 'brag.md'), join(dir, 'link.md'));
+  writeFileSync(join(dir, 'latin.md'), Buffer.from('Caf\xe9 launch\n', 'latin1'));
+  for (const [file, reason] of [['link.md', 'a symbolic link, not a file'], ['latin.md', 'not valid UTF-8']]) {
+    const result = run(dir, ['derived', 'add', 'career/brag.md', '--from', join(dir, file), '--derived-from', 'brag skill']);
+    expect([result.stdout, result.stderr, result.status]).toEqual(['', `sb derived add: ${join(dir, file)}: ${reason}\n`, 2]);
+  }
+  expect(existsSync(join(dir, 'vault', 'career', 'brag.md'))).toBe(false);
 });
 
 test('derived add outside career/ and views/: exits 2 and writes nothing', () => {

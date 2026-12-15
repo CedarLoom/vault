@@ -91,7 +91,7 @@ test('ensureVault creates the missing folders and starter files, keeps the user\
   expect(() => ensureVault(vault, '/c/config.json')).toThrow(`the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in /c/config.json, or run sb init with it to create an empty vault there`);
   expect(existsSync(vault)).toBe(false);
   expect(ensureVault(vault, '/c/config.json', true)).toBe(vault);
-  expect(readdirSync(vault).sort()).toEqual(['archive', 'daily', 'goals.md', 'inbox', 'people', 'poc', 'projects', 'research', 'rules.md']);
+  expect(readdirSync(vault).sort()).toEqual(['archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md']);
   expect(readFileSync(join(vault, 'rules.md'), 'utf8')).toBe('# Rules\n\nWhat may and may not go into this vault, under your employer\'s rules.\n\n## Employer rules\n\n## Your rules\n');
   writeFileSync(join(vault, 'goals.md'), 'mine\n');
   rmSync(join(vault, 'inbox'), { recursive: true });

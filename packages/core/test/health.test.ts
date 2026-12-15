@@ -23,6 +23,8 @@ function scratch(config: HealthConfig = {}) {
   mkdirSync(templates);
   cpSync(join(repo, 'templates/core.md'), join(templates, 'core.md'));
   const vault = ensureVault(join(home, 'brain'), 'config.json', true);
+  // The poc/ folder of an older vault, which the checks still read.
+  mkdirSync(join(vault, 'poc'));
   const at = (p: string) => join(vault, p);
   const write = (p: string, text: string, time = old) => {
     writeFileSync(at(p), text);
@@ -376,9 +378,9 @@ test('a folder project note gets a question to add its project key, and duplicat
 test('a derived note with derived_from in career/, such as a digest, gets no front-matter-missing finding', () => {
   const { write, health, vault } = scratch();
   mkdirSync(join(vault, 'career/digests'), { recursive: true });
-  write('career/digests/2026-10.md', '---\nderived_from: track-record import\n---\n# Update for October 2026\n');
+  write('career/digests/2026-10.md', '---\nderived_from: wins 2026-10\n---\n# Update for October 2026\n');
   // derived_from outside career/ and views/ counts for nothing.
-  write('research/plain.md', '---\nderived_from: track-record import\n---\n# Plain\n');
+  write('research/plain.md', '---\nderived_from: wins 2026-10\n---\n# Plain\n');
   const missing = health().findings.filter((f) => f.check === 'front-matter-missing').map((f) => [f.path, f.detail]);
   assert.deepEqual(missing, [['research/plain.md', 'date'], ['research/plain.md', 'people'], ['research/plain.md', 'project'], ['research/plain.md', 'source']]);
 });

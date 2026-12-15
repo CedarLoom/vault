@@ -53,10 +53,8 @@ test.each([
   expect(jsonSchema(Task).properties[key].pattern).toBe('^\\S(?:[^\\r\\n]*\\S)?$');
 });
 
-test('config reminders: review takes true or false only', () => {
-  expect(Config.safeParse({ vault: '~/brain', reminders: { review: false } }).success).toBe(true);
-  expect(Config.safeParse({ vault: '~/brain', reminders: { review: 'no' } }).success).toBe(false);
-  expect(Config.safeParse({ vault: '~/brain', reminders: false }).success).toBe(false);
+test('config: the offline and reminders keys of an older config stay valid and unread', () => {
+  expect(Config.safeParse({ vault: '~/brain', offline: 'yes', reminders: false }).success).toBe(true);
 });
 
 // The praise and ask lines of data-model.md's line records table, as records. Its win line is the achievement of the

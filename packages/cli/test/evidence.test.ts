@@ -1,15 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
-const seed = fileURLToPath(new URL('../../../test/golden/track-record/next/track-record', import.meta.url));
 
-// A scratch HOME per test that holds the config folder, the vault and the track-record folder: no test reaches the
-// real config, vault or track-record folder.
+// A scratch HOME per test that holds the config folder and the vault: no test reaches the real config or vault.
 const scratch: string[] = [];
 afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
@@ -18,19 +16,26 @@ function run(dir: string, args: string[]) {
   return spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
 }
 
-// A HOME whose vault holds the golden track-record case `next`, imported by `sb import track-record`.
+// The wins by day: one per daily note, with its criterion and, where it has one, its effect.
+const wins = {
+  '2026-05-20': 'Wrote the API style guide [effect:: four teams adopted the guide] [criterion:: Communication]',
+  '2026-08-12': 'Cut the CI build time [effect:: from 22 to 9 minutes] [criterion:: Technical impact]',
+  '2026-09-18': 'Mentored a new hire [criterion:: Collaboration]',
+  '2026-10-02': 'Moved payment retries to a queue [effect:: failed retries dropped to 30 a week] [criterion:: Technical impact]',
+};
+
+// A HOME whose vault holds three review criteria in goals.md and the wins above.
 function home() {
   const dir = mkdtempSync(join(tmpdir(), 'sb-evidence-'));
   scratch.push(dir);
-  cpSync(seed, join(dir, 'track-record'), { recursive: true });
   mkdirSync(join(dir, 'vault', 'daily'), { recursive: true });
-  for (const day of ['2026-05-20', '2026-08-12', '2026-09-18', '2026-10-02']) {
-    writeFileSync(join(dir, 'vault', 'daily', `${day}.md`), `# ${day}\n`);
+  for (const [day, win] of Object.entries(wins)) {
+    writeFileSync(join(dir, 'vault', 'daily', `${day}.md`), `# ${day}\n\n## Wins\n\n- ${day} ${win} (source: chat)\n`);
   }
-  writeFileSync(join(dir, 'vault', 'goals.md'), '# Goals\n\n## Review criteria\n');
+  writeFileSync(join(dir, 'vault', 'goals.md'), '# Goals\n\n## Review criteria\n\n### Criteria\n' +
+    '- Technical impact: leads changes\n- Collaboration: mentors engineers\n- Communication: writes designs\n');
   mkdirSync(join(dir, 'config'));
   writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault: join(dir, 'vault') }));
-  expect(run(dir, ['import', 'track-record', '--home', join(dir, 'track-record')]).status).toBe(0);
   return dir;
 }
 

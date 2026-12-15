@@ -1,14 +1,12 @@
 // The setup commands of `sb`: the config folder ($SECOND_BRAIN_HOME) names exactly one vault.
-//   sb init --vault <path> [--git] [--offline]   writes the config once, then creates the vault and, where it has
+//   sb init --vault <path> [--git]       writes the config once, then creates the vault and, where it has
 //                                        none, its git repository with a first commit of its notes; --git starts one
-//                                        also inside another repository; --offline also sets offline
-//   sb ensure [--online]                 creates what is missing of the configured vault and prints its path; --online
-//                                        exits 1 while offline is on
-//   sb offline on|off                    switches the web off or back on for the skills that use it
+//                                        also inside another repository
+//   sb ensure                            creates what is missing of the configured vault and prints its path
 //   sb templates --dir <folder> [add <id>]   lists the template packs of the plugin's templates folder, or switches
 //                                        one on; adding crm records today as its consent date unless one is set
 //   sb templates remove <id>             switches a pack off; removing crm withdraws its consent date
-// Each prints its result. Exit 0, 1 for `ensure --online` while offline is on, 2 on a bad call or an error.
+// Each prints its result. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -20,7 +18,7 @@ import { configFile, configHome, configJson, loadConfig, updateConfig } from './
 type Command = (args: string[]) => Promise<number>;
 
 // Runs the command's work, printing what it returns, or its error as `sb <name>: <message>` with exit 2.
-const command = (name: string, usage: string, work: (args: string[]) => string | number | undefined | Promise<string | undefined>): Command => async (args) => {
+const command = (name: string, usage: string, work: (args: string[]) => string | undefined | Promise<string | undefined>): Command => async (args) => {
   let out;
   try {
     out = await work(args);
@@ -32,7 +30,6 @@ const command = (name: string, usage: string, work: (args: string[]) => string |
     console.error(usage);
     return 2;
   }
-  if (typeof out === 'number') return out;
   console.log(out);
   return 0;
 };
@@ -67,11 +64,10 @@ async function repository(vault: string, nested: boolean) {
   return `git: started the repository at ${sha}${skipped.length > 0 ? `, without the notes it could not read: ${skipped.join(', ')}` : ''}`;
 }
 
-const init = command('init', 'usage: sb init --vault <path> [--git] [--offline]', async (args) => {
+const init = command('init', 'usage: sb init --vault <path> [--git]', async (args) => {
   const [flag, raw, ...rest] = args;
-  const offline = rest.includes('--offline');
-  const nested = rest.includes('--git');
-  if (flag !== '--vault' || raw === undefined || new Set(rest).size !== rest.length || rest.some((arg) => arg !== '--offline' && arg !== '--git')) return undefined;
+  const nested = rest.length === 1;
+  if (flag !== '--vault' || raw === undefined || rest.length > 1 || (nested && rest[0] !== '--git')) return undefined;
   const vault = checkVaultPath(raw);
   const config = loadConfig();
   if (config !== null && config.vault !== vault) {
@@ -82,36 +78,13 @@ const init = command('init', 'usage: sb init --vault <path> [--git] [--offline]'
   mkdirSync(configHome(), { recursive: true });
   // On stderr: stdout stays the vault path.
   console.error(await repository(vault, nested));
-  if (config === null) {
-    // offline in the same write, so no failed second write leaves the web on.
-    writeFileSync(configFile(), configJson({ vault, thresholds: {}, templates: [], ...(offline && { offline: true }) }), { flag: 'wx' });
-  } else if (offline) {
-    updateConfig((data) => {
-      data.offline = true;
-    });
-  }
+  if (config === null) writeFileSync(configFile(), configJson({ vault, thresholds: {}, templates: [] }), { flag: 'wx' });
   return vault;
 });
 
-const ensure = command('ensure', 'usage: sb ensure [--online]', (args) => {
-  const online = args.length === 1 && args[0] === '--online';
-  if (args.length > 0 && !online) return undefined;
-  const config = configured();
-  if (online && config.offline) {
-    console.error(`sb ensure: offline is on in ${configFile()}, so this skill stops before any network call. To allow the web, run: sb offline off`);
-    return 1;
-  }
-  return ensureVault(config.vault, configFile());
-});
-
-// Switches the web off (on) or back on (off) for the skills that use it: dig, the URL fetch of employer and the pull
-// request search of career.
-const offline = command('offline', 'usage: sb offline on|off', (args) => {
-  if (args.length !== 1 || !['on', 'off'].includes(args[0])) return undefined;
-  configured();
-  return `offline ${updateConfig((data) => {
-    data.offline = args[0] === 'on';
-  }).offline ? 'on' : 'off'}`;
+const ensure = command('ensure', 'usage: sb ensure', (args) => {
+  if (args.length > 0) return undefined;
+  return ensureVault(configured().vault, configFile());
 });
 
 // Lists the packs, or switches one on (add) or off (remove) in the config. Other config keys keep their values.
@@ -152,4 +125,4 @@ const templates = command('templates', 'usage: sb templates --dir <folder> [add 
   });
 });
 
-export const setupCommands: [string, Command][] = [['ensure', ensure], ['init', init], ['offline', offline], ['templates', templates]];
+export const setupCommands: [string, Command][] = [['ensure', ensure], ['init', init], ['templates', templates]];
