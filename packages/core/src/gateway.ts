@@ -30,7 +30,7 @@ import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
 import { noteLines, noteRefusal, personNote, policy, refusals, rewrite, withConsent } from './people.ts';
 import { records } from './records.ts';
-import { rules, screen } from './screen.ts';
+import { breaking, rules } from './screen.ts';
 import { addLines, bare, fenced, homeEntry, levels, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
 
@@ -748,12 +748,9 @@ function rawFiles(root: string) {
   return { files: out, unread };
 }
 
-// Records a batch the screen or the people policy refused, by an audit line under the vault lock and a `rule.blocked`
-// event after it, and throws its RuleError. A failure of the lock, the audit line or the event joins the error's message.
-async function refuse(
-  home: string, { rule, reason }: { rule: string; reason: string }, client: string, op: Op, wait: number,
-  onEvent: Options['onEvent'],
-): Promise<never> {
+// Records the rules that blocked a batch or some of its lines, each by an audit line under the vault lock and a
+// `rule.blocked` event after them. Returns the failures of the lock, the audit lines or the events.
+async function blocked(home: string, rules: string[], client: string, op: Op, wait: number, onEvent: Options['onEvent']) {
   const at = new Date().toISOString();
   const failures = [];
   try {
@@ -761,7 +758,7 @@ async function refuse(
     try {
       const log = openAudit(home);
       try {
-        appendAudit(log, { at, client, op, blocked: rule });
+        for (const rule of rules) appendAudit(log, { at, client, op, blocked: rule });
       } finally {
         closeSync(log);
       }
@@ -771,11 +768,23 @@ async function refuse(
   } catch (error) {
     failures.push(`its audit line failed: ${(error as Error).message}`);
   }
-  try {
-    onEvent?.({ type: 'rule.blocked', rule, client, at });
-  } catch (error) {
-    failures.push(`an event handler failed: ${error instanceof Error ? error.message : String(error)}`);
+  for (const rule of rules) {
+    try {
+      onEvent?.({ type: 'rule.blocked', rule, client, at });
+    } catch (error) {
+      failures.push(`an event handler failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
+  return failures;
+}
+
+// Records a batch the screen or the people policy refused (blocked) and throws its RuleError. A failure of the lock,
+// the audit line or the event joins the error's message.
+async function refuse(
+  home: string, { rule, reason }: { rule: string; reason: string }, client: string, op: Op, wait: number,
+  onEvent: Options['onEvent'],
+): Promise<never> {
+  const failures = await blocked(home, [rule], client, op, wait, onEvent);
   throw new RuleError(rule, failures.length === 0 ? reason : `${reason}, but ${failures.join('; ')}`);
 }
 
@@ -843,19 +852,50 @@ const writtenOf = (step: Step) => sha256(`${step.path}\0${step.text}`);
 // ms; an error, and writes nothing, when the vault's people folder is a symbolic link or a journal left behind cannot be
 // completed; an error that names the note when its commit or its audit line failed, after its events. A dry run runs the checks of the policy, the lines and the notes without the lock and returns the steps'
 // lines. It checks no write access (lock, audit log, a read-only note) and writes no note, folder, journal, audit line,
-// commit or event; a batch the policy or the screen refuses throws its RuleError without them.
+// commit or event; a batch the policy or the screen refuses throws its RuleError without them. With `drop`, a line the
+// screen finds is left out instead: `drop` takes the found texts with their rules, removes their lines and says how
+// many it removed and whether any write is left; the texts are read and screened again until the screen finds none.
+// Each rule that left a line out gets an audit line and a `rule.blocked` event (blocked), not in a dry run; a batch
+// with no write left writes nothing else. A found text whose line `drop` cannot remove refuses the batch.
 async function batch(
   home: string, vault: string, note: string, op: Op, texts: (root: string) => string[] | { rule: string; reason: string },
   { client, wait = WAIT_MS, onEvent, dryRun }: Options,
   validate: () => void, steps: (write: boolean) => Step[], eventsOf: (added: Added[], at: string) => VaultEvent[],
+  drop?: (found: Map<string, string>) => { removed: number; left: boolean },
 ) {
   const root = outsideVault(home, vault);
   peopleFolder(root);
   // Before the validation, whose errors quote the text.
-  const screened = texts(root);
-  const blocked = Array.isArray(screened) ? screen(rules(root), screened) : screened;
-  if (blocked && dryRun) throw new RuleError(blocked.rule, blocked.reason);
-  if (blocked) return refuse(home, blocked, client, op, wait, onEvent);
+  const left = new Set<string>();
+  let found;
+  for (;;) {
+    const screened = texts(root);
+    if (!Array.isArray(screened)) found = screened;
+    else {
+      const all = breaking(rules(root), screened);
+      found = all.values().next().value;
+      if (found && drop) {
+        const { removed, left: more } = drop(new Map([...all].map(([text, { rule }]) => [text, rule])));
+        if (removed > 0) {
+          for (const { rule } of all.values()) left.add(rule);
+          if (more) continue;
+          found = undefined;
+          if (!dryRun) {
+            const failures = await blocked(home, [...left], client, op, wait, onEvent);
+            if (failures.length > 0) throw new Error(`${note} stayed as it was: ${failures.join('; ')}`);
+          }
+          return [];
+        }
+      }
+    }
+    break;
+  }
+  if (found && dryRun) throw new RuleError(found.rule, found.reason);
+  if (found) return refuse(home, found, client, op, wait, onEvent);
+  if (left.size > 0 && !dryRun) {
+    const failures = await blocked(home, [...left], client, op, wait, onEvent);
+    if (failures.length > 0) throw new Error(`${note} stayed as it was: ${failures.join('; ')}`);
+  }
   validate();
   if (dryRun) return steps(false).flatMap((step) => step.added);
   const release = await lock(home, wait);
@@ -1632,21 +1672,24 @@ function checkWrite(write: NoteWrite) {
 // A view or front batch writes one note. Each note follows the people policy of config.json in `home` (people.ts): a
 // note it refuses refuses the batch; record, meeting, view and new note lines go in as the policy rewrites them, and a
 // people note they reach gets the `consent` key; a front matter change gets neither, as a tick. The screen reads each
-// write's new lines, as given and as rewritten, and the lines of `screen`, which a later batch writes, such as the daily
-// review's lines from the plan. `guard` checks a token under the lock before the journal and uses it up
-// right before the first note write. Returns the added lines with their notes, the notes it changed, and why a Home.md
-// entry stayed out.
+// write's new lines, as given and as rewritten. With `drop`, the daily run's batches leave out a line the screen finds
+// instead of refusing (drop below). `guard` checks a token under the lock before the journal and uses it up right before
+// the first note write. Returns the added lines with their notes, the notes it changed, and why a Home.md entry or a
+// line stayed out.
 // The rest is the batch's.
 export async function writeNotes(
-  home: string, vault: string, op: 'view' | 'front' | Multi, given: NoteWrite[], options: Options & { guard?: Guard; screen?: string[] },
+  home: string, vault: string, op: 'view' | 'front' | Multi, given: NoteWrite[], options: Options & { guard?: Guard; drop?: boolean },
 ) {
   checkClient(options.client);
-  // Copies: a later change to the caller's objects changes nothing of the batch.
-  let writes: NoteWrite[] = structuredClone(given);
-  const notes = [...new Set(writes.map((write) => write.note))];
-  if (notes.length === 0 && !options.screen?.length) return { added: [], changed: [], skipped: [] };
+  // Copies: a later change to the caller's objects changes nothing of the batch. `base` holds the writes as given, less
+  // the lines a drop left out; `writes` the same as the policy rewrote them.
+  const base: NoteWrite[] = structuredClone(given);
+  let writes: NoteWrite[] = structuredClone(base);
+  let notes = [...new Set(writes.map((write) => write.note))];
+  if (notes.length === 0) return { added: [], changed: [], skipped: [] };
   if (!isMulti(op) && (notes.length > 1 || writes.some((write) => write.kind !== op))) throw new Error(`a ${op} batch makes ${op} writes to one note`);
   for (const note of notes) noteParts(vault, note);
+  const dropped: string[] = [];
   const consent = new Map<string, string>();
   const kindOf = new Map<string, Kind>();
   const skipped: string[] = [];
@@ -1659,7 +1702,10 @@ export async function writeNotes(
     return { file, exists: missing.length === 0 && lstatSync(file, { throwIfNoEntry: false }) !== undefined, stored: join(realpathSync.native(folder), ...missing, name) };
   };
   const texts = (root: string) => {
-    const screened: string[] = [...options.screen ?? []];
+    writes = structuredClone(base);
+    notes = [...new Set(writes.map((write) => write.note))];
+    consent.clear();
+    const screened: string[] = [];
     const people = policy(home);
     for (const note of notes) {
       const { file, stored, exists } = place(note);
@@ -1798,11 +1844,88 @@ export async function writeNotes(
     }
     return list;
   };
+  // Leaves out each line of `base` whose text, as given or as the policy rewrote it in `writes`, the screen found.
+  const drop = (found: Map<string, string>) => {
+    let removed = 0;
+    const hit = (...texts: (string | undefined)[]) => texts.map((text) => (text === undefined ? undefined : found.get(text))).find(Boolean);
+    const gone = new Set<number>();
+    for (const note of new Set(base.map((write) => write.note))) {
+      // A new note whose first line, or Home.md entry, goes takes all its writes and its entry along, and its one message
+      // names no note: its path may hold the term.
+      const fresh = base.find((write) => write.note === note && write.fresh !== undefined)?.fresh?.replace(/\n$/, '');
+      const entry = (write: NoteWrite) => write.kind === 'home' && `projects/${write.project}.md` === note;
+      const rule = place(note).exists ? undefined : hit(fresh, ...base.filter(entry).map((write) => write.kind === 'home' ? write.project : undefined));
+      if (rule) {
+        base.forEach((write, i) => (write.note === note || entry(write)) && gone.add(i));
+        dropped.push(`a new note was left out by the rule ${JSON.stringify(rule)}`);
+        removed++;
+      }
+    }
+    base.forEach((write, i) => {
+      if (gone.has(i)) return;
+      const now = writes[i];
+      const left = (rule: string | undefined) => {
+        if (!rule) return false;
+        dropped.push(`a line for ${write.note} was left out by the rule ${JSON.stringify(rule)}`);
+        removed++;
+        return true;
+      };
+      switch (write.kind) {
+        case 'append': {
+          const kept = write.additions.filter((item, j) => !left(hit(item.text, now.kind === 'append' ? now.additions[j]?.text : undefined)));
+          if (kept.length === 0) gone.add(i);
+          write.additions = kept;
+          return;
+        }
+        case 'meeting': {
+          const rewritten = now.kind === 'meeting' ? now : undefined;
+          if (left(hit(write.heading, rewritten?.heading))) gone.add(i);
+          else write.lines = write.lines.filter((line, j) => !left(hit(line, rewritten?.lines[j])));
+          return;
+        }
+        case 'view': {
+          const rewritten = now.kind === 'view' ? now : undefined;
+          if (write.screen !== undefined) {
+            // The agent's lines only, as the policy wrote them in the same order.
+            const out = new Set(write.screen.filter((line, j) => left(hit(line, rewritten?.screen?.[j]))));
+            if (out.size === 0) return;
+            write.screen = write.screen.filter((line) => !out.has(line));
+            write.lines = write.lines.filter((line) => !out.has(line));
+          } else {
+            const kept = write.lines.filter((line, j) => !left(hit(line, rewritten?.lines[j])));
+            if (kept.length === write.lines.length) return;
+            if (kept.length === 0) gone.add(i);
+            write.lines = kept;
+          }
+          return;
+        }
+        case 'create':
+          // Whole: a fix note without its heading would block a rerun of the plan.
+          if (left(hit(...noteLines(write.text), ...(now.kind === 'create' ? noteLines(now.text) : [])))) gone.add(i);
+          return;
+        case 'front':
+          if (left(hit(...textsOf(write)))) gone.add(i);
+          return;
+        case 'home':
+          if (left(hit(write.project))) gone.add(i);
+      }
+    });
+    // A Home.md entry of a project note the batch no longer creates goes too, without a message.
+    const kept = base.filter((_, i) => !gone.has(i));
+    for (const [i, write] of base.entries()) {
+      if (write.kind === 'home' && !gone.has(i) && !kept.some((other) => other.note === `projects/${write.project}.md`) &&
+        !place(`projects/${write.project}.md`).exists) gone.add(i);
+    }
+    const rest = base.filter((_, i) => !gone.has(i));
+    base.length = 0;
+    base.push(...rest);
+    return { removed, left: base.length > 0 };
+  };
   await batch(home, vault, notes.length === 1 ? notes[0] : `the ${op}`, op, texts, options, () => writes.forEach(checkWrite), steps,
     (added, at) => added.map(({ id }): VaultEvent => ({
       type: 'item.added', id, kind: kindOf.get(id)!, note: out.find((entry) => entry.id === id)!.note, client: options.client, at,
-    })));
-  return { added: [...out], changed: [...changed], skipped: [...skipped] };
+    })), options.drop ? drop : undefined);
+  return { added: [...out], changed: [...changed], skipped: [...skipped, ...dropped] };
 }
 
 // A name in one folder: no separator, not . or ..

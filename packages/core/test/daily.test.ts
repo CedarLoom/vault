@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -167,15 +167,32 @@ test('a conflict names a note of the vault or of the plan: a made-up note is ref
   expect(snapshot()).toEqual(before);
 });
 
-test('the name of a note the plan creates goes through the rules screen, as its heading and its Home.md entry', async () => {
-  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n');
+test('screen drops the line: a note the plan creates whose name breaks a rule is not created, nor its Home.md entry, and the message names no note', async () => {
+  // The second rule matches only the folder project's path, as its Home.md entry holds it.
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n\n### Folder\nSkip: clientx/\n');
   writeFileSync(join(vault, 'Home.md'), '# Home\n\n## Tasks by project\n');
+  writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');
   writeFileSync(join(vault, 'inbox/a.txt'), 'a');
-  const before = snapshot();
-  await expect(run({
-    files: [{ file: 'a.txt', source: 'file a.txt 2026-12-06', add: [{ note: 'projects/acmecorp-billing.md', heading: 'Log', lines: ['- 2026-12-06 Kickoff'] }] }],
-  })).rejects.toThrow(/refused by the rule "Clients"/);
-  expect(snapshot()).toEqual(before);
+  const out = await run({
+    files: [{ file: 'a.txt', source: 'file a.txt 2026-12-06', add: [
+      { note: 'projects/acmecorp-billing.md', heading: 'Log', lines: ['- 2026-12-06 Kickoff'] },
+      { note: 'projects/clientx/clientx.md', heading: 'Log', lines: ['- 2026-12-06 Started'] },
+      { note: 'projects/web-shop.md', heading: 'Log', lines: ['- 2026-12-06 Shipped'] },
+    ] }],
+  });
+  expect(out.filter((line) => line.startsWith('Error: '))).toEqual([
+    'Error: a new note was left out by the rule "Clients"', 'Error: a new note was left out by the rule "Folder"',
+  ]);
+  expect(out.join('\n')).not.toMatch(/acmecorp|clientx/i);
+  expect(existsSync(join(vault, 'projects/acmecorp-billing.md'))).toBe(false);
+  expect(existsSync(join(vault, 'projects/clientx'))).toBe(false);
+  expect(readFileSync(join(vault, 'Home.md'), 'utf8')).toBe('# Home\n\n## Tasks by project\n');
+  expect(readFileSync(join(vault, 'projects/web-shop.md'), 'utf8')).toMatch(/^# web-shop\n\n## Log\n\n- 2026-12-06 Shipped \(source: file a\.txt 2026-12-06\) \^l[0-9a-z]{6}\n$/);
+  expect(existsSync(join(vault, 'inbox/a.txt'))).toBe(false);
+  const audit = readFileSync(join(home, 'audit.jsonl'), 'utf8');
+  expect(audit).toContain('"blocked":"Clients"');
+  expect(audit).toContain('"blocked":"Folder"');
+  expect(audit).not.toMatch(/acmecorp|clientx/i);
 });
 
 test('a plan line over 4000 characters is refused before any write; one of 4000 is taken', async () => {
@@ -189,16 +206,24 @@ test('a plan line over 4000 characters is refused before any write; one of 4000 
   expect(await run(plan(`- 2026-12-06 ${'a'.repeat(3987)}`))).toContain('added a.txt to projects/web-shop.md');
 });
 
-test('a conflict goes through the rules screen as the review writes it: a rule on its link refuses the plan before any write', async () => {
+test('daily run skips a line: a conflict line the screen finds as the review writes it is left out, and the run files the rest', async () => {
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Sources\nSkip: (source: rules.md)\n');
   writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');
   writeFileSync(join(vault, 'inbox/a.txt'), 'a');
-  const before = snapshot();
-  await expect(run({
+  const out = await run({
     files: [{ file: 'a.txt', source: 'file a.txt 2026-12-06', add: [{ note: 'projects/web-shop.md', heading: 'Log', lines: ['- 2026-12-06 A'] }] }],
     conflicts: [{ note: 'projects/web-shop.md', rule: 'Made-up rule' }],
-  })).rejects.toThrow('refused by the rule "Sources"');
-  expect(snapshot()).toEqual(before);
+    weekly: ['- Shipped the rules (source: rules.md)'],
+  });
+  // One for the weekly line, one for the review's; with no weekly line left, the run does not say it wrote one.
+  expect(out.filter((line) => line.startsWith('Error: '))).toEqual(Array(2).fill('Error: a line for daily/2026-12-14.md was left out by the rule "Sources"'));
+  expect(out.filter((line) => line.startsWith('weekly status'))).toEqual([]);
+  expect(out).toContain('review in daily/2026-12-14.md');
+  expect(readFileSync(join(vault, 'projects/web-shop.md'), 'utf8')).toContain('- 2026-12-06 A (source: file a.txt 2026-12-06)');
+  const day = readFileSync(join(vault, 'daily/2026-12-14.md'), 'utf8');
+  expect(day).toContain('### Possible rule conflicts\n\n\n');
+  expect(day).not.toContain('Made-up rule');
+  expect(day).not.toContain('## Weekly status');
 });
 
 test('an inbox file that changed after the plan was checked stays in inbox/, and the run goes on', async () => {

@@ -92,7 +92,7 @@ A person or note link in front matter is a quoted `"[[<name>]]"`, in a flow list
   - "forget <person>", with the `crm` pack on or off and in roles mode, by the steps of "Forget <person>" in `crm.md` next to this file: `sb forget <note>` prints the rows it deletes and edits, the session shows them to the user, and after their yes runs it again with `--token`. It deletes the person note and those rows, and takes this person out of a row naming others.
   - A Health change the user said yes to, which carries an undo id.
 - Every line the agent writes ends with a source, such as `(source: mail 2026-12-01 "Q3 plan")`, `(source: session web-shop 2026-12-01)` or `(source: chat)`.
-- A possible rule conflict is filed, said to the user and listed in the daily review. Nothing is blocked.
+- A possible rule conflict is filed, said to the user and listed in the daily review. Nothing is blocked. A line that breaks a rule of `rules.md` is left out of the write and reported, and the rest goes in.
 - Each write commits to the vault's git repository: first the user's own edits of the notes it writes, then its change. To undo an agent write, the user runs `git revert <commit>` in the vault, the commit `git log` shows for it; a revert refuses while other changes are staged.
 
 ## Never

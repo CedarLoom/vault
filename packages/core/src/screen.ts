@@ -55,14 +55,20 @@ export const secrets: [string, RegExp][] = [
   ['URL with password', /:\/\/[^\s\/?#@:"<>{|[\]]*:(?!\$\([A-Z_][A-Z0-9_]*\)@|\$[A-Z_][A-Z0-9_]*@|\*+@)[^\s\/?#@"<>{|[\]]+@/],
 ];
 
-// The first rule a text breaks, undefined when none does: its name, a rule's heading or `secret: <kind>`, and the
-// refusal that names it. A `Skip:` and a `Skip line:` term alike: a new line is all the text a write adds.
-export function screen(rules: Rule[], texts: string[]) {
+// Each text that breaks a rule, in order, with the first rule it breaks: its name, a rule's heading or
+// `secret: <kind>`, and the refusal that names it. A `Skip:` and a `Skip line:` term alike: a new line is all the text a
+// write adds.
+export function breaking(rules: Rule[], texts: string[]) {
+  const found = new Map<string, { rule: string; reason: string }>();
   for (const text of texts) {
+    if (found.has(text)) continue;
     const rule = rules.find(({ terms, lineTerms }) => [...terms, ...lineTerms].some((term) => holds(text, term)));
-    if (rule) return { rule: rule.heading, reason: `refused by the rule ${JSON.stringify(rule.heading)} in rules.md` };
-    const secret = secrets.find(([, pattern]) => pattern.test(text));
-    if (secret) return { rule: `secret: ${secret[0]}`, reason: `refused: a line holds a likely ${secret[0]}` };
+    if (rule) found.set(text, { rule: rule.heading, reason: `refused by the rule ${JSON.stringify(rule.heading)} in rules.md` });
+    const secret = rule ? undefined : secrets.find(([, pattern]) => pattern.test(text));
+    if (secret) found.set(text, { rule: `secret: ${secret[0]}`, reason: `refused: a line holds a likely ${secret[0]}` });
   }
-  return undefined;
+  return found;
 }
+
+// The first rule a text breaks, undefined when none does.
+export const screen = (rules: Rule[], texts: string[]) => breaking(rules, texts).values().next().value;

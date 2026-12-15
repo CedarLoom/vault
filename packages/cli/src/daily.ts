@@ -62,7 +62,10 @@ async function daily(args: string[]) {
       const vault = ensureVault(configuredVault(), configFile());
       const plan = readPlan(file);
       if (action === 'weekly') {
-        for (const line of await applyWeekly(configHome(), vault, plan, localDate(), { client })) console.log(line);
+        for (const line of await applyWeekly(configHome(), vault, plan, localDate(), { client })) {
+          if (line instanceof Error) console.error(`sb daily: ${line.message}`);
+          else console.log(line);
+        }
         return 0;
       }
       const config = loadConfig() ?? { vault };

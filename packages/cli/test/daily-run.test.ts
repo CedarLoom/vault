@@ -168,16 +168,17 @@ test('two mails and a session pointer give project notes, a meeting, a fix, arch
   const ok = `\n### Health\n\n- Ok: 8 notes checked, inbox 2 files, nothing for you.\n<!-- health {"counts":{${daily}}} -->\n`;
   assert.equal(readNote(`daily/${day}.md`), `# ${day}\n\n${review}${health}`);
 
-  // A pack line that breaks a rule refuses the run, which changes nothing; a second run's audit does not flag the first
-  // review's conflicts, which name the rule.
+  // A pack line that breaks a rule is left out of the review, and the run says so and goes on; a later run's audit does
+  // not flag the earlier reviews' conflicts, which name the rule.
   const payroll = '- Paid through #payroll (source: [billing](<../projects/billing.md>))';
-  const refused = apply({ files: [], review: { wins: [payroll] }, conflicts: plan.conflicts });
-  assert.equal(refused.status, 1);
-  assert.equal(refused.stderr, 'sb daily: refused by the rule "No notes from #payroll" in rules.md\n');
-  assert.equal(readNote(`daily/${day}.md`), `# ${day}\n\n${review}${health}`);
+  const dropped = apply({ files: [], review: { wins: [payroll] }, conflicts: plan.conflicts });
+  assert.equal(dropped.status, 0);
+  assert.equal(dropped.stderr, `sb daily: a line for daily/${day}.md was left out by the rule "No notes from #payroll"\n`);
+  const withoutWin = review.replace('- Billing draft done (source: [billing](<../projects/billing.md>))\n', '');
+  assert.equal(readNote(`daily/${day}.md`), `# ${day}\n\n${review}${health}\n${withoutWin}${ok}`);
   const again = apply({ files: [], review: { wins: ['- Billing draft done (source: [billing](<../projects/billing.md>))'] }, conflicts: plan.conflicts });
   assert.equal(again.status, 0, again.stderr);
-  assert.equal(readNote(`daily/${day}.md`), `# ${day}\n\n${review}${health}\n${review}${ok}`);
+  assert.equal(readNote(`daily/${day}.md`), `# ${day}\n\n${review}${health}\n${withoutWin}${ok}\n${review}${ok}`);
 });
 
 test('a note written before its archive move fails is printed, and a rerun adds its lines once, also after a tick', () => {
@@ -409,6 +410,13 @@ test('the weekly command writes only the weekly status, adds a line once and kee
   assert.equal(weekly([win]).status, 2);
   assert.equal(readNote(`daily/${day}.md`),
     `# ${day}\n\nMy own note.\n\n## Weekly status\n\n${win}\n- Decided to launch in March (source: [billing](<../projects/billing.md>))\n`);
+  // A line that breaks a rule stays out, and stderr names the rule, not the line.
+  writeFileSync(at('rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n');
+  const dropped = weekly({ weekly: ['- Shipped for acmecorp (source: chat)', '- Shipped the export (source: chat)'] });
+  assert.deepEqual([dropped.status, dropped.stdout, dropped.stderr], [0, `weekly status in daily/${day}.md\n`,
+    `sb daily: a line for daily/${day}.md was left out by the rule "Clients"\n`]);
+  assert.equal(readNote(`daily/${day}.md`), `# ${day}\n\nMy own note.\n\n## Weekly status\n\n${win}\n` +
+    '- Decided to launch in March (source: [billing](<../projects/billing.md>))\n- Shipped the export (source: chat)\n');
 });
 
 test('a daily run whose weekly status would pass the limit moves no file', () => {
@@ -458,6 +466,18 @@ test('in roles mode a plan files into the note of a group label and refuses a pe
   assert.ok(!existsSync(at('people/Sam Lee')));
   assert.equal(apply(plan('people/customer side.md')).status, 0);
   assert.equal(readNote('people/customer side.md'), '---\nconsent: 2020-01-01\n---\n# customer side\n\n## Log\n\n- 2026-12-06 Asked for the price list (source: file a.txt 2026-12-06)\n');
+});
+
+test('daily run skips a line: a filed line that breaks a rule stays out, the rest is filed, and stderr names the note and rule', () => {
+  const { at, apply, readNote } = scratch();
+  writeFileSync(at('rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n');
+  writeFileSync(at('inbox/a.txt'), 'a');
+  const r = apply({ files: [{ file: 'a.txt', source: 'file a.txt 2026-12-06', add: [{ note: 'projects/billing.md', heading: 'Log', lines: ['- 2026-12-06 Called acmecorp', '- 2026-12-06 Sent the invoice'] }] }] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, 'sb daily: a line for projects/billing.md was left out by the rule "Clients"\n');
+  assert.match(r.stdout, /^added a\.txt to projects\/billing\.md\n/);
+  assert.match(readNote('projects/billing.md'), /^# billing\n\n## Log\n\n- 2026-12-06 Sent the invoice \(source: file a\.txt 2026-12-06\)\n$/);
+  assert.ok(!existsSync(at('inbox/a.txt')));
 });
 
 test('an empty weekly status says none', () => {

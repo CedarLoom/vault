@@ -22,7 +22,7 @@ import type { Kind } from './kinds.ts';
 import { labels } from './people.ts';
 import { audit } from './rules.ts';
 import { rules as readRules } from './screen.ts';
-import { fenced, levels, rowsOf } from './sections.ts';
+import { fenced, levels, rowsOf, sectionRows } from './sections.ts';
 import { packs } from './templates.ts';
 import { DUE, isDate } from './values.ts';
 import { findTranscript } from './vault.ts';
@@ -461,17 +461,15 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
   const created = [...new Set(writes.filter((w) => w.note.startsWith('projects/') && !lstatSync(join(vault, w.note), { throwIfNoEntry: false })).map((w) => w.note))];
   const home_ = created.map((note): NoteWrite => ({ note: 'Home.md', kind: 'home', project: note.slice('projects/'.length, -'.md'.length) }));
   const weekly: NoteWrite[] = plan.weekly ? [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Weekly status', lines: plan.weekly }] : [];
-  // The batch screens the review's lines from the plan too, so a refused line refuses the plan before any write.
-  const headings = new Set(readRules(vault).map((r) => r.heading));
-  const reviewLines = [
-    ...Object.values(plan.review).flat(), ...plan.visibility, ...plan.conflicts.filter(([, rule]) => !headings.has(rule)).map(conflictLine),
-  ];
-  const { changed, skipped } = await writeNotes(home, vault, 'plan', [...writes, ...home_, ...weekly], { ...options, screen: reviewLines });
+  // A line the screen finds is left out and reported, and the run goes on.
+  const { changed, skipped } = await writeNotes(home, vault, 'plan', [...writes, ...home_, ...weekly], { ...options, drop: true });
   for (const f of plan.files) for (const note of new Set(f.writes.map((w) => w.note))) if (changed.includes(note)) yield `added ${f.file} to ${note}`;
   const homeText = changed.includes('Home.md') ? readFileSync(join(vault, 'Home.md'), 'utf8') : '';
   for (const note of created) if (homeText.includes(`![[${note.slice(0, -'.md'.length)}#Tasks]]`)) yield `Tasks embed of ${note} in Home.md`;
   for (const message of skipped) yield new Error(message);
-  if (plan.weekly) yield `weekly status in ${name}`;
+  // Only when a line of it is there: the screen may have left out each one.
+  const dayText = plan.weekly && lstatSync(join(vault, name), { throwIfNoEntry: false }) ? readFileSync(join(vault, name), 'utf8') : '';
+  if (sectionRows(dayText, ['## Weekly status'])?.some((row) => row.startsWith('- '))) yield `weekly status in ${name}`;
   const archived: string[] = [];
   for (const f of [...plan.files.filter((x) => !x.duplicate), ...plan.files.filter((x) => x.duplicate)]) {
     // Under the lock, the file must still hold the content the plan was checked with; a changed one stays in inbox/.
@@ -500,18 +498,20 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
   const tasks = dueTasks(vault, date);
   for (const message of tasks.errors) yield new Error(message);
   const body = review(home, vault, date, active, plan, health.lines, tasks.lines);
-  await writeNotes(home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Review', lines: body.lines, screen: body.screen }], options);
+  const written = await writeNotes(home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Review', lines: body.lines, screen: body.screen }], { ...options, drop: true });
+  for (const message of written.skipped) yield new Error(message);
   yield `review in ${name}`;
   yield `files left in inbox/: ${inboxFiles(vault).filter((f) => INGEST.test(f)).length}`;
 }
 
-// `sb daily weekly`: writes only the weekly status of a plan that holds only "weekly".
+// `sb daily weekly`: writes only the weekly status of a plan that holds only "weekly", without the lines the screen
+// finds; returns what it wrote and an Error for each line it left out.
 export async function applyWeekly(home: string, vault: string, raw: unknown, date: string, options: Options) {
   if (!raw || typeof raw !== 'object' || Object.keys(raw).join() !== 'weekly' || !Array.isArray((raw as { weekly: unknown }).weekly)) {
     throw new Error('a weekly plan holds only the key "weekly", a list of lines');
   }
   const plan = checkPlan(home, vault, raw, [], undefined);
   const name = `daily/${date}.md`;
-  const { changed } = await writeNotes(home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Weekly status', lines: plan.weekly ?? [] }], options);
-  return changed.length > 0 ? [`weekly status in ${name}`] : [];
+  const { changed, skipped } = await writeNotes(home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Weekly status', lines: plan.weekly ?? [] }], { ...options, drop: true });
+  return [...(changed.length > 0 ? [`weekly status in ${name}`] : []), ...skipped.map((message) => new Error(message))];
 }
