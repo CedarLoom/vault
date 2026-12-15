@@ -25,7 +25,7 @@ export function rules(root: string): Rule[] {
     throw error;
   }
   const found: Rule[] = [];
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const heading = /^#{1,6}\s+(.*\S)/.exec(line);
     if (heading) found.push({ heading: heading[1], terms: [] });
     const skip = /^Skip(?: line)?:\s*(.*\S)/i.exec(line);

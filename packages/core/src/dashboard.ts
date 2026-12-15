@@ -96,7 +96,7 @@ function frontMatter(text: string) {
 
 // The rows of a note body, headings included, with their level and their ## and ### headings; fenced code is left out.
 function rows(text: string) {
-  const body = text.replace(FRONT, '').split(/\r?\n/);
+  const body = text.replace(/^\uFEFF/, '').replace(FRONT, '').split(/\r?\n/);
   let h2: string | null = null;
   let h3: string | null = null;
   return levels(body).flatMap((level, i) => {

@@ -57,6 +57,13 @@ test('a skip line term matches the text in another Unicode form', async () => {
   expect(note()).toBe(plain);
 });
 
+test('a byte order mark before the first heading of rules.md keeps that rule', async () => {
+  writeFileSync(join(vault, 'rules.md'), '\uFEFF## Your rules\n\nSkip: salary\n');
+  const error = await refused([line('Asked about the salary band')]);
+  expect(error.rule).toBe('Your rules');
+  expect(note()).toBe(plain);
+});
+
 test('a skip term refuses', async () => {
   const error = await refused([line('Read the thread in #Payroll')]);
   expect(error.message).toBe('refused by the rule "Payroll channel" in rules.md');
