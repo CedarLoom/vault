@@ -12,7 +12,7 @@ test('prints the version', () => {
   const home = mkdtempSync(join(tmpdir(), 'sb-'));
   try {
     const result = spawnSync(process.execPath, [sb, '--version'], { env: { PATH: process.env.PATH, HOME: home }, encoding: 'utf8' });
-    expect(result.stdout).toBe('0.2.0\n'); // x-release-please-version
+    expect(result.stdout).toBe('0.3.0\n'); // x-release-please-version
     expect(result.status).toBe(0);
   } finally {
     rmSync(home, { recursive: true, force: true });
