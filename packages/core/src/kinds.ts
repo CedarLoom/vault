@@ -9,13 +9,22 @@ export const kinds = {
   meeting: { prefix: 'm', heading: 'Meetings' },
 } as const;
 export type Kind = keyof typeof kinds;
-// The views a batch writes as plain lines without block ids, by their heading, each with the folder of the notes it goes
-// into: the daily review, the weekly status and the Health block of a daily note, daily/<date>.md, and the
-// `Working with` lines of a people note. A view repeats or sums up what records hold, so it is no record.
+// The views a batch writes as plain lines without block ids, by their heading, each with the folder or note it goes
+// into: the daily review, the weekly status and the Health block of a daily note, daily/<date>.md, the
+// `Working with` lines of a people note, and the employer rules of rules.md and review criteria of goals.md that the
+// employer skill notes from company documents. A view repeats, sums up or notes what lies outside the records, so it is
+// no record.
 export const views = {
   Review: 'daily',
   'Weekly status': 'daily',
   Health: 'daily',
   'Working with': 'people',
+  'Employer rules': 'rules.md',
+  'Review criteria': 'goals.md',
 } as const;
+// The `###` subsections a view's lines may go under, by the employer skill's sections; the other views take none.
+export const viewParts: Partial<Record<View, readonly string[]>> = {
+  'Employer rules': ['May store', 'May not store', 'How to handle', 'Sources'],
+  'Review criteria': ['Levels', 'Scale', 'Review dates', 'Criteria', 'Sources'],
+};
 export type View = keyof typeof views;

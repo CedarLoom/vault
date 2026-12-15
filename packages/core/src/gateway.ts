@@ -23,14 +23,14 @@ import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'nod
 import { setTimeout as sleep } from 'node:timers/promises';
 import { editFront, type FrontChange } from './front.ts';
 import { type Base, commit, findCommit, first, IndexError, prepare, type Uncommitted } from './git.ts';
-import { type Kind, kinds, type View, views } from './kinds.ts';
+import { type Kind, kinds, type View, viewParts, views } from './kinds.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
 import { noteLines, noteRefusal, personNote, policy, refusals, rewrite, withConsent } from './people.ts';
 import { records } from './records.ts';
 import { rules, screen } from './screen.ts';
-import { addLines, fenced, homeEntry, rowsOf, sectionRows, unheld } from './sections.ts';
+import { addLines, bare, fenced, homeEntry, levels, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
 
 // A new line without its block id: a list line with its `(source: ...)`, or for a meeting its `### HH:MM title` line.
@@ -1315,7 +1315,8 @@ export async function supersede(home: string, snapshot: Snapshot, change: Supers
 // - meeting: a `### HH:MM title` meeting of a daily note with a new block id, unless the note has it, and its outcome
 //   lines under it, each with its source and without an id; a line the meeting holds is skipped.
 // - create: a new note of the text; a note that starts with the text stays as it is, one with other text is refused.
-// - view: lines of a view of kinds.ts (`views`), without block ids (viewText). `screen`, when given, names the lines of
+// - view: lines of a view of kinds.ts (`views`), without block ids (viewText), under its `### <under>` subsection when
+//   given, one of `viewParts`. `screen`, when given, names the lines of
 //   the view the screen reads, such as the daily review's lines from the plan, and leaves out those it copies from
 //   notes the screen passed or names from rules.md; each must be one of its lines.
 // - front: one change of the note's front matter (front.ts).
@@ -1325,7 +1326,7 @@ export type NoteWrite = { note: string; fresh?: string } & (
   | { kind: 'append'; additions: Addition[] }
   | { kind: 'meeting'; heading: string; lines: string[] }
   | { kind: 'create'; text: string }
-  | { kind: 'view'; view: View; lines: string[]; screen?: string[] }
+  | { kind: 'view'; view: View; lines: string[]; screen?: string[]; under?: string }
   | { kind: 'front'; change: FrontChange }
   | { kind: 'home'; project: string }
 );
@@ -1342,13 +1343,55 @@ const viewLines: Record<View, RegExp> = {
   Health: /^(- .*|<!-- health \{.*\} -->)$/,
   'Weekly status': viewLine,
   'Working with': viewLine,
+  // A line of text, never a heading, which would start a rule of the screen (screen.ts), nor a line of a rule's terms;
+  // no code fence and no comment anywhere in it, which would hide the lines after it, and no block id, which only the
+  // core gives.
+  'Employer rules': /^(?! {0,3}#)(?!\s*(?:skip(?: line)?|lines)\s*:)(?!\s*(?:`{3,}|~{3,}))(?!.*(?:<!--|%%))(?=.*\S)(?!.* \^[A-Za-z0-9-]+\s*$).*$/i,
+  'Review criteria': /^(?! {0,3}#)(?!\s*(?:`{3,}|~{3,}))(?!.*(?:<!--|%%))(?=.*\S)(?!.* \^[A-Za-z0-9-]+\s*$).*$/,
 };
+
+// Whether sections.ts finds the note's headings where note.ts and a Markdown reader do: the same heading rows, the
+// view's own heading written as `## <view>`, and no setext heading (a `===` or `---` row under a paragraph row below
+// the front matter), which neither parser reads as one.
+function plainHeadings(text: string, view: View) {
+  const note = parse(text);
+  const rows = rowsOf(text.replace(/^\uFEFF/, ''));
+  const level = levels(rows);
+  const front = note.front?.lines.length ?? 0;
+  const setext = rows.some((r, k) => k > front && level[k] === 0 && /^ {0,3}(=+|-+)[ \t]*$/.test(r) && level[k - 1] === 0 && rows[k - 1].trim() !== '');
+  const heading = (row: string) => row.replace(/^\uFEFF/, '').replace(/\r?\n$|\r$/, '');
+  const ours = rows.filter((_, k) => level[k]).map(heading).join('\n');
+  const odd = note.sections.some((s) => s.level === 2 && s.title === view && heading(s.heading).trimEnd() !== `## ${view}`);
+  return !setext && !odd && ours === note.sections.map((s) => heading(s.heading)).join('\n');
+}
 
 // The note's text with the view's lines. The review goes at the note's end, after a blank line, as `## Review` with its
 // block; the Health lines under `### Health` of the first `## Review`; the weekly status and `Working with` lines under
 // their heading, once each, the weekly status within WEEKLY_MAX lines unless the user grew it, and "- None" only to
-// start it.
-function viewText(note: string, text: string, view: View, lines: string[]) {
+// start it. The employer rules and review criteria go under their heading, or its `### <under>`, each line once, as
+// written; rules.md must hold `## Employer rules` above any `## Your rules`, as a new vault has it: at the note's end,
+// a `Skip:` line the user adds below would count under it. A note whose headings sections.ts reads otherwise than
+// the user sees them is refused.
+function viewText(note: string, text: string, view: View, lines: string[], under?: string) {
+  if (view === 'Employer rules' || view === 'Review criteria') {
+    if (!plainHeadings(text, view)) {
+      throw new Error(`${note} has a heading that is indented, empty, underlined, closed with # or inside an indented code fence: write each heading as # at the line's start, and ## ${view} as just that, and run again`);
+    }
+    // A byte order mark would hide a heading on the first row from sections.ts: it stays in front of the result.
+    const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+    const body = text.slice(bom.length);
+    if (view === 'Employer rules') {
+      const rows = rowsOf(body);
+      const level = levels(rows);
+      const at = (heading: string) => rows.findIndex((r, k) => level[k] === 2 && bare(r) === heading);
+      if (at('## Employer rules') < 0) throw new Error(`${note} has no ## Employer rules section: add it above ## Your rules and run again`);
+      if (at('## Your rules') >= 0 && at('## Your rules') < at('## Employer rules')) {
+        throw new Error(`${note} has ## Your rules above ## Employer rules: move ## Employer rules above it and run again`);
+      }
+    }
+    const same = (row: string, line: string) => row.trimEnd() === line.trimEnd();
+    return bom + addLines(note, body, [`## ${view}`, ...(under === undefined ? [] : [`### ${under}`])], unheld([], lines, same), same);
+  }
   if (view === 'Review') {
     if (fenced(rowsOf(text))) throw new Error(`${note} ends inside a code fence that never closes; close it and run again`);
     return `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}\n## Review\n\n${lines.join('\n')}\n`;
@@ -1417,9 +1460,14 @@ function checkWrite(write: NoteWrite) {
       return;
     case 'view': {
       if (!Object.hasOwn(views, write.view)) throw new Error(`no view under the heading ${write.view}`);
-      const where = views[write.view] === 'daily' ? daily !== null && isDate(daily[1]) : /^people\/(?:[^/]+\/)?[^/]+\.md$/.test(note);
+      const target = views[write.view];
+      const where = target === 'daily' ? daily !== null && isDate(daily[1]) :
+        target === 'people' ? /^people\/(?:[^/]+\/)?[^/]+\.md$/.test(note) : note === target;
       if (!where) {
-        throw new Error(`the view ${write.view} goes into ${views[write.view] === 'daily' ? 'a daily note, daily/<YYYY-MM-DD>.md' : 'a people note'}: ${note}`);
+        throw new Error(`the view ${write.view} goes into ${target === 'daily' ? 'a daily note, daily/<YYYY-MM-DD>.md' : target === 'people' ? 'a people note' : target}: ${note}`);
+      }
+      if (write.under !== undefined && !viewParts[write.view]?.includes(write.under)) {
+        throw new Error(`the view ${write.view} has no subsection ${JSON.stringify(write.under)}`);
       }
       for (const line of write.lines) {
         if (/[\r\n]/.test(line) || !line.isWellFormed() || breaksSection(line) || !viewLines[write.view].test(line)) {
@@ -1575,7 +1623,7 @@ export async function writeNotes(
           }
           text = addLines(note, text, ['## Meetings', entry.heading], entry.lines);
         } else if (entry.kind === 'view') {
-          text = viewText(note, text, entry.view, entry.lines);
+          text = viewText(note, text, entry.view, entry.lines, entry.under);
         } else if (entry.kind === 'front') {
           text = editFront(text, note, entry.change);
         } else {

@@ -7,9 +7,9 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { Achievement, Commitment, Decision, Goals, IsoDate, Log, Meeting, Task } from '@second-brain/schema';
 import {
   type Added, append, breaksSection, ConflictError, create, fill, type Options, outsideVault, read, RuleError,
-  type Snapshot, supersede, tick,
+  type Snapshot, supersede, tick, writeNotes,
 } from './gateway.ts';
-import { type Kind, kinds } from './kinds.ts';
+import { type Kind, kinds, type View, viewParts, views } from './kinds.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
@@ -646,4 +646,25 @@ export async function supersedeDecision(
   return options.dryRun ?
     { note: snapshot.path, dryRun: true, line: next.line, text: withoutId(next.text), supersedes } :
     { note: snapshot.path, ...next, supersedes };
+}
+
+// `section add`: plain lines under a view of its own note, `## Employer rules` of rules.md or `## Review criteria` of
+// goals.md, or under one of its `###` subsections (viewParts), as the employer skill notes them, through writeNotes. A
+// line the section holds is not added again. Throws ShapeError for another note, heading or subsection; the gateway
+// refuses a line that is a heading or, in rules.md, a line of a rule's terms such as `Skip:`. Returns whether the note
+// changed.
+export async function addSection(
+  home: string, vault: string, input: { note: string; heading: string; under?: string; lines: string[] }, options: Options,
+) {
+  const { note, heading, under, lines } = input;
+  if (!Object.hasOwn(viewParts, heading) || views[heading as View] !== note) {
+    throw new ShapeError(`section add writes ## Employer rules of rules.md or ## Review criteria of goals.md: ${note} ## ${heading}`);
+  }
+  const view = heading as View;
+  if (under !== undefined && !viewParts[view]?.includes(under)) {
+    throw new ShapeError(`## ${heading} takes the subsections ${viewParts[view]?.join(', ')}: ${under}`);
+  }
+  if (lines.length === 0) throw new ShapeError('section add takes at least one line');
+  const { changed } = await writeNotes(home, vault, 'view', [{ note, kind: 'view', view, lines, ...(under !== undefined && { under }) }], options);
+  return changed.length > 0;
 }

@@ -233,3 +233,48 @@ test('decision supersede: prints the preview and token as JSON, writes nothing; 
   expect([dash.stderr, dash.status]).toEqual(['', 0]);
   expect(JSON.parse(dash.stdout).new.text).toBe(`- 2026-12-15 -20% budget [status:: accepted] [supersedes:: ^${d}] (source: chat)`);
 });
+
+// A HOME with a vault, and `sb section add` with the input on standard input.
+function sectionHome() {
+  const dir = home();
+  const env = { PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: join(dir, 'config') };
+  const add = (input: string, ...args: string[]) => spawnSync(process.execPath, [sb, 'section', 'add', ...args], { env, encoding: 'utf8', input });
+  return { dir, add };
+}
+const intro = 'Noted for you from company documents; no agent deletes, moves or sends a file because of them.';
+const store = '- Work notes may stay on the company laptop. (source: IT policy, 3.2, read 2026-12-08)';
+const rulesNew = '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Pay\nSkip line: salary\n';
+const rulesWith = `# Rules\n\n## Employer rules\n\n${intro}\n\n### May store\n\n${store}\n\n## Your rules\n\n### Pay\nSkip line: salary\n`;
+
+test('section add appends the lines of standard input under ## Employer rules and its subsection, once each', () => {
+  const { dir, add } = sectionHome();
+  writeFileSync(join(dir, 'vault', 'rules.md'), rulesNew);
+  const first = add(`${intro}\n`, 'rules.md', 'Employer rules');
+  expect([first.stdout, first.stderr, first.status]).toEqual(['added to rules.md\n', '', 0]);
+  const second = add(`\n${store}\n\n`, 'rules.md', 'Employer rules', '--under', 'May store');
+  expect([second.stdout, second.status]).toEqual(['added to rules.md\n', 0]);
+  expect(note(dir, 'rules.md')).toBe(rulesWith);
+  expect(add(`${store}\n`, 'rules.md', 'Employer rules', '--under', 'May store').stdout).toBe('rules.md holds every line\n');
+  expect(note(dir, 'rules.md')).toBe(rulesWith);
+});
+
+test('section add exits 1 for another heading or subsection, a rule or no lines, 2 for a bad line, a missing note or a bad call', () => {
+  const { dir, add } = sectionHome();
+  writeFileSync(join(dir, 'vault', 'rules.md'), rulesWith);
+  for (const [input, args, status, message] of [
+    ['- A rule\n', ['rules.md', 'Your rules'], 1, 'section add writes ## Employer rules of rules.md or ## Review criteria of goals.md'],
+    ['- Sam (source: chat)\n', ['people', 'Working with'], 1, 'section add writes ## Employer rules of rules.md or ## Review criteria of goals.md'],
+    ['- A rule\n', ['rules.md', 'Employer rules', '--under', 'Skip'], 1, '## Employer rules takes the subsections'],
+    ['- Salary data stays in HR.\n', ['rules.md', 'Employer rules'], 1, 'refused by the rule "Pay" in rules.md'],
+    ['\n\n', ['rules.md', 'Employer rules'], 1, 'section add takes at least one line'],
+    ['Skip: pay\n', ['rules.md', 'Employer rules'], 2, 'not of its form'],
+    ['- Mentoring: grows seniors\n', ['goals.md', 'Review criteria'], 2, 'goals.md is missing'],
+    ['- A rule\n', ['rules.md'], 2, 'usage: sb section add'],
+  ] as const) {
+    const refused = add(input, ...args);
+    expect([refused.stdout, refused.status], message).toEqual(['', status]);
+    expect(refused.stderr).toContain(message);
+  }
+  expect(note(dir, 'rules.md')).toBe(rulesWith);
+  expect(existsSync(join(dir, 'vault', 'goals.md'))).toBe(false);
+});

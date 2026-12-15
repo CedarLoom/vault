@@ -69,6 +69,63 @@ test('view heading refused: a view writes only its fixed headings of a daily or 
   expect(audit().map(({ op, commit, uncommitted }) => [op, commit, uncommitted])).toEqual([['view', null, 'no-repository']]);
 });
 
+// rules.md as a new vault has it, with one rule of the user.
+const rulesMd = '# Rules\n\nIntro.\n\n## Employer rules\n\n## Your rules\n\n### Pay\nSkip line: salary\n';
+const employer = (lines: string[], under?: string, note = 'rules.md') =>
+  writeNotes(home, vault, 'view', [{ note, kind: 'view', view: 'Employer rules', lines, ...(under !== undefined && { under }) }], options);
+
+test('employer rules view: lines land under ## Employer rules or its subsection, each once as written, and ## Your rules stays', async () => {
+  writeFileSync(at('rules.md'), `\uFEFF${rulesMd}`);
+  await employer(['Noted.', 'Noted.']);
+  await employer(['- Notes may stay on the laptop. (source: IT policy, 3, read 2026-12-08)'], 'May store');
+  await employer(['- Notes may stay on the laptop.'], 'May store');
+  await employer(['Noted.']);
+  await employer(['- IT policy: it.pdf, read 2026-12-08  '], 'Sources');
+  await employer(['- IT policy: it.pdf, read 2026-12-08  '], 'Sources');
+  expect(readFileSync(at('rules.md'), 'utf8')).toBe('\uFEFF# Rules\n\nIntro.\n\n## Employer rules\n\nNoted.\n\n### May store\n\n' +
+    '- Notes may stay on the laptop. (source: IT policy, 3, read 2026-12-08)\n- Notes may stay on the laptop.\n\n' +
+    '### Sources\n\n- IT policy: it.pdf, read 2026-12-08  \n\n## Your rules\n\n### Pay\nSkip line: salary\n');
+  expect(audit().map(({ op }) => op)).toEqual(['view', 'view', 'view', 'view']);
+
+  await expect(employer(['- Salary data stays in HR.'], 'May not store')).rejects.toThrow('refused by the rule "Pay" in rules.md');
+  writeFileSync(at('goals.md'), '---\ntags: [work]\n---\n# Goals\n\nIntro.\n');
+  const criteria = (lines: string[]) =>
+    writeNotes(home, vault, 'view', [{ note: 'goals.md', kind: 'view', view: 'Review criteria', lines, under: 'Levels' }], options);
+  await criteria(['Target: Staff Engineer II', 'Target: Staff Engineer II']);
+  await criteria(['Target: Staff Engineer']);
+  expect(readFileSync(at('goals.md'), 'utf8')).toBe('---\ntags: [work]\n---\n# Goals\n\nIntro.\n\n## Review criteria\n\n### Levels\n\nTarget: Staff Engineer II\nTarget: Staff Engineer\n');
+  // CRLF rows, a byte order mark before the first heading and a heading with a trailing tab still find the section.
+  writeFileSync(at('goals.md'), '\uFEFF## Review criteria\t\r\n\r\n### Levels\r\n\r\nA\r\n\r\n## Other\r\n');
+  await criteria(['B']);
+  await criteria(['B']);
+  expect(readFileSync(at('goals.md'), 'utf8')).toBe('\uFEFF## Review criteria\t\r\n\r\n### Levels\r\n\r\nA\r\nB\n\r\n## Other\r\n');
+});
+
+test('employer rules view refused: a rule line, a heading or block id, another note or subsection, a note whose headings read two ways', async () => {
+  writeFileSync(at('goals.md'), '# Goals\n');
+  const refused: [string, Parameters<typeof writeNotes>[3][number], RegExp][] = [
+    ...['Skip: pay', 'skip line: pay', ' Lines: *.md x', '### Extra', ' ### Extra', '- A rule ^r1a2b3', '', '    ```', '\t~~~', '<!-- x', '%% x', '- A rule %% hidden', '- A rule <!-- hidden'].map((line): [string, Parameters<typeof writeNotes>[3][number], RegExp] =>
+      [rulesMd, { note: 'rules.md', kind: 'view', view: 'Employer rules', lines: [line] }, /not of its form/]),
+    [rulesMd, { note: 'goals.md', kind: 'view', view: 'Review criteria', lines: ['### Extra'] }, /not of its form/],
+    [rulesMd, { note: 'projects/x.md', kind: 'view', view: 'Employer rules', lines: ['- x'] }, /goes into rules.md/],
+    [rulesMd, { note: 'goals.md', kind: 'view', view: 'Employer rules', lines: ['- x'] }, /goes into rules.md/],
+    [rulesMd, { note: 'rules.md', kind: 'view', view: 'Employer rules', lines: ['- x'], under: 'Skip' }, /no subsection "Skip"/],
+    [rulesMd, { note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: chat)'], under: 'May store' }, /no subsection/],
+    ['# Rules\n\n## Your rules\n', { note: 'rules.md', kind: 'view', view: 'Employer rules', lines: ['- x'] }, /has no ## Employer rules/],
+    ['# Rules\n\n## Your rules\n\n## Employer rules\n', { note: 'rules.md', kind: 'view', view: 'Employer rules', lines: ['- x'] }, /## Your rules above/],
+    ...['## Employer rules\n\n ## Your rules\n', '## Employer rules\n\n##\n', '## Employer rules\n\n    ```\n## Your rules\n    ```\n',
+      '## Employer rules\n\nYour rules\n----------\n', '## Employer rules ##\n\n## Your rules\n'].map((text): [string, Parameters<typeof writeNotes>[3][number], RegExp] =>
+      [`# Rules\n\n${text}`, { note: 'rules.md', kind: 'view', view: 'Employer rules', lines: ['- x'], under: 'Sources' }, /has a heading that is indented/]),
+  ];
+  for (const [text, write, message] of refused) {
+    writeFileSync(at('rules.md'), text);
+    const before = tree();
+    await expect(writeNotes(home, vault, 'view', [write], options), JSON.stringify(write)).rejects.toThrow(message);
+    expect(tree()).toEqual(before);
+  }
+  expect(existsSync(join(home, 'audit.jsonl'))).toBe(false);
+});
+
 test('move outside archive refused: a move takes an inbox file to archive/<date>/ only, never over a file, and back', async () => {
   writeFileSync(at('projects/billing.md'), '# billing\n');
   writeFileSync(at('inbox/a.txt'), 'a');

@@ -12,6 +12,7 @@ import { migrate } from './migrate.ts';
 import { queryCommands } from './queries.ts';
 import { rulesCommands } from './rules.ts';
 import { search } from './search.ts';
+import { sectionCommands } from './section.ts';
 import { session } from './session.ts';
 import { setupCommands } from './setup.ts';
 import { toolsCommands } from './tools.ts';
@@ -24,7 +25,7 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 
 // The commands of `sb`, by name: a new command registers here.
 const commands = new Map<string, Command>([
-  ...recordCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...toolsCommands, ...healthCommands, ...dailyCommands, ...dashboardCommands, ['doctor', doctor], ['evidence', evidence], ['get', get],
+  ...recordCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...toolsCommands, ...healthCommands, ...dailyCommands, ...dashboardCommands, ...sectionCommands, ['doctor', doctor], ['evidence', evidence], ['get', get],
   ['import', importCommand], ['migrate', migrate], ['search', search], ['session', session], ['validate', validate],
 ]);
 
