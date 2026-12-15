@@ -6,14 +6,14 @@
 # of Chart.js are not delayed (the cooldown applies to version updates only); other npm security updates wait 3 days
 # too, as `minimumReleaseAge` in pnpm-workspace.yaml holds every npm release back but Chart.js.
 # Each group takes minor and patch updates only: a major opens its own pull request per dependency, so it gets its own
-# review and a failing major does not hold back the patches. Every entry allows 200 open pull requests, more
-# than its dependencies, so open majors cannot block the weekly group.
+# review and a failing major does not hold back the patches, unless five version-update pull requests of the entry are
+# open: GitHub's default limit then holds back new ones, the group included, until one is merged or closed.
+# Security updates are grouped the same way, in the *-security groups.
 version: 2
 updates:
   - package-ecosystem: github-actions
     commit-message: { prefix: chore, include: scope }
     directory: /
-    open-pull-requests-limit: 200
     schedule:
       interval: weekly
     cooldown:
@@ -22,10 +22,13 @@ updates:
       actions:
         patterns: ['*']
         update-types: [minor, patch]
+      actions-security:
+        applies-to: security-updates
+        patterns: ['*']
+        update-types: [minor, patch]
   - package-ecosystem: npm
     commit-message: { prefix: chore, include: scope }
     directory: /
-    open-pull-requests-limit: 200
     schedule:
       interval: weekly
     cooldown:
@@ -36,5 +39,9 @@ updates:
         update-types: ['version-update:semver-major']
     groups:
       npm:
+        patterns: ['*']
+        update-types: [minor, patch]
+      npm-security:
+        applies-to: security-updates
         patterns: ['*']
         update-types: [minor, patch]
