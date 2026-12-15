@@ -18,8 +18,8 @@
 ## Repo rules
 
 - Only `packages/core` writes the vault: new code writes through it, and the CLI, MCP server, hooks and skills call its functions. The hooks and skills that write the vault today do so until they move into the core ([ADR-002](docs/adr/002-one-write-gateway.md)).
-- Writes through the core are additive. Tick, supersede, alias, forget and health fixes are the only in-place edits, each behind a `preview` and `--yes`.
-- The archive moves of inbox files, by `sb daily apply`, a Health answer and its undo, run under the vault lock and never replace a file; each run's moves get one empty commit whose subject names no file.
+- Writes through the core are additive. Tick, supersede and forget are the only in-place edits, each behind a `preview` and `--yes`.
+- The archive moves of inbox files, by `sb daily apply` and its Health step, run under the vault lock and never replace a file; a daily run's archive moves get one empty commit and its Health step's moves a second, each with a subject that names no file.
 - Critical:
   - A change to where an existing vault write lands: which file, or where in it.
   - A change that adds or alters a move, a delete or an in-place edit in the vault, or weakens its preview or `--yes`. The vault holds the user's notes. A write that replaces its file through a temp file and a rename is that write, not a move or a delete.

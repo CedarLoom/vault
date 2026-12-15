@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -166,46 +166,6 @@ test('get by id: prints the line record of a block id, with or without its caret
   const missing = run(dir, ['get', 't000000']);
   expect([missing.stdout, missing.stderr.split('\n').at(-2), missing.status]).toEqual(['', 'sb get: no line holds ^t000000', 1]);
   expect(run(dir, ['get', 'projects/shop.md']).status).toBe(2);
-});
-
-test('doctor: prints the crontab line of the daily run with its config folder, allowing Bash(sb *) and no node', () => {
-  const dir = home();
-  const result = run(dir, ['doctor']);
-  expect([result.stdout, result.stderr, result.status]).toEqual([
-    '0 7 * * * cd "$HOME/vault" && PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" SECOND_BRAIN_HOME="$HOME/config" ' +
-      'claude -p "/second-brain:daily" --permission-mode acceptEdits --add-dir "$HOME/config" --allowedTools "Bash(sb *)" Read ' +
-      '>> /tmp/second-brain-daily.log 2>&1\n',
-    '', 0,
-  ]);
-});
-
-test('on macOS sb doctor prints the privacy warning', { skip: process.platform !== 'darwin' }, () => {
-  const dir = home();
-  mkdirSync(join(dir, 'Documents'));
-  writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault: '~/Documents/vault' }));
-  cpSync(join(dir, 'vault'), join(dir, 'Documents/vault'), { recursive: true });
-  const result = run(dir, ['doctor']);
-  expect([result.stdout, result.stderr, result.status]).toEqual([
-    '0 7 * * * cd "$HOME/Documents/vault" && PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" SECOND_BRAIN_HOME="$HOME/config" ' +
-      'claude -p "/second-brain:daily" --permission-mode acceptEdits --add-dir "$HOME/config" --allowedTools "Bash(sb *)" Read ' +
-      '>> /tmp/second-brain-daily.log 2>&1\n',
-    'the vault is under ~/Documents: macOS privacy protection blocks scheduled jobs there, so a scheduled daily run could not read or write it\n', 0,
-  ]);
-});
-
-test('doctor: README shows the crontab line it prints for ~/second-brain and ~/.config/second-brain', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'sb-records-'));
-  scratch.push(dir);
-  mkdirSync(join(dir, 'second-brain'));
-  mkdirSync(join(dir, '.config/second-brain'), { recursive: true });
-  writeFileSync(join(dir, '.config/second-brain/config.json'), JSON.stringify({ vault: '~/second-brain' }));
-  const line = '0 7 * * * cd "$HOME/second-brain" && PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" ' +
-    'SECOND_BRAIN_HOME="$HOME/.config/second-brain" claude -p "/second-brain:daily" --permission-mode acceptEdits ' +
-    '--add-dir "$HOME/.config/second-brain" --allowedTools "Bash(sb *)" Read >> /tmp/second-brain-daily.log 2>&1';
-  const result = spawnSync(process.execPath, [sb, 'doctor'], { env: { PATH: process.env.PATH, HOME: dir }, encoding: 'utf8' });
-  expect([result.stdout, result.stderr, result.status]).toEqual([`${line}\n`, '', 0]);
-  const readme = readFileSync(fileURLToPath(new URL('../../../README.md', import.meta.url)), 'utf8');
-  expect(readme).toContain(`\n\`\`\`text\n${line}\n\`\`\`\n`);
 });
 
 test('task tick preview then yes: the preview prints as JSON and writes nothing; with --yes the tick writes its --date', () => {

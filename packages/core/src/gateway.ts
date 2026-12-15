@@ -6,9 +6,9 @@
 // supersede one. A batch whose new text breaks a rule of the screen (screen.ts) writes nothing: its refusal gets a
 // `rule.blocked` event that names the rule, never the text or the note.
 // startRepository starts the vault's git repository under the vault lock. writeNotes writes several notes in one batch
-// and one commit: record lines, meetings, new notes, the views of kinds.ts, front matter changes and the Home.md entry
-// of a new project. moveFile moves one inbox file to the archive, or back, under the lock and with no commit, as raw
-// material stays out of git; commitMoves records a run's moves in one empty commit that names no file.
+// and one commit: record lines, meetings, new notes, the views of kinds.ts and the Home.md entry of a new project.
+// moveFile moves one inbox file to the archive under the lock and with no commit, as raw material stays out of git;
+// commitMoves records a run's moves in one empty commit that names no file.
 import { randomBytes, randomInt } from 'node:crypto';
 import {
   accessSync, type BigIntStats, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, linkSync,
@@ -18,7 +18,6 @@ import {
 import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { editFront, type FrontChange } from './front.ts';
 import { commit, first, prepare } from './git.ts';
 import { type Kind, kinds, type View, viewParts, views } from './kinds.ts';
 import { parseLine } from './line.ts';
@@ -43,11 +42,11 @@ export type VaultEvent =
 // `dryRun` runs every check of the batch and returns its lines without writing anything.
 export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean };
 // The kinds of batch: lines added under their headings, a new note, an empty section filled, a task line ticked, a
-// decision line superseded by a new one, a view written, a front matter change, an inbox file moved, or a batch of
-// several notes: a daily plan, a health answer or its undo.
-type Op = 'append' | 'create' | 'fill' | 'tick' | 'supersede' | 'view' | 'front' | 'move' | 'forget' | Multi;
-type Multi = 'plan' | 'answer' | 'undo';
-const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'answer' || op === 'undo';
+// decision line superseded by a new one, a view written, an inbox file moved, or a batch of several notes: a daily
+// plan.
+type Op = 'append' | 'create' | 'fill' | 'tick' | 'supersede' | 'view' | 'move' | 'forget' | Multi;
+type Multi = 'plan';
+const isMulti = (op: unknown): op is Multi => op === 'plan';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
 type Stat = { dev: bigint; ino: bigint; mode: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 // A note as read: `path` is relative to `vault`, with `/` between its parts.
@@ -395,7 +394,7 @@ function replace(file: string, path: string, text: string, read: Stat) {
 // counts of the notes and mentions it changed.
 type Batch = { client: string } & (
   | { op: 'append' | 'tick' | 'supersede' | Multi; ids: string[] }
-  | { op: 'create' | 'fill' | 'view' | 'front' | 'move' }
+  | { op: 'create' | 'fill' | 'view' | 'move' }
   | { op: 'forget'; ids: string[]; notes: number; mentions: number }
 );
 // The commit subject of a batch, `<client>: <op>` and what it did; the note's path follows it, but for a forget, whose
@@ -468,7 +467,7 @@ function peopleFolder(root: string) {
 
 // The record of a batch of these steps by `client`, for its commit subject.
 function recordOf(op: Op, client: string, steps: Step[]): Batch {
-  if (op === 'create' || op === 'fill' || op === 'view' || op === 'front' || op === 'move') return { client, op };
+  if (op === 'create' || op === 'fill' || op === 'view' || op === 'move') return { client, op };
   const ids = steps.flatMap((step) => step.added.map((entry) => entry.id));
   if (op === 'forget') {
     const sum = (key: 'notes' | 'mentions') => steps.reduce((total, step) => total + step.counts![key], 0);
@@ -922,7 +921,6 @@ export async function forget(home: string, vault: string, change: Forget, option
 //   given, one of `viewParts`. `screen`, when given, names the lines of
 //   the view the screen reads, such as the daily review's lines from the plan, and leaves out those it copies from
 //   notes the screen passed or names from rules.md; each must be one of its lines.
-// - front: one change of the note's front matter (front.ts).
 // - home: the Tasks embed of a project in Home.md (sections.ts); a missing Home.md stays missing, and one that cannot
 //   take it stays as it is, and the batch reports why.
 export type NoteWrite = { note: string; fresh?: string } & (
@@ -930,7 +928,6 @@ export type NoteWrite = { note: string; fresh?: string } & (
   | { kind: 'meeting'; heading: string; lines: string[] }
   | { kind: 'create'; text: string }
   | { kind: 'view'; view: View; lines: string[]; screen?: string[]; under?: string }
-  | { kind: 'front'; change: FrontChange }
   | { kind: 'home'; project: string }
 );
 // The guard of a batch: `check`, under the lock, throws for a change that is no longer the one computed before it.
@@ -1004,7 +1001,6 @@ export function textsOf(write: NoteWrite) {
     case 'meeting': return [write.heading, ...write.lines];
     case 'create': return textLines(write.text);
     case 'view': return write.lines;
-    case 'front': return 'add' in write.change ? [write.change.add] : 'to' in write.change ? write.change.to.split('\n') : [];
     case 'home': return [];
   }
 }
@@ -1057,29 +1053,18 @@ function checkWrite(write: NoteWrite) {
       }
       return;
     }
-    case 'front': {
-      // A Health answer or undo names its note by a Done line, which anyone can edit: raw material and hidden files stay out.
-      const parts = note.split('/');
-      if (parts[0] === 'inbox' || parts[0] === 'archive' || !parts.every((part) => isName(part) && !part.startsWith('.'))) {
-        throw new Error(`a front matter change goes into a note outside inbox/, archive/ and hidden folders: ${note}`);
-      }
-      const rows = Object.values(write.change).join('\n');
-      if (/\r/.test(rows) || !rows.isWellFormed()) throw new Error(`a front matter change of ${note} holds a carriage return or a lone surrogate`);
-      return;
-    }
     case 'home':
       if (note !== 'Home.md' || !/^[^/]+(\/[^/]+)?$/.test(write.project)) throw new Error(`a Home.md entry names a project note: ${write.project}`);
   }
 }
 
 // Writes the notes of `writes` in one batch of op `op`: one lock and one commit (batch). The writes of one note apply
-// in their order to the note as read under the lock; a note that ends as it was gets no write. A view or front batch
-// writes one note. The screen reads each write's new lines. With `drop`, the daily run's batches leave out a line the
-// screen finds instead of refusing (drop below). `guard` checks the change under the lock before git's checks. Returns
-// the added lines with their notes, the notes it changed, and why a Home.md entry or a line stayed out. The rest is the
-// batch's.
+// in their order to the note as read under the lock; a note that ends as it was gets no write. A view batch writes one
+// note. The screen reads each write's new lines. With `drop`, the daily run's batches leave out a line the screen finds
+// instead of refusing (drop below). Returns the added lines with their notes, the notes it changed, and why a Home.md
+// entry or a line stayed out. The rest is the batch's.
 export async function writeNotes(
-  home: string, vault: string, op: 'view' | 'front' | Multi, given: NoteWrite[], options: Options & { guard?: Guard; drop?: boolean },
+  home: string, vault: string, op: 'view' | Multi, given: NoteWrite[], options: Options & { drop?: boolean },
 ) {
   checkClient(options.client);
   // A copy: a later change to the caller's objects changes nothing of the batch. It holds the writes as given, less the
@@ -1109,7 +1094,7 @@ export async function writeNotes(
       for (const write of writes) {
         if (write.note !== note) continue;
         // A view's screen names the lines the agent supplied: only they are screened; the others, copies of vault lines
-        // and lines the core builds such as undo data, go in as given.
+        // and lines the core builds such as the Health block's, go in as given.
         if (write.kind === 'view' && write.screen !== undefined) screened.push(...write.screen);
         else screened.push(...textsOf(write), ...(write.kind === 'home' ? [write.project] : []));
       }
@@ -1169,8 +1154,6 @@ export async function writeNotes(
           text = addLines(note, text, ['## Meetings', entry.heading], entry.lines);
         } else if (entry.kind === 'view') {
           text = viewText(note, text, entry.view, entry.lines, entry.under);
-        } else if (entry.kind === 'front') {
-          text = editFront(text, note, entry.change);
         } else {
           try {
             text = homeEntry(text, entry.project);
@@ -1196,7 +1179,6 @@ export async function writeNotes(
         list.push({ path, text: bytes, added, put: () => putNew(where.folder, where.missing, file, bytes, 0o644, note) });
       }
     }
-    options.guard?.check();
     return list;
   };
   // Leaves out each line of `writes` whose text the screen found.
@@ -1251,8 +1233,7 @@ export async function writeNotes(
           return;
         }
         case 'create':
-        // A create goes whole: a fix note without its heading would block a rerun of the plan.
-        case 'front':
+          // Whole: a fix note without its heading would block a rerun of the plan.
           if (left(hit(...textsOf(write)))) gone.add(i);
           return;
         case 'home':
@@ -1288,42 +1269,23 @@ export function inboxFolder(path: string) {
   return rest[0].startsWith('.') || rest[0].toLowerCase() === 'skipped' ? undefined : rest[0];
 }
 
-// Whether `archived` is where a move put the inbox file `from`: archive/<date>/[<folder>[-<n>]/]<name>, its name the
-// file's own or that name with the -<n> a taken one gets.
-function archivedFrom(archived: string, from: string) {
-  const folder = inboxFolder(from);
-  const [dir, day, ...rest] = archived.split('/');
-  const sub = folder === null ? rest.length === 1 : folder !== undefined && rest.length === 2 &&
-    (rest[0] === folder || (rest[0].startsWith(`${folder}-`) && /^\d+$/.test(rest[0].slice(folder.length + 1))));
-  const ext = extname(from);
-  const stem = basename(from, ext);
-  const last = rest.at(-1) ?? '';
-  const same = last === basename(from) ||
-    (last.startsWith(`${stem}-`) && last.endsWith(ext) && /^\d+$/.test(last.slice(stem.length + 1, last.length - ext.length)));
-  return folder !== undefined && dir === 'archive' && isDate(day) && sub && same && rest.every(isName);
-}
-
 // A file move of moveFile: the inbox file `from` to archive/<date>/ (a file of inbox/<folder>/ to
-// archive/<date>/<folder>/, or <folder>-<n>/ while a file holds that name), or with `back` the archived file `from` back
-// to its inbox path `back`.
-export type Move = { from: string; date: string } | { from: string; back: string };
+// archive/<date>/<folder>/, or <folder>-<n>/ while a file holds that name).
+export type Move = { from: string; date: string };
 
-// Moves one file of inbox/ to the archive, or an archived inbox file back, and returns its new path in the vault. The
-// file never replaces another: a taken name gets -1, -2 and so on, chosen under the vault lock and taken by a hard link,
-// or where the volume has none by an exclusive copy, before the source goes. Each folder of the target path must have
-// its real path inside the vault; a missing one is made. The batch, op `move`, has no commit, as raw material stays out
-// of git: the caller records its run's moves with commitMoves. It reads no text, so the screen does not apply, and it
-// emits no event. `guard` checks the move under the lock before the move. The rest is the batch's.
+// Moves one file of inbox/ to the archive and returns its new path in the vault. The file never replaces another: a
+// taken name gets -1, -2 and so on, chosen under the vault lock and taken by a hard link, or where the volume has none
+// by an exclusive copy, before the source goes. Each folder of the target path must have its real path inside the vault;
+// a missing one is made. The batch, op `move`, has no commit, as raw material stays out of git: the caller records its
+// run's moves with commitMoves. It reads no text, so the screen does not apply, and it emits no event. `guard` checks the
+// move under the lock before the move. The rest is the batch's.
 export async function moveFile(home: string, vault: string, move: Move, options: Options & { guard?: Guard }) {
   checkClient(options.client);
-  const { from } = move;
-  const back = 'back' in move ? move.back : undefined;
+  const { from, date } = move;
   let dest = '';
   await batch(home, vault, from, 'move', () => [], options, () => {
-    if (back === undefined) {
-      if (inboxFolder(from) === undefined) throw new Error(`${from} is not a file in inbox/ or one of its folders`);
-      if (!isDate((move as { date: string }).date)) throw new Error(`an archive date is YYYY-MM-DD: ${(move as { date: string }).date}`);
-    } else if (inboxFolder(back) === undefined || !archivedFrom(from, back)) throw new Error(`${from} is no archived inbox file of ${back}`);
+    if (inboxFolder(from) === undefined) throw new Error(`${from} is not a file in inbox/ or one of its folders`);
+    if (!isDate(date)) throw new Error(`an archive date is YYYY-MM-DD: ${date}`);
   }, () => {
     const root = realpathSync(vault);
     const top = realpathSync(join(root, from.split('/')[0]));
@@ -1333,21 +1295,13 @@ export async function moveFile(home: string, vault: string, move: Move, options:
     }
     const src = join(folder, basename(from));
     if (!lstatSync(src).isFile()) throw new Error(`${from} is not a file`);
-    let parts: string[];
-    let name: string;
-    if (back === undefined) {
-      const date = (move as { date: string }).date;
-      const sub = inboxFolder(from);
-      let dir = sub ?? '';
-      for (let n = 1; sub && lstatSync(join(root, 'archive', date, dir), { throwIfNoEntry: false })?.isDirectory() === false; n++) dir = `${sub}-${n}`;
-      parts = ['archive', date, ...(sub ? [dir] : [])];
-      name = basename(from);
-    } else {
-      parts = dirname(back).split('/');
-      name = basename(back);
-    }
+    const sub = inboxFolder(from);
+    let dir = sub ?? '';
+    for (let n = 1; sub && lstatSync(join(root, 'archive', date, dir), { throwIfNoEntry: false })?.isDirectory() === false; n++) dir = `${sub}-${n}`;
+    const parts = ['archive', date, ...(sub ? [dir] : [])];
+    const name = basename(from);
     // The folder of the target path as far as it exists, and the folders below it to make. A link on the way is refused,
-    // so the file lands in archive/ or inbox/ itself.
+    // so the file lands in archive/ itself.
     let at = root;
     const missing: string[] = [];
     for (const part of parts) {
@@ -1406,21 +1360,20 @@ export async function moveFile(home: string, vault: string, move: Move, options:
 }
 
 // Records the `count` moves of one run, by moveFile, in one empty commit under the vault lock: `<client>: move <count>
-// inbox files to archive/<date>`, or with `date` null `<client>: move <count> archived files back to inbox`. It names no
-// file, as raw material stays out of git, and leaves the user's staged changes as they are. No move, or a vault that
+// inbox files to archive/<date>`. It names no file, as raw material stays out of git, and leaves the user's staged changes as they are. No move, or a vault that
 // gets no commit (git.ts prepare), makes none, nor does a dry run, whose moves were not made. Throws when the commit
 // fails; the files stay moved.
-export async function commitMoves(home: string, vault: string, count: number, date: string | null, { client, wait = WAIT_MS, dryRun }: Options) {
+export async function commitMoves(home: string, vault: string, count: number, date: string, { client, wait = WAIT_MS, dryRun }: Options) {
   checkClient(client);
   const root = outsideVault(home, vault);
-  if (date !== null && !isDate(date)) throw new Error(`an archive date is YYYY-MM-DD: ${date}`);
+  if (!isDate(date)) throw new Error(`an archive date is YYYY-MM-DD: ${date}`);
   if (count === 0 || dryRun) return;
-  const files = `${count} ${date === null ? 'archived' : 'inbox'} file${count === 1 ? '' : 's'}`;
+  const files = `${count} inbox file${count === 1 ? '' : 's'}`;
   let release;
   try {
     release = await lock(home, wait);
     const base = prepare(root, [], client, 'move');
-    if (base) commit(base, `${client}: move ${files} ${date === null ? 'back to inbox' : `to archive/${date}`}`);
+    if (base) commit(base, `${client}: move ${files} to archive/${date}`);
   } catch (error) {
     throw new Error(`${files} moved but not committed: ${(error as Error).message}`, { cause: error });
   } finally {

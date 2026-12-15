@@ -69,7 +69,6 @@ Open tasks: 1, open commitments: 2
 Review: daily/2026-12-13.md
   Tasks
     - [ ] Fix the refund call
-Open Health questions: none
 Meetings with notes in the last 7 days: none
 People to be in touch with: none
 `,

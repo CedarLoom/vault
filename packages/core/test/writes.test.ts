@@ -103,7 +103,7 @@ test('review criteria view refused: a heading or block id, another note or subse
   expect(readdirSync(home)).toEqual([]);
 });
 
-test('move outside archive refused: a move takes an inbox file to archive/<date>/ only, never over a file, and back', async () => {
+test('move outside archive refused: a move takes an inbox file to archive/<date>/ only, never over a file', async () => {
   writeFileSync(at('projects/billing.md'), '# billing\n');
   writeFileSync(at('inbox/a.txt'), 'a');
   mkdirSync(at('inbox/web'));
@@ -116,8 +116,6 @@ test('move outside archive refused: a move takes an inbox file to archive/<date>
     [{ from: 'projects/billing.md', date: '2026-12-14' }, /not a file in inbox/],
     [{ from: 'inbox/skipped/x.txt', date: '2026-12-14' }, /not a file in inbox/],
     [{ from: 'inbox/a.txt', date: '../projects' }, /an archive date/],
-    [{ from: 'inbox/a.txt', back: 'projects/a.txt' }, /no archived inbox file/],
-    [{ from: 'archive/2026-12-14/a.txt', back: 'projects/a.txt' }, /no archived inbox file/],
   ];
   for (const [move, message] of refused) await expect(moveFile(home, vault, move, options), JSON.stringify(move)).rejects.toThrow(message);
   expect(tree()).toEqual(before);
@@ -125,11 +123,10 @@ test('move outside archive refused: a move takes an inbox file to archive/<date>
   expect(await moveFile(home, vault, { from: 'inbox/a.txt', date: '2026-12-14' }, options)).toBe('archive/2026-12-14/a-1.txt');
   expect(await moveFile(home, vault, { from: 'inbox/web/b.txt', date: '2026-12-14' }, options)).toBe('archive/2026-12-14/web-1/b.txt');
   expect(readFileSync(at('archive/2026-12-14/a.txt'), 'utf8')).toBe('older');
-  expect(await moveFile(home, vault, { from: 'archive/2026-12-14/web-1/b.txt', back: 'inbox/web/b.txt' }, options)).toBe('inbox/web/b.txt');
-  expect(readdirSync(at('inbox/web'))).toEqual(['b.txt']);
   expect(readdirSync(home)).toEqual([]);
 
   // An archive folder that leads out of the vault takes no file.
+  writeFileSync(at('inbox/web/b.txt'), 'b');
   rmSync(at('archive'), { recursive: true });
   mkdirSync(join(dir, 'elsewhere'));
   symlinkSync(join(dir, 'elsewhere'), at('archive'));
@@ -143,17 +140,6 @@ test('move outside archive refused: a move takes an inbox file to archive/<date>
   await expect(moveFile(home, vault, { from: 'inbox/web/b.txt', date: '2026-12-15' }, options)).rejects.toThrow(/not a folder inside the vault/);
   expect(readdirSync(at('projects'))).toEqual(['billing.md']);
   expect(existsSync(at('inbox/web/b.txt'))).toBe(true);
-});
-
-test('a front matter change refuses a file in inbox/ or archive/, which a Done line may name', async () => {
-  mkdirSync(at('archive/2026-12-01'));
-  for (const path of ['inbox/n.md', 'archive/2026-12-01/m.md']) writeFileSync(at(path), '---\nkey: x\n---\n');
-  const before = tree();
-  for (const note of ['inbox/n.md', 'archive/2026-12-01/m.md']) {
-    await expect(writeNotes(home, vault, 'front', [{ note, kind: 'front', change: { remove: 'key: x' } }], options), note)
-      .rejects.toThrow(/outside inbox\/, archive\/ and hidden folders/);
-  }
-  expect(tree()).toEqual(before);
 });
 
 test('home entry: Home.md gains only the project\'s heading and embed, in name order, once', async () => {

@@ -34,14 +34,6 @@ function scratch(templates: string[] = [], thresholds = {}) {
   writeFileSync(join(home, '.config/second-brain/config.json'), JSON.stringify({ vault: '~/brain', thresholds, templates }));
   const vault = join(home, 'brain');
   const planFile = join(home, 'plan.json');
-  // A yes and an undo run with --yes after their preview, as an agent runs them after the user's yes.
-  const confirmed = (args: string[]) => {
-    const preview = sbRun(args);
-    return preview.status === 0 ? sbRun([...args, '--yes']) : preview;
-  };
-  const health = () => sbRun(['health', '--dir', plugin]);
-  const answer = (id: string, value: 'yes' | 'no') => (value === 'no' ? sbRun(['answer', id, 'no', '--dir', plugin]) : confirmed(['answer', id, 'yes', '--dir', plugin]));
-  const undo = (id: string) => confirmed(['undo', id]);
   const daily = (command: 'duplicates' | 'transcripts') => sbRun(['daily', command]);
   const apply = (plan: unknown) => {
     writeFileSync(planFile, JSON.stringify(plan));
@@ -53,7 +45,7 @@ function scratch(templates: string[] = [], thresholds = {}) {
   };
   const at = (p: string) => join(vault, p);
   const readNote = (p: string) => bare(readFileSync(at(p), 'utf8'));
-  return { home, vault, plugin, at, readNote, apply, weekly, health, answer, undo, daily };
+  return { home, vault, plugin, at, readNote, apply, weekly, daily };
 }
 
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -523,8 +515,8 @@ function texts(dir, base = dir, out = {}) {
   return out;
 }
 
-test('the Health step makes only its fix, never over a file, asks before a front matter change, leaves a broken block, and undo reverses each for good', () => {
-  const { at, apply, vault, readNote, answer, undo } = scratch();
+test('the Health step makes only its fix, never over a file, reports the other findings without a change, and leaves a broken block', () => {
+  const { at, apply, vault, readNote } = scratch();
   const day = today();
   writeFileSync(at('inbox/notes.txt'), 'Call Sam.\n');
   utimesSync(at('inbox/notes.txt'), old, old);
@@ -535,7 +527,7 @@ test('the Health step makes only its fix, never over a file, asks before a front
   const dated = '---\npeople: []\n---\n# 2020-01-05\n\nMy text.\n';
   writeFileSync(at('daily/2020-01-05.md'), dated);
   writeFileSync(at('projects/broken.md'), '---\nstatus: active\n# Never closed\n');
-  // Findings with a question: an old inbox file, a value off the list only by case, and a duplicate person. None changes.
+  // Findings reported only: an old inbox file, a value off the list only by case, and a duplicate person. None changes.
   writeFileSync(at('inbox/scan.pdf'), 'pdf');
   utimesSync(at('inbox/scan.pdf'), old, old);
   writeFileSync(at('projects/billing.md'), '---\nstatus: Active\ndate: 2020-01-01\npeople: []\nproject: billing\nsource: chat\n---\n# billing\n');
@@ -556,142 +548,35 @@ test('the Health step makes only its fix, never over a file, asks before a front
   assert.equal(after['daily/2020-01-05.md'], dated);
   const moved = `- Done H-893b9c55: moved "inbox/notes.txt" to "archive/${day}/notes-1.txt"`;
   const block = after[`daily/${day}.md`].split('### Health\n\n')[1].split('\n');
-  assert.deepEqual(block.slice(0, 3), [
+  assert.deepEqual(block.slice(0, 2), [
     '- Moved: inbox-old 1 (was 0), front-matter-broken 1 (was 0), front-matter-missing 6 (was 0), front-matter-value 1 (was 0), duplicate 1 (was 0), orphan 5 (was 0).', moved,
-    '- Ask H-bf621042: Archive inbox/scan.pdf, unchanged since 2020-01-01? Answer "H-bf621042 yes" or "H-bf621042 no".',
   ]);
-  assert.ok(block.includes('- Ask H-e08afbaa: Add "date: 2020-01-05" to the front matter of daily/2020-01-05.md? Answer "H-e08afbaa yes" or "H-e08afbaa no".'));
-  const yes = answer('H-e08afbaa', 'yes');
-  assert.equal(yes.status, 0, yes.stderr);
-  assert.equal(readNote('daily/2020-01-05.md'), '---\npeople: []\ndate: 2020-01-05\n---\n# 2020-01-05\n\nMy text.\n');
-  assert.match(readNote(`daily/${day}.md`), /\n- H-e08afbaa: yes\n- Done H-e08afbaa: added "date: 2020-01-05" to "daily\/2020-01-05\.md"\n/);
 
-  for (const id of ['H-893b9c55', 'H-e08afbaa']) {
-    const u = undo(id);
-    assert.equal(u.status, 0, u.stderr);
-  }
-  assert.equal(readNote('inbox/notes.txt'), 'Call Sam.\n');
-  assert.equal(statSync(at('inbox/notes.txt')).mtimeMs, old.getTime());
-  assert.equal(existsSync(at(`archive/${day}/notes-1.txt`)), false);
-  assert.equal(readNote('daily/2020-01-05.md'), dated);
-  assert.match(readNote(`daily/${day}.md`), /\n- H-893b9c55: no\n- H-e08afbaa: no\n$/);
-  assert.match(undo('H-893b9c55').stderr, /not reversed/);
-
-  // Answered no by the undo: the next run makes neither change again.
+  // The next run changes no note either.
   assert.equal(apply({ files: [] }).status, 0);
-  assert.equal(readNote('inbox/notes.txt'), 'Call Sam.\n');
   assert.equal(readNote('daily/2020-01-05.md'), dated);
   assert.equal(readNote('projects/broken.md'), '---\nstatus: active\n# Never closed\n');
 });
 
-test('a later run of the week asks three questions, an answer no is never asked again, and a yes merges without deleting', () => {
-  const { at, apply, readNote, answer, undo } = scratch();
-  const day = today();
-  for (const f of ['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf']) {
-    writeFileSync(at(`inbox/${f}`), f);
-    utimesSync(at(`inbox/${f}`), old, old);
-  }
-  const billing = '---\nstatus: Active\ndate: 2020-01-01\npeople: []\nproject: billing\nsource: chat\n---\n# billing\n';
-  writeFileSync(at('projects/billing.md'), billing);
-  writeFileSync(at('people/Sam Lee.md'), '# Sam Lee\n\nWorks on billing.\n');
-  writeFileSync(at('people/sam-lee.md'), '# sam lee\n');
-  writeFileSync(at(`daily/${day}.md`), `# ${day}\n\n## Review\n\n### Health\n\n<!-- health {"counts":{}} -->\n`);
-  const asks = (text) => text.split('\n').filter((l) => /^- (Ask|\d+ more)/.test(l));
-
-  assert.equal(apply({ files: [] }).status, 0);
-  assert.deepEqual(asks(readNote(`daily/${day}.md`)), [
-    '- Ask H-584c51be: Archive inbox/a.pdf, unchanged since 2020-01-01? Answer "H-584c51be yes" or "H-584c51be no".',
-    '- Ask H-45c37253: Archive inbox/b.pdf, unchanged since 2020-01-01? Answer "H-45c37253 yes" or "H-45c37253 no".',
-    '- Ask H-6f5a30f2: Archive inbox/c.pdf, unchanged since 2020-01-01? Answer "H-6f5a30f2 yes" or "H-6f5a30f2 no".',
-    '- 3 more questions wait for the first run of the week.',
-  ]);
-
-  assert.equal(answer('H-584c51be', 'no').status, 0);
-  assert.match(answer('H-584c51be', 'yes').stderr, /H-584c51be is no open question/);
-  const yes = answer('H-d5786b62', 'yes');
-  assert.equal(yes.status, 0, yes.stderr);
-  assert.equal(readNote('projects/billing.md'), billing.replace('status: Active', 'status: active'));
-  assert.equal(undo('H-d5786b62').status, 0);
-  assert.equal(readNote('projects/billing.md'), billing);
-
-  const merge = answer('H-fde185c5', 'yes');
-  assert.equal(merge.status, 0, merge.stderr);
-  assert.equal(readNote('people/sam-lee.md'), '---\nmerged_into: "[[Sam Lee]]"\n---\n# sam lee\n');
-  assert.equal(readNote('people/Sam Lee.md'), '---\naliases: ["sam-lee"]\n---\n# Sam Lee\n\nWorks on billing.\n');
-  const note = readNote(`daily/${day}.md`);
-  assert.match(note, /\n- H-584c51be: no\n- H-d5786b62: yes\n- Done H-d5786b62: changed "status: Active" to "status: active" in "projects\/billing.md"\n- H-d5786b62: no\n- H-fde185c5: yes\n/);
-  assert.match(note, /\n- Done H-fde185c5: added "---\\naliases: \[\\"sam-lee\\"\]\\n---" to "people\/Sam Lee.md"\n- Done H-fde185c5: added "---\\nmerged_into: \\"\[\[Sam Lee\]\]\\"\\n---" to "people\/sam-lee.md"\n/);
-
-  // The questions answered no stay away; the rest come up.
-  assert.equal(apply({ files: [] }).status, 0);
-  assert.deepEqual(asks(readNote(`daily/${day}.md`).split('## Review').at(-1)), [
-    '- Ask H-45c37253: Archive inbox/b.pdf, unchanged since 2020-01-01? Answer "H-45c37253 yes" or "H-45c37253 no".',
-    '- Ask H-6f5a30f2: Archive inbox/c.pdf, unchanged since 2020-01-01? Answer "H-6f5a30f2 yes" or "H-6f5a30f2 no".',
-    '- Ask H-9db4bd4e: Archive inbox/d.pdf, unchanged since 2020-01-01? Answer "H-9db4bd4e yes" or "H-9db4bd4e no".',
-  ]);
-
-  assert.equal(undo('H-fde185c5').status, 0);
-  assert.equal(readNote('people/sam-lee.md'), '# sam lee\n');
-  assert.equal(readNote('people/Sam Lee.md'), '# Sam Lee\n\nWorks on billing.\n');
-});
-
-test('a yes quotes the links of a front matter key, its Done line adds no link, and undo restores the note', () => {
-  const { at, readNote, health, answer, undo } = scratch();
-  // A comment row and a blank row inside the block list; the body repeats the unquoted row, which stays as it is.
-  const note = '---\npeople:\n  # met at [[Offsite]]\n  - [[Kim]] # c\n\n  - "[[Riya]]"\n---\n# demo\n\n  - [[Kim]] # c\n';
-  writeFileSync(at('research/demo.md'), note);
-  const report = () => JSON.parse(health().stdout.split('\n')[0]);
-  const unresolved = (r) => r.findings.filter((f) => f.check === 'link-unresolved').map((f) => `${f.path} ${f.detail}`);
-  const before = report();
-  assert.deepEqual(unresolved(before), ['research/demo.md Offsite', 'research/demo.md Kim', 'research/demo.md Riya']);
-
-  const yes = answer('H-f80db2e3', 'yes');
-  assert.equal(yes.status, 0, yes.stderr);
-  assert.equal(readNote('research/demo.md'), '---\npeople:\n  # met at [[Offsite]]\n  - "[[Kim]]" # c\n\n  - "[[Riya]]"\n---\n# demo\n\n  - [[Kim]] # c\n');
-  assert.match(readNote(`daily/${today()}.md`), /\n- Done H-f80db2e3: changed "people:\\n {2}# met at \[\[Offsite\]\]\\n {2}- \[\[Kim\]\] # c\\n\\n {2}- \\"\[\[Riya\]\]\\"" to /);
-  // The Done line holds [[Kim]], [[Offsite]] and [[Riya]]: undo data, so neither a new unresolved link nor a higher count.
-  const after = report();
-  assert.deepEqual(unresolved(after), unresolved(before));
-  assert.equal(after.counts.links, before.counts.links);
-
-  assert.equal(undo('H-f80db2e3').status, 0);
-  assert.equal(readNote('research/demo.md'), note);
-});
-
-test('a daily note that ends inside an open code fence takes no answer and no review, and nothing changes', () => {
-  const { at, apply, readNote, answer } = scratch();
+test('a daily note that ends inside an open code fence takes no review, and nothing changes', () => {
+  const { at, apply, readNote } = scratch();
   const day = today();
   const billing = '---\nstatus: Active\ndate: 2020-01-01\npeople: []\nproject: billing\nsource: chat\n---\n# billing\n';
   writeFileSync(at('projects/billing.md'), billing);
   const note = `# ${day}\n\n\`\`\`\nnever closed\n`;
   writeFileSync(at(`daily/${day}.md`), note);
-  const yes = answer('H-d5786b62', 'yes');
-  assert.equal(yes.status, 2);
-  assert.match(yes.stderr, /daily\/\d{4}-\d{2}-\d{2}\.md: the new lines would land inside a code fence that never closes/);
   assert.match(apply({ files: [] }).stderr, /daily\/\d{4}-\d{2}-\d{2}\.md ends inside a code fence that never closes/);
   assert.equal(readNote('projects/billing.md'), billing);
   assert.equal(readNote(`daily/${day}.md`), note);
 });
 
-test('undo refuses a Done line that leads out of the vault or stands outside the Health block', () => {
-  const { home, at, readNote, undo } = scratch();
-  const day = today();
-  writeFileSync(join(home, 'outside.md'), '---\nkey: x\n---\n');
-  writeFileSync(at('projects/a.md'), '---\nkey: x\n---\n');
-  writeFileSync(at('projects/b.md'), '# b\n\nBody.\nMore.\n');
-  writeFileSync(at(`daily/${day}.md`), [
-    `# ${day}`, '', '## Meetings', '', '- Done H-0000000a: added "key: x" to "projects/a.md"', '',
-    '## Review', '', '### Health', '', '- Done H-0000000b: added "key: x" to "../outside.md"',
-    '- Done H-0000000c: moved "inbox/x" to "archive/../../outside.md"',
-    '- Done H-0000000d: added "# b\\n\\nBody." to "projects/b.md"',
-    '- Done H-0000000e: changed "status: active\\n---\\nInjected" to "status: active" in "projects/c.md"', '',
-  ].join('\n'));
-  writeFileSync(at('projects/c.md'), '---\nstatus: active\n---\n# c\n');
-  for (const id of ['H-0000000a', 'H-0000000b', 'H-0000000c', 'H-0000000d', 'H-0000000e']) assert.equal(undo(id).status, 2, id);
-  assert.equal(readNote('projects/c.md'), '---\nstatus: active\n---\n# c\n');
-  assert.equal(readNote('projects/b.md'), '# b\n\nBody.\nMore.\n');
-  assert.equal(readFileSync(join(home, 'outside.md'), 'utf8'), '---\nkey: x\n---\n');
-  assert.equal(readNote('projects/a.md'), '---\nkey: x\n---\n');
+test('a run whose counts did not move writes one Ok line that names the count of its findings and sb check', () => {
+  const { at, apply, readNote } = scratch();
+  writeFileSync(at('inbox/scan.pdf'), 'pdf');
+  utimesSync(at('inbox/scan.pdf'), old, old);
+  assert.equal(apply({ files: [] }).status, 0);
+  assert.equal(apply({ files: [] }).status, 0);
+  assert.equal(readNote(`daily/${today()}.md`).split('### Health\n\n').at(-1).split('\n')[0], '- Ok: 3 notes checked, inbox 1 files, 1 finding (sb check lists them).');
 });
 
 test('a check that fires on four runs in a row names the pack whose heading holds its lines', () => {
@@ -722,8 +607,8 @@ test('a processed inbox file stays in inbox/ when archive/ leads out of the vaul
   assert.match(readNote(`daily/${today()}.md`), /\n- Not fixed: H-893b9c55 \(archive\/\d{4}-\d{2}-\d{2} is not a folder inside the vault\)\.\n/);
 });
 
-test('a processed file of an inbox folder moves to its archive folder and back, and a file that came in after its source line stays', () => {
-  const { at, apply, readNote, undo } = scratch();
+test('a processed file of an inbox folder moves to its archive folder, and a file that came in after its source line stays', () => {
+  const { at, apply, readNote } = scratch();
   const day = today();
   mkdirSync(at('inbox/web-shop'));
   mkdirSync(at('inbox/general'));
@@ -745,14 +630,6 @@ test('a processed file of an inbox folder moves to its archive folder and back, 
   assert.equal(readNote(`archive/${day}/web-shop`), 'a file');
   assert.equal(readNote(`inbox/general/${day}.md`), 'Pasted later.\n');
   assert.match(readNote(`daily/${day}.md`), new RegExp(`\\n- Done H-135ce01d: moved "inbox/web-shop/notes\\.txt" to "archive/${day}/web-shop-1/notes\\.txt"\\n`));
-
-  // Undo makes the folder again when it is gone.
-  rmSync(at('inbox/web-shop'), { recursive: true });
-  const u = undo('H-135ce01d');
-  assert.equal(u.status, 0, u.stderr);
-  assert.equal(readNote('inbox/web-shop/notes.txt'), 'Call Sam.\n');
-  assert.equal(statSync(at('inbox/web-shop/notes.txt')).mtimeMs, old.getTime());
-  assert.deepEqual(readdirSync(at(`archive/${day}/web-shop-1`)), []);
 });
 
 test('a file that shares its name and date with one this run filed stays in the inbox', () => {

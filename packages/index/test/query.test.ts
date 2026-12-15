@@ -104,7 +104,7 @@ test('brief fixed date: what is due, done and dated around 2026-12-06', () => {
     done: ids(summary.done), events: ids(summary.events) }).toEqual({
     date: '2026-12-06', overdue: [], today: [], week: [owedTestPlan], done: [owedVisit, taskSandbox],
     events: [logRepo, logSandbox, winSandbox, logRefunds, logNext], open: { task: 1, commitment: 2 },
-    people: [], review: null, questions: [], meetings: [], unreadable: [],
+    people: [], review: null, meetings: [], unreadable: [],
   });
   expect(briefText(summary)).toBe(`Brief for 2026-12-06
 Overdue: none
@@ -122,7 +122,6 @@ Events in the last 7 days: 5
   projects/web-shop.md:25 ${logNext} 2026-12-05 Next step: fix the refund call, then send Sam Lee the checkout test plan.
 Open tasks: 1, open commitments: 2
 Review: none
-Open Health questions: none
 Meetings with notes in the last 7 days: none
 People to be in touch with: none`);
   // The due buckets move with the date: due on it, then overdue after it.

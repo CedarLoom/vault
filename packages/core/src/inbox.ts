@@ -139,8 +139,8 @@ export function mdFiles(vault: string, dir: string, skipped: { path: string; cod
   return out.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-// Whether the note's front matter sets merged_into: a merge of the health check folded it into the note it names. A
-// note that cannot be read counts as not merged.
+// Whether the note's front matter sets merged_into: a merge folded it into the note it names. A note that cannot be
+// read counts as not merged.
 export function mergedAway(file: string) {
   let text;
   try {

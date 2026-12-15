@@ -1,9 +1,8 @@
 // What the daily notes of the 7 days up to a date hold for `sb brief` beyond the index's records: the newest review the
-// daily run wrote, the questions of its Health block that no answer line answers yet, and the lines under each meeting
-// heading. Reads only, each note as the gateway reads one: a link, a path outside the vault or a note that is no valid
-// UTF-8 is not read but listed, so the rest of the brief still prints.
+// daily run wrote and the lines under each meeting heading. Reads only, each note as the gateway reads one: a link, a
+// path outside the vault or a note that is no valid UTF-8 is not read but listed, so the rest of the brief still prints.
 import { read } from './gateway.ts';
-import { openQuestions, reviews } from './health.ts';
+import { reviews } from './health.ts';
 import { parse } from './note.ts';
 import { records, unfenced } from './records.ts';
 import { rowsOf } from './sections.ts';
@@ -11,8 +10,6 @@ import { rowsOf } from './sections.ts';
 export type Day = {
   // The `###` blocks of the review in daily/<date>.md, its Health block left out: the run's plan of the day.
   review: { note: string; blocks: { title: string; lines: string[] }[] } | null;
-  // The questions of that review's Health block with no answer in it or in a later note.
-  questions: { id: string; text: string }[];
   // The meetings with lines under their heading, a deeper heading and its lines included, oldest first.
   meetings: { note: string; line: number; title: string; lines: string[] }[];
   // Why each daily note of the 7 days that exists was not read.
@@ -37,7 +34,7 @@ export function day(vault: string, date: string): Day {
       if (code(error) !== 'ENOENT') unreadable.push((error as Error).message);
     }
   }
-  // The last review of a note that the daily run wrote: it has blocks beside Health, where an answer writes only one.
+  // The last review of a note that the daily run wrote: it has blocks beside Health.
   const runs = notes.map((n) => reviews(rowsOf(n.text)).filter((r) => r.blocks.length > 0).at(-1));
   const at = runs.findLastIndex((r) => r !== undefined);
   const run = runs[at];
@@ -60,7 +57,6 @@ export function day(vault: string, date: string): Day {
   });
   return {
     review: run ? { note: notes[at].note, blocks: run.blocks } : null,
-    questions: run ? openQuestions(run.health, notes.slice(at).map((n) => rowsOf(n.text))) : [],
     meetings,
     unreadable,
   };

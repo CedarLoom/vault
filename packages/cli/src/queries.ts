@@ -17,9 +17,9 @@
 // - `sb brief [--date <date>] [--json]`: the open tasks and commitments overdue on the date, due on it and due in the 7
 //   days after it; the tasks and commitments done and the decisions, log events, achievements and meetings dated
 //   in the 7 days up to it; the number of open tasks and commitments. From the daily notes of those 7 days: the blocks of
-//   the newest review the daily run wrote, its Health questions not yet answered, and the lines under each meeting
-//   heading. The managers and reports with no Log line in 14 days and the stakeholders with none in 30. The date is
-//   today by default. --json gives the brief as one object. Exit 0, 2 on a bad call or an error.
+//   the newest review the daily run wrote and the lines under each meeting heading. The managers and reports with no Log
+//   line in 14 days and the stakeholders with none in 30. The date is today by default. --json gives the brief as one
+//   object. Exit 0, 2 on a bad call or an error.
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { brief, briefText, type Entry, openItems, related, sync, timeline } from '@second-brain/index';
 import { IsoDate, LineRecord } from '@second-brain/schema';

@@ -91,7 +91,7 @@ test('commit names the op: an append and a plan, and the config folder stays emp
   expect(readdirSync(home)).toEqual([]);
 });
 
-test('move commits: a run\'s archive moves get one empty commit with their count, its moves back another, and neither names a file', async () => {
+test('move commits: a run\'s archive moves get one empty commit with their count that names no file', async () => {
   repository();
   mkdirSync(join(vault, 'inbox/web'), { recursive: true });
   writeFileSync(join(vault, 'inbox/web/b.txt'), 'raw');
@@ -106,15 +106,11 @@ test('move commits: a run\'s archive moves get one empty commit with their count
   await commitMoves(home, vault, 2, '2026-12-15', options);
   expect(git(vault, 'log', '-1', '--format=%s')).toBe('test: move 2 inbox files to archive/2026-12-15\n');
   expect(git(vault, 'show', '--name-only', '--format=', 'HEAD')).toBe('');
-  await moveFile(home, vault, { from: 'archive/2026-12-15/web/b.txt', back: 'inbox/web/b.txt' }, options);
-  await commitMoves(home, vault, 1, null, options);
-  expect(git(vault, 'log', '-1', '--format=%s')).toBe('test: move 1 archived file back to inbox\n');
-  expect(git(vault, 'show', '--name-only', '--format=', 'HEAD')).toBe('');
   // No move, or a dry run, no commit.
   await commitMoves(home, vault, 0, '2026-12-15', options);
   await commitMoves(home, vault, 1, '2026-12-15', { ...options, dryRun: true });
-  expect(subjects()).toHaveLength(3);
-  // The user's staged file stays staged and out of both, and the raw files stay out of git.
+  expect(subjects()).toHaveLength(2);
+  // The user's staged file stays staged and out of it, and the raw files stay out of git.
   expect(git(vault, 'diff', '--cached', '--name-only')).toBe('staged.md\n');
   expect(git(vault, 'ls-files', 'inbox', 'archive')).toBe('');
   // A git lock held by another client: the commit fails and says so; the files stay moved.

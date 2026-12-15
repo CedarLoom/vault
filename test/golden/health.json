@@ -32,43 +32,19 @@
       "id": "H-bf621042",
       "check": "inbox-old",
       "path": "inbox/scan.pdf",
-      "detail": "2020-01-01",
-      "ask": "Archive inbox/scan.pdf, unchanged since 2020-01-01?",
-      "change": [
-        {
-          "op": "move",
-          "from": "inbox/scan.pdf"
-        }
-      ]
+      "detail": "2020-01-01"
     },
     {
       "id": "H-e08afbaa",
       "check": "front-matter-missing",
       "path": "daily/2020-01-05.md",
-      "detail": "date",
-      "fix": "auto",
-      "change": [
-        {
-          "op": "add",
-          "path": "daily/2020-01-05.md",
-          "line": "date: 2020-01-05"
-        }
-      ]
+      "detail": "date"
     },
     {
       "id": "H-bbf3b31d",
       "check": "front-matter-value",
       "path": "people/Riya.md",
-      "detail": "relation: Peer",
-      "ask": "Change \"relation: Peer\" to \"relation: peer\" in people/Riya.md?",
-      "change": [
-        {
-          "op": "change",
-          "path": "people/Riya.md",
-          "from": "relation: Peer",
-          "to": "relation: peer"
-        }
-      ]
+      "detail": "relation: Peer"
     },
     {
       "id": "H-b40d9149",
@@ -86,30 +62,13 @@
       "id": "H-6827923f",
       "check": "front-matter-missing",
       "path": "projects/billing.md",
-      "detail": "project",
-      "fix": "auto",
-      "change": [
-        {
-          "op": "add",
-          "path": "projects/billing.md",
-          "line": "project: billing"
-        }
-      ]
+      "detail": "project"
     },
     {
       "id": "H-d5786b62",
       "check": "front-matter-value",
       "path": "projects/billing.md",
-      "detail": "status: Active",
-      "ask": "Change \"status: Active\" to \"status: active\" in projects/billing.md?",
-      "change": [
-        {
-          "op": "change",
-          "path": "projects/billing.md",
-          "from": "status: Active",
-          "to": "status: active"
-        }
-      ]
+      "detail": "status: Active"
     },
     {
       "id": "H-31f722a4",
@@ -127,21 +86,7 @@
       "id": "H-fde185c5",
       "check": "duplicate",
       "path": "people/sam-lee.md",
-      "detail": "people/Sam Lee.md",
-      "ask": "Merge people/sam-lee.md into people/Sam Lee.md? people/sam-lee.md gets merged_into and keeps its text; its names become aliases of people/Sam Lee.md.",
-      "change": [
-        {
-          "op": "change",
-          "path": "people/Sam Lee.md",
-          "from": "aliases: [Sammy]",
-          "to": "aliases: [\"Sammy\", \"sam-lee\"]"
-        },
-        {
-          "op": "add",
-          "path": "people/sam-lee.md",
-          "line": "merged_into: \"[[Sam Lee]]\""
-        }
-      ]
+      "detail": "people/Sam Lee.md"
     },
     {
       "id": "H-170427a2",
@@ -153,16 +98,7 @@
       "id": "H-ff8a70a1",
       "check": "person-unknown",
       "path": "people/Sam Lee.md",
-      "detail": "Sam",
-      "ask": "Add the alias \"Sam\" to people/Sam Lee.md?",
-      "change": [
-        {
-          "op": "change",
-          "path": "people/Sam Lee.md",
-          "from": "aliases: [Sammy]",
-          "to": "aliases: [\"Sammy\", \"Sam\"]"
-        }
-      ]
+      "detail": "Sam"
     },
     {
       "id": "H-0f54ed1c",
@@ -204,16 +140,7 @@
       "id": "H-5064258b",
       "check": "project-stale",
       "path": "projects/web-shop.md",
-      "detail": "",
-      "ask": "Set status: paused in projects/web-shop.md? It has no dated line since 2020-01-01.",
-      "change": [
-        {
-          "op": "change",
-          "path": "projects/web-shop.md",
-          "from": "status: active",
-          "to": "status: paused"
-        }
-      ]
+      "detail": ""
     },
     {
       "id": "H-0350083e",

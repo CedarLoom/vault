@@ -1,12 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { recordCommands } from './add.ts';
+import { checkCommand } from './check.ts';
 import { dailyCommands } from './daily.ts';
 import { dashboardCommands } from './dashboard.ts';
 import { forgetCommands } from './forget.ts';
-import { doctor } from './doctor.ts';
 import { evidence } from './evidence.ts';
 import { get } from './get.ts';
-import { healthCommands } from './health.ts';
 import { inboxCommands } from './inbox.ts';
 import { mcp } from './mcp.ts';
 import { queryCommands } from './queries.ts';
@@ -16,7 +15,6 @@ import { sectionCommands } from './section.ts';
 import { session } from './session.ts';
 import { setupCommands } from './setup.ts';
 import { toolsCommands } from './tools.ts';
-import { validate } from './validate.ts';
 
 type Command = (args: string[]) => number | Promise<number>;
 
@@ -25,8 +23,8 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 
 // The commands of `sb`, by name: a new command registers here.
 const commands = new Map<string, Command>([
-  ...recordCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...toolsCommands, ...healthCommands, ...dailyCommands, ...dashboardCommands, ...sectionCommands, ...forgetCommands, ['doctor', doctor], ['evidence', evidence], ['get', get],
-  ['mcp', (args) => mcp(args, version)], ['search', search], ['session', session], ['validate', validate],
+  ...recordCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...toolsCommands, ...dailyCommands, ...dashboardCommands, ...sectionCommands, ...forgetCommands, ['check', checkCommand], ['evidence', evidence], ['get', get],
+  ['mcp', (args) => mcp(args, version)], ['search', search], ['session', session],
 ]);
 
 export async function run(argv: string[]): Promise<number> {

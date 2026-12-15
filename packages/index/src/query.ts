@@ -164,9 +164,9 @@ export function brief(home: string, vault: string, date: string): Brief {
 }
 
 // The brief as text: a line per record, `<note>:<line> <id> <text>`, under a heading per part; an empty part says none.
-// The day's parts follow: the review's blocks, the open questions, the meetings' lines, the people to be in touch with,
-// and why a daily note was not read.
-export function briefText({ date, overdue, today, week, done, events, open, review, questions, meetings, people, unreadable }: Brief) {
+// The day's parts follow: the review's blocks, the meetings' lines, the people to be in touch with, and why a daily note
+// was not read.
+export function briefText({ date, overdue, today, week, done, events, open, review, meetings, people, unreadable }: Brief) {
   const heading = (title: string, list: unknown[]) => `${title}: ${list.length === 0 ? 'none' : list.length}`;
   const part = (title: string, list: Entry[]) => [heading(title, list),
     ...list.map((entry) => `  ${entry.note}:${entry.line} ${entry.id} ${entry.text}`)];
@@ -177,7 +177,6 @@ export function briefText({ date, overdue, today, week, done, events, open, revi
     `Open tasks: ${open.task}, open commitments: ${open.commitment}`,
     review === null ? 'Review: none' : `Review: ${review.note}`,
     ...(review?.blocks ?? []).flatMap((block) => [`  ${block.title}`, ...block.lines.map((line) => `    ${line}`)]),
-    heading('Open Health questions', questions), ...questions.map((q) => `  ${q.id} ${q.text}`),
     heading('Meetings with notes in the last 7 days', meetings),
     ...meetings.flatMap((m) => [`  ${m.note}:${m.line} ${m.title}`, ...m.lines.map((line) => `    ${line}`)]),
     heading('People to be in touch with', people), ...people.map((p) => `  ${p.note} ${p.relation}, last log ${p.last ?? 'none'}`),
