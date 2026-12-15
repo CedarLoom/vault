@@ -8,7 +8,7 @@ import {
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import {
-  ConflictError, criteriaNames, type Item, normalized, noteKind, notePaths, parse, read, records, type Snapshot,
+  ConflictError, type Item, normalized, noteKind, notePaths, parse, read, records, type Snapshot,
   unfenced, type VaultEvent,
 } from '@second-brain/core';
 import { SCHEMA, SCHEMA_VERSION, TABLES } from './schema.ts';
@@ -16,7 +16,6 @@ import { SCHEMA, SCHEMA_VERSION, TABLES } from './schema.ts';
 type Fields = Record<string, string[]>;
 type NoteRow = {
   path: string; kind: string; name: string; front: Record<string, unknown>; lines: string[]; mtime: number; hash: string;
-  criteria: { name: string; line: number }[];
 };
 type ItemRow = {
   id: string; kind: string; note: string; heading: string; line: number; text: string; state: string | null;
@@ -125,7 +124,7 @@ function readNote(snapshot: Snapshot): Read {
   const note = {
     path, kind: noteKind(path), name: path.slice(path.lastIndexOf('/') + 1, -'.md'.length), front,
     lines: lines.slice(parsed.front?.lines.length ?? 0), mtime: mtime(snapshot),
-    hash: sha('sha256', text), criteria: path === 'goals.md' ? criteriaNames(source) : [],
+    hash: sha('sha256', text),
   };
   return { note, items: records(parsed, path) };
 }
@@ -309,7 +308,6 @@ function update(db: DatabaseSync, vault: string, paths: string[], listed: (path:
     // An fts row has the rowid of its item, as its note column has no index.
     sql(`DELETE FROM fts WHERE rowid IN (SELECT rowid FROM items WHERE note = ?)`).run(path);
     sql('DELETE FROM aliases WHERE path = ?').run(path);
-    sql('DELETE FROM criteria WHERE note = ?').run(path);
     sql('DELETE FROM items WHERE note = ?').run(path);
     sql('DELETE FROM notes WHERE path = ?').run(path);
   }
@@ -336,7 +334,6 @@ function update(db: DatabaseSync, vault: string, paths: string[], listed: (path:
     insert('notes', [note.path, note.kind, note.name, text(front.status), text(front.org), text(front.date),
       JSON.stringify(front), note.mtime, note.hash]);
     for (const alias of strings(front.aliases)) insert('aliases', [alias, note.path], 'INSERT OR IGNORE');
-    for (const { name, line } of note.criteria) insert('criteria', [name, note.path, line]);
   }
   for (const row of rows) {
     const [from, to] = validity(row);
@@ -390,7 +387,11 @@ function transact(vault: string, home: string, change: (db: DatabaseSync) => voi
       const version = hasMeta && db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value;
       if (version === SCHEMA_VERSION) change(db);
       else {
-        for (const table of TABLES) db.exec(`DROP TABLE IF EXISTS ${table}`);
+        // Every table the file holds goes, those of older versions too; dropping a virtual table drops its shadow tables.
+        // notes goes last, so the tables that reference it are gone before its rows would cascade into them.
+        const tables = db.prepare(`SELECT name FROM pragma_table_list WHERE schema = 'main' AND type IN ('table', 'virtual')
+          AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name = 'notes'`).all() as { name: string }[];
+        for (const { name } of tables) db.exec(`DROP TABLE IF EXISTS "${name.replaceAll('"', '""')}"`);
         db.exec(SCHEMA);
         fill(db, vault);
       }

@@ -134,42 +134,6 @@ export async function addAchievement(home: string, snapshot: Snapshot, input: Ac
   return add(home, snapshot, 'achievement', shape('achievement', date, text, source, fields), options);
 }
 
-// A criterion's name on its line: up to its first colon or its source.
-const criterionName = (text: string) => /^(.+?)(?::|\s+\(source:|$)/.exec(text)![1].trim();
-
-// The lines of the first `## Review criteria` section of goals.md and its subsections, with their line numbers: the
-// lines that are not blank, by subsection title ('' before the first).
-function heldCriteria(text: string) {
-  const note = parse(text);
-  let at = (note.front?.lines.length ?? 0) + note.lines.length;
-  const held = new Map<string, { line: number; text: string }[]>();
-  let inside = false;
-  for (const section of note.sections) {
-    const start = at;
-    at += 1 + section.lines.length;
-    if (section.level <= 2) {
-      if (inside) break;
-      inside = section.level === 2 && section.title === 'Review criteria';
-      if (!inside) continue;
-    } else if (!inside) continue;
-    const sub = section.level === 2 ? '' : section.title;
-    const lines = held.get(sub) ?? [];
-    section.lines.forEach((line, i) => {
-      if (line.trim() !== '') lines.push({ line: start + 2 + i, text: line.trim() });
-    });
-    held.set(sub, lines);
-  }
-  return held;
-}
-
-// The criteria of goals.md: the name and 1-based line of each list line under `### Criteria` of its first
-// `## Review criteria`, the value a `[criterion:: …]` takes.
-export const criteriaNames = (text: string) =>
-  (heldCriteria(text).get('Criteria') ?? []).flatMap(({ line, text: held }) => {
-    const item = /^[-*] (.+)$/.exec(held)?.[1];
-    return item === undefined ? [] : [{ name: criterionName(item), line }];
-  });
-
 // A line record found by its block id: the note as read, the record and the line as the note holds it.
 export type Found = { snapshot: Snapshot; item: Item; text: string };
 

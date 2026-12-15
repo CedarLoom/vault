@@ -13,7 +13,7 @@ export { type Line, parseLine, serializeLine } from './line.ts';
 export { installPlugins, openVault, prepareVault } from './obsidian.ts';
 export { type FrontMatter, type Note, type Section, parse, serialize } from './note.ts';
 export {
-  type AchievementInput, addAchievement, criteriaNames, type DecisionInput, findItem, type Found, previewSupersede,
+  type AchievementInput, addAchievement, type DecisionInput, findItem, type Found, previewSupersede,
   type Result, ShapeError, type SupersedePreview, supersedeDecision, type SupersedeResult,
 } from './ops.ts';
 export { noteKind, notePaths } from './paths.ts';

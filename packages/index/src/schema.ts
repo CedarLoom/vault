@@ -1,8 +1,8 @@
 // The index schema of docs/architecture/data-model.md §7. The index is derived: a rebuild empties every table and
 // fills it again from the vault.
-// 2: the criteria table.
 // 3: calendar dates in occurred_on and core-validated note reads.
-export const SCHEMA_VERSION = '3';
+// 4: one table fewer, and a version change drops every table the old index holds.
+export const SCHEMA_VERSION = '4';
 
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS notes (
@@ -37,12 +37,8 @@ CREATE INDEX IF NOT EXISTS links_dst ON links(dst, rel);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(id UNINDEXED, kind UNINDEXED, note UNINDEXED, text,
   tokenize = 'unicode61 remove_diacritics 2');
 
--- The review criteria of goals.md, each with its line: the values a win's [criterion:: …] takes.
-CREATE TABLE IF NOT EXISTS criteria (name TEXT NOT NULL, note TEXT NOT NULL REFERENCES notes(path) ON DELETE CASCADE,
-  line INTEGER NOT NULL);
-
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 `;
 
-// The tables a rebuild empties or replaces, children before the notes they reference.
-export const TABLES = ['links', 'fts', 'aliases', 'items', 'criteria', 'notes', 'meta'] as const;
+// The tables a rebuild empties, children before the notes they reference.
+export const TABLES = ['links', 'fts', 'aliases', 'items', 'notes', 'meta'] as const;

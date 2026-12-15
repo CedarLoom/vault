@@ -67,19 +67,23 @@ test('sync refills an older index whose items table has no state column', () => 
   expect(rows(db, "SELECT id FROM fts WHERE fts MATCH 'boxes'")).toEqual([{ id: 'task-1' }]);
 });
 
-test('sync of an index of schema 1, without criteria rows, fills the criteria of goals.md again', () => {
-  const source = vault({
-    'goals.md': '# Goals\n\n## Review criteria\n\n### Criteria\n- Technical impact: leads changes\n- Collaboration: mentors\n',
-  });
+test('sync of an index of an older schema version drops every table it holds and indexes the notes', () => {
+  const source = vault({ 'projects/a.md': '## Tasks\n\n- [ ] Order boxes ^task-1\n' });
   const home = folder();
   rebuild(source, home);
   const old = new DatabaseSync(join(home, 'index.sqlite'));
-  old.exec("DELETE FROM criteria; UPDATE meta SET value = '1' WHERE key = 'schema_version'");
+  old.exec(`UPDATE meta SET value = '3' WHERE key = 'schema_version';
+    CREATE TABLE stale (name TEXT, note TEXT NOT NULL REFERENCES notes(path) ON DELETE CASCADE);
+    INSERT INTO stale VALUES ('old row', 'projects/a.md')`);
   old.close();
+
   sync(source, home);
-  expect(rows(read(home), 'SELECT name, note, line FROM criteria ORDER BY line')).toEqual([
-    { name: 'Technical impact', note: 'goals.md', line: 6 }, { name: 'Collaboration', note: 'goals.md', line: 7 },
+  const db = read(home);
+  expect(rows(db, "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").map((row) => row.name)).toEqual([
+    'aliases', 'fts', 'fts_config', 'fts_content', 'fts_data', 'fts_docsize', 'fts_idx', 'items', 'links', 'meta', 'notes',
   ]);
+  expect(rows(db, 'SELECT id, text FROM items')).toEqual([{ id: 'task-1', text: 'Order boxes' }]);
+  expect(rows(db, "SELECT value FROM meta WHERE key = 'schema_version'")).toEqual([{ value: '4' }]);
 });
 
 test.each(['invalid UTF-8', 'a second hard link'])('rebuild and sync skip a note with %s', (reason) => {
