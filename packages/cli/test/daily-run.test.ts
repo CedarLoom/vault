@@ -1224,22 +1224,3 @@ test('on macOS sb daily refuses a vault under ~/Documents, also through a symlin
     assert.match(r.stderr, /macOS privacy protection blocks scheduled jobs/, vault);
   }
 });
-
-test('an exported file filed before is copied under a free name and listed as a duplicate', () => {
-  const { home, vault, daily } = scratch();
-  const file = join(home, '.config/second-brain/config.json');
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), exports: '~/exports' }));
-  writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');
-  const exported = () => {
-    mkdirSync(join(home, 'exports/web-shop'), { recursive: true });
-    writeFileSync(join(home, 'exports/web-shop/a.md'), 'Same\n');
-    utimesSync(join(home, 'exports/web-shop/a.md'), new Date(Date.now() - 3600000), new Date(Date.now() - 3600000));
-    const r = spawnSync(process.execPath, [sb, 'exports'], { env: { PATH: process.env.PATH, HOME: home }, encoding: 'utf8' });
-    assert.equal(r.status, 0, r.stderr);
-  };
-  exported();
-  exported();
-  assert.deepEqual(readdirSync(join(vault, 'inbox/web-shop')).sort(), ['a-1.md', 'a.md']);
-  const dup = daily('duplicates');
-  assert.equal(dup.stdout, '["web-shop/a.md","inbox/web-shop/a-1.md"]\n');
-});

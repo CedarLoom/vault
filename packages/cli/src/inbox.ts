@@ -1,13 +1,11 @@
-// The inbox commands of `sb`:
+// The inbox command of `sb`:
 //   sb inbox <project|general> <file|folder>...   copies the files into inbox/<project>/ or inbox/general/, prints each path
 //   sb inbox <project|general> --text             saves standard input there as <date>.md, prints its path
-//   sb exports                                    copies the files of the configured exports folder into the inbox and
-//                                                 moves them to its _done/; prints nothing without an exports folder
-// Each prints a line as soon as it is made, so a run cut short still shows what it did. An item that failed goes to
-// stderr as `sb <name>: <message>`, and the others go on: exit 1. Exit 2 on a bad call or an error that stops the run.
+// It prints a line as soon as it is made, so a run cut short still shows what it did. An item that failed goes to
+// stderr as `sb inbox: <message>`, and the others go on: exit 1. Exit 2 on a bad call or an error that stops the run.
 import { readFileSync } from 'node:fs';
-import { ensureVault, fileExports, saveInbox } from '@second-brain/core';
-import { configFile, configHome, configuredVault, loadConfig } from './config.ts';
+import { ensureVault, saveInbox } from '@second-brain/core';
+import { configFile, configuredVault } from './config.ts';
 
 type Command = (args: string[]) => number;
 
@@ -38,17 +36,4 @@ const inbox: Command = (args) => {
   return print('inbox', () => saveInbox(ensureVault(configuredVault(), configFile()), folder, text ? { text: () => readFileSync(0) } : items));
 };
 
-const exportsCommand: Command = (args) => {
-  if (args.length > 0) {
-    console.error('usage: sb exports');
-    return 2;
-  }
-  return print('exports', () => {
-    const config = loadConfig();
-    if (config === null) throw new Error(`no config at ${configFile()}; run: sb init --vault <path>`);
-    if (config.exports === undefined) return [];
-    return fileExports(ensureVault(config.vault, configFile()), config.exports, configHome());
-  });
-};
-
-export const inboxCommands: [string, Command][] = [['inbox', inbox], ['exports', exportsCommand]];
+export const inboxCommands: [string, Command][] = [['inbox', inbox]];

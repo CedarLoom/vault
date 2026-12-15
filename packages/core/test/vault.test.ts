@@ -23,7 +23,6 @@ test('on macOS the vault is refused under ~/Desktop and ~/Documents, also throug
   for (const vault of ['~/Desktop/brain', '~/Documents', '~/documents/brain', '~/docs/brain', '~/dangling', `${data}/Documents/brain`, `${data.toLowerCase()}/desktop`]) {
     expect(() => checkVaultPath(vault), vault).toThrow(/macOS privacy protection blocks scheduled jobs/);
   }
-  expect(() => checkVaultPath('~/Documents/exports', 'exports folder')).toThrow('the exports folder may not be under ~/Documents');
   expect(checkVaultPath('~/Desktopper')).toBe(join(home, 'Desktopper'));
 });
 
@@ -46,8 +45,6 @@ test('a vault path through a link to home or above it is refused', () => {
     expect(() => checkVaultPath(vault), vault)
       .toThrow(`the vault must be a folder of its own, not your home folder or one above it: ${vault}`);
   }
-  expect(() => checkVaultPath('~/home-link', 'exports folder'))
-    .toThrow('the exports folder must be a folder of its own, not your home folder or one above it: ~/home-link');
   expect(checkVaultPath('~/home-link/brain')).toBe(join(home, 'home-link/brain'));
 
   // A dangling symlink cycle fails with ELOOP instead of looping forever.

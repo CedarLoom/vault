@@ -27,7 +27,6 @@
   - A change to the write guard: parsing, validation, the lock, block ids, the source check and the batch commit to the vault's git repository.
   - A change to which rule the rules screen applies, to an inbox file or a write.
   - A change that loosens a path or line check.
-  - A change that adds or alters a write, a move or a delete in the exports folder. Another assistant writes there; the plugin moves its files to `_done/` and writes only `topics.txt`.
   - A change that lets a session pointer, a log line or a note carry transcript or file content.
   - A change that adds or alters a vault write that Elevated does not name, such as one outside `packages/core`.
 - Elevated, for a note outside `inbox/` and `archive/`, and only when the change's tests run it against a scratch `HOME` and vault (else critical): an additive write through `packages/core`, such as a note it creates when missing or lines it appends.

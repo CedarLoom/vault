@@ -52,30 +52,30 @@ const fold = (path: string) => (process.platform === 'darwin'
   : path);
 
 // The path with symlinks resolved and, on macOS, folded for case, NFC and /System/Volumes/Data.
-export const pathKey = (path: string) => fold(realPath(path));
+const pathKey = (path: string) => fold(realPath(path));
 
 const atOrAbove = (dir: string, target: string) => {
   const up = relative(dir, target);
   return up.split(sep)[0] !== '..' && !isAbsolute(up);
 };
 
-// The absolute path of the vault, or of the folder `what` names, or an error with the reason it is refused: a relative
-// path, the home folder or one above it, and on macOS a folder under ~/Desktop or ~/Documents (docs/agents/macos-privacy.md).
-export function checkVaultPath(raw: unknown, what = 'vault') {
-  if (typeof raw !== 'string' || !raw.trim()) throw new Error(`the ${what} path must be a non-empty string`);
+// The absolute path of the vault, or an error with the reason it is refused: a relative path, the home folder or one
+// above it, and on macOS a folder under ~/Desktop or ~/Documents (docs/agents/macos-privacy.md).
+export function checkVaultPath(raw: unknown) {
+  if (typeof raw !== 'string' || !raw.trim()) throw new Error('the vault path must be a non-empty string');
   const path = expandHome(raw.trim());
-  if (!isAbsolute(path)) throw new Error(`the ${what} path must be absolute or start with ~/: ${raw}`);
+  if (!isAbsolute(path)) throw new Error(`the vault path must be absolute or start with ~/: ${raw}`);
   const vault = resolve(path);
   const home = resolve(homedir());
   const real = pathKey(vault);
   if (atOrAbove(real, pathKey(home)) || atOrAbove(fold(vault), fold(home)) || atOrAbove(real, pathKey(dirname(home)))) {
-    throw new Error(`the ${what} must be a folder of its own, not your home folder or one above it: ${raw}`);
+    throw new Error(`the vault must be a folder of its own, not your home folder or one above it: ${raw}`);
   }
   if (process.platform === 'darwin') {
     for (const name of ['Desktop', 'Documents']) {
       const blocked = pathKey(join(homedir(), name));
       if (real === blocked || real.startsWith(blocked + sep)) {
-        throw new Error(`the ${what} may not be under ~/${name}: macOS privacy protection blocks scheduled jobs there, so they could not read or write the ${what}`);
+        throw new Error(`the vault may not be under ~/${name}: macOS privacy protection blocks scheduled jobs there, so they could not read or write the vault`);
       }
     }
   }

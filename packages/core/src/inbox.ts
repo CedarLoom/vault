@@ -1,13 +1,11 @@
-// The vault's inbox/: items the user hands over (saveInbox), files the exports folder of another assistant holds
-// (fileExports), and the file moves and copies both make. Nothing here overwrites or deletes a vault file: a taken name
-// gets -1, -2 and so on.
+// The vault's inbox/: items the user hands over (saveInbox), the files the screen and the daily run read, and the file
+// moves and copies they make. Nothing here overwrites or deletes a vault file: a taken name gets -1, -2 and so on.
 import {
   closeSync, constants, copyFileSync, existsSync, fchmodSync, fstatSync, futimesSync, linkSync, lstatSync, mkdirSync,
-  mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, type Stats, statSync, unlinkSync,
-  utimesSync, writeFileSync,
+  mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, type Stats, statSync, unlinkSync, utimesSync,
+  writeFileSync,
 } from 'node:fs';
 import { basename, extname, join, relative, sep } from 'node:path';
-import { checkVaultPath, pathKey } from './vault.ts';
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
@@ -57,11 +55,9 @@ export function moveInto(src: string, dir: string, name = basename(src)) {
   }
 }
 
-type Like = { mode: number; atime: Date; mtime: Date };
-
 // Writes the data to a file that must be new, with the mode and times of `like` when given; a write that fails halfway
 // leaves no short file.
-function writeNew(dest: string, data: string | Buffer, like?: Like) {
+function writeNew(dest: string, data: string | Buffer, like?: Stats) {
   const fd = openSync(dest, 'wx', like ? like.mode & 0o777 : 0o666);
   try {
     writeFileSync(fd, data);
@@ -248,168 +244,4 @@ export function* saveInbox(vault: string, folder: string, items: string[] | { te
       yield save(vault, dir, basename(file), (temp) => copyInto(file, temp));
     }
   }
-}
-
-// The exports folder, refused as a vault path is, and where it holds the vault or the config folder or lies in one: a
-// topic folder could then be a vault folder, and its notes would move.
-function checkExports(raw: string, vault: string, home: string) {
-  const dir = checkVaultPath(raw, 'exports folder');
-  const [exports, ...others] = [dir, vault, home].map(pathKey);
-  if (others.some((other) => exports === other || exports.startsWith(other + sep) || other.startsWith(exports + sep))) {
-    throw new Error(`the exports folder may not hold the vault or the config folder, or lie in one: ${raw}`);
-  }
-  return dir;
-}
-
-// A file of an exports topic is filed once it is unchanged this long, so a file still being written waits for the next run.
-const settledMs = 60000;
-const q = JSON.stringify;
-const control = /[\0-\x1f\x7f]/;
-// A control character would split a printed line, and the daily plan refuses it; the plan trims a leading space away.
-const badTopic = (name: string) => control.test(name) || /^\s/.test(name);
-const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
-
-// Files the exports folder `raw`, which another assistant writes, into the vault; `home` is the config folder. Each .md
-// or .txt file of exports/<topic>/ is saved as a new file in inbox/<topic>/ when the topic has a project note, else in
-// inbox/general/, then moved to exports/_done/<topic>/. Last, topics.txt there lists the project names. Whoever writes
-// the folder is not trusted: each step runs in a working directory pinned to the real folder it checked, so a folder
-// swapped for a symbolic link redirects nothing, and nothing there is deleted or overwritten but topics.txt and a moved
-// original. Yields one line per file, or the Error of a file that stays, so the rest go on; a refused or missing exports
-// folder throws.
-export function* fileExports(vault: string, raw: string, home: string, now = Date.now()): Generator<string | Error> {
-  const root = checkExports(raw, vault, home);
-  if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
-    throw new Error(`the exports folder ${root} is missing or not a folder: it may be moved or on a drive that is not mounted`);
-  }
-  const cwd = process.cwd();
-  try {
-    const topics = readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && entry.name.toLowerCase() !== '_done');
-    for (const topic of topics.map((entry) => entry.name).sort()) {
-      const from = join(root, topic);
-      if (badTopic(topic)) {
-        yield `left ${q(from)}`;
-        continue;
-      }
-      try {
-        process.chdir(root);
-        const at = enter(topic);
-        const note = badFolder(topic) ? undefined : projectNote(vault, topic);
-        const dir = join(vault, 'inbox', note ? basename(note, '.md') : 'general');
-        const files = readdirSync('.', { withFileTypes: true })
-          .filter((entry) => !entry.name.startsWith('.')).sort((a, b) => (a.name < b.name ? -1 : 1));
-        for (const entry of files) {
-          const src = join(from, entry.name);
-          if (!entry.isFile() || !/\.(md|txt)$/i.test(entry.name) || control.test(entry.name)) {
-            yield `left ${q(src)}`;
-            continue;
-          }
-          process.chdir(root);
-          if (!sameFile(enter(topic), at)) throw new Error(`${q(from)} changed while filed`);
-          try {
-            yield fileExport(vault, root, topic, at, entry.name, dir, now);
-          } catch (error) {
-            yield new Error(`${q(src)} stays: ${(error as Error).message}`);
-          }
-        }
-      } catch (error) {
-        yield error as Error;
-      }
-    }
-  } finally {
-    process.chdir(cwd);
-  }
-  yield `wrote ${q(writeTopics(root, vault))}`;
-}
-
-// Enters the folder of the working directory by its name, made first when asked, and returns its stats. A symbolic
-// link there, or one swapped in between the check and the entry, throws; once entered, the working directory stays that
-// folder.
-function enter(name: string, make = false) {
-  if (make) {
-    try {
-      mkdirSync(name);
-    } catch (error) {
-      if (code(error) !== 'EEXIST') throw error;
-    }
-  }
-  const stats = lstatSync(name);
-  if (!stats.isDirectory()) throw new Error(`not a folder: ${name}`);
-  process.chdir(name);
-  if (!sameFile(lstatSync('.'), stats)) throw new Error(`${name} changed while filed`);
-  return stats;
-}
-
-// Files one exports file of the topic folder the working directory holds: a copy into the inbox folder, a copy of the
-// same bytes into _done/<topic>/ under a free name, then the original is removed while it is the file read, unchanged.
-// The original goes last, so a failed step leaves it, and the copy that the next run makes is archived unread as a
-// duplicate.
-function fileExport(vault: string, root: string, topic: string, at: Stats, name: string, dir: string, now: number) {
-  const src = join(root, topic, name);
-  // No symbolic link, and no FIFO that would block the open.
-  const fd = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  let stats;
-  let data;
-  try {
-    stats = fstatSync(fd);
-    // A second link could be a vault note, which its copy in _done/ would show to the writer.
-    if (!stats.isFile() || stats.nlink !== 1) throw new Error('not a regular file with one link');
-    if (now - stats.mtimeMs < settledMs) return `left ${q(src)}: changed within the last minute`;
-    data = readFileSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  if (data.length !== stats.size) throw new Error('changed while read');
-  // The plugin's mode, not the writer's; the times stay.
-  const like = { mode: 0o600, atime: stats.atime, mtime: stats.mtime };
-  // _done/<topic>/ is entered before the inbox copy, so a symbolic link there leaves the inbox as it is.
-  process.chdir(root);
-  enter('_done', true);
-  enter(topic, true);
-  const dest = save(vault, dir, name, (temp) => writeNew(temp, data, like));
-  if (dest instanceof Error) throw dest;
-  try {
-    const kept = writeFree(name, data, like);
-    process.chdir(root);
-    if (!sameFile(enter(topic), at)) throw new Error('the topic folder changed while filed');
-    const after = lstatSync(name);
-    if (!sameFile(after, stats) || after.size !== stats.size || after.mtimeMs !== stats.mtimeMs) throw new Error('changed while filed');
-    unlinkSync(name);
-    return `copied ${q(src)} to ${q(dest)}, moved it to ${q(join(root, '_done', topic, kept))}`;
-  } catch (error) {
-    throw new Error(`copied to ${q(dest)}, not moved: ${(error as Error).message}`);
-  }
-}
-
-// Writes the data as a new file of the working directory under the name, or with -1, -2 and so on when it is taken.
-function writeFree(name: string, data: Buffer, like: Like) {
-  const ext = extname(name);
-  for (let n = 0; ; n++) {
-    const free = n ? `${basename(name, ext)}-${n}${ext}` : name;
-    try {
-      writeNew(free, data, like);
-      return free;
-    } catch (error) {
-      if (code(error) !== 'EEXIST') throw error;
-    }
-  }
-}
-
-// Writes the project names, one per line, to topics.txt in the exports folder, through a new temporary file and a
-// rename, so a reader never sees half a list and no planted file is written through. Returns its path.
-function writeTopics(root: string, vault: string) {
-  const names = projectNotes(vault)
-    .map((note) => basename(note, '.md'))
-    .filter((name) => !badFolder(name) && !isGeneral(name) && name.toLowerCase() !== '_done' && !badTopic(name))
-    .sort();
-  const file = join(root, 'topics.txt');
-  const temp = join(root, `.topics.txt.${process.pid}.${Date.now()}.tmp`);
-  writeNew(temp, names.map((name) => `${name}\n`).join(''));
-  try {
-    renameSync(temp, file);
-  } catch (error) {
-    unlinkSync(temp);
-    throw error;
-  }
-  return file;
 }

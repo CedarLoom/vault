@@ -179,7 +179,6 @@ export const Config = z.looseObject({
   templates: z.array(z.string()).optional(),
   dashboard: z.enum(['on', 'off']).optional(),
   sessions: z.union([z.literal('off'), z.strictObject({ allow: z.array(path) })]).optional(),
-  exports: path.optional(),
   // The vault layout the core writes, which `sb migrate vault` sets: vaultSchemaVersion.
   schema_version: z.number().int().positive().optional(),
 });
