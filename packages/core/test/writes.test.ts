@@ -227,7 +227,6 @@ const token = ['ghp', 'Zq7Xw3Kp9Rt2Vm5Ny8Lb4Hc6Jd1Fg0SaEZq7'].join('_');
 const clients = '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n';
 
 test('screen drops the line: a line or meeting that breaks a rule stays out, the rest is written, and no message holds its text', async () => {
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, templates: ['crm'], consent: { crm: '2026-12-09' } }));
   writeFileSync(at('rules.md'), clients);
   writeFileSync(at('projects/billing.md'), '# billing\n');
   writeFileSync(at('people/Sam.md'), '# Sam\n');
@@ -247,7 +246,7 @@ test('screen drops the line: a line or meeting that breaks a rule stays out, the
   const dry = await writeNotes(home, vault, 'plan', writes, { ...options, dryRun: true, drop: true });
   expect(dry.added.map(({ note }) => note)).toEqual(['projects/billing.md', 'daily/2026-12-14.md']);
   expect(tree()).toEqual(before);
-  expect(readdirSync(home)).toEqual(['config.json']);
+  expect(readdirSync(home)).toEqual([]);
   const r = await writeNotes(home, vault, 'plan', writes, { ...options, drop: true, onEvent: (event) => events.push(event) });
   const ids = r.added.map(({ id }) => id);
   expect(readFileSync(at('projects/billing.md'), 'utf8')).toBe(`# billing\n\n## Tasks\n\n- [ ] Send it (source: mail) ^${ids[0]}\n`);
@@ -264,24 +263,11 @@ test('screen drops the line: a line or meeting that breaks a rule stays out, the
     'a line for people/Sam.md was left out by the rule "Clients"',
   ]);
   expect(dry.skipped).toEqual(r.skipped);
-  expect(readdirSync(home)).toEqual(['config.json']);
+  expect(readdirSync(home)).toEqual([]);
   expect(events.filter((event) => (event as { type: string }).type === 'rule.blocked').map((event) => (event as { rule: string }).rule))
     .toEqual(['Clients', 'secret: GitHub token']);
   const said = JSON.stringify([r.skipped, events]);
   for (const text of ['Call acmecorp', token, 'acmecorp sync', 'Ask acmecorp', 'Shipped acmecorp', 'Sam at acmecorp']) expect(said).not.toContain(text);
-});
-
-test('screen drops the line: in roles mode a line that breaks a rule only as rewritten stays out', async () => {
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, people: 'roles' }));
-  writeFileSync(at('rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Managers\nSkip: management\n');
-  writeFileSync(at('projects/billing.md'), '# billing\n');
-  mkdirSync(at('people/management'));
-  writeFileSync(at('people/management/Win Lee.md'), '---\naliases: [Win]\n---\n');
-  const r = await writeNotes(home, vault, 'plan', [{ note: 'projects/billing.md', kind: 'append', additions: [
-    { kind: 'log', text: '- 2026-12-14 Met Win (source: mail)' }, { kind: 'log', text: '- 2026-12-14 Shipped (source: mail)' },
-  ] }], { ...options, drop: true });
-  expect(readFileSync(at('projects/billing.md'), 'utf8')).toBe(`# billing\n\n## Log\n\n- 2026-12-14 Shipped (source: mail) ^${r.added[0].id}\n`);
-  expect(r.skipped).toEqual(['a line for projects/billing.md was left out by the rule "Managers"']);
 });
 
 test('screen drops every line: a batch whose every line breaks a rule writes nothing and makes no commit', async () => {

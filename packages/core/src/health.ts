@@ -417,24 +417,22 @@ export function check(vault: string, config: HealthConfig, templates: string, { 
     }
   }
 
-  // A person in owe, wait or people with no person note, while the crm pack is on.
-  if (on.has('crm')) {
-    const people = notes.filter((n) => n.folder === 'people');
-    const open = people.filter((n) => !merged(n) && editable(n));
-    const known = new Set(people.flatMap((n) => names(n).map(norm)));
-    const seen = new Set<string>();
-    for (const n of notes) {
-      const persons = [...n.text.matchAll(/\[(?:owe|wait)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]/g)].map((m) => target(m[1]));
-      for (const p of [...persons, ...asList(keysOf(n)?.people).map(target)]) {
-        if (!norm(p) || known.has(norm(p)) || seen.has(norm(p))) continue;
-        seen.add(norm(p));
-        const first = norm(p.split(/\s+/)[0]);
-        const guess = open.filter((x) => norm(x.name.split(/\s+/)[0]) === first);
-        const change = guess.length === 1 ? addAliases(guess[0], [p]) : [];
-        find('person-unknown', change.length ? guess[0].path : n.path, p, change.length ? { ask: `Add the alias "${p}" to ${guess[0].path}?`, change } : {});
-      }
+  // A person in owe, wait or people with no person note.
+  const people = notes.filter((n) => n.folder === 'people');
+  const open = people.filter((n) => !merged(n) && editable(n));
+  const personNames = new Set(people.flatMap((n) => names(n).map(norm)));
+  const seen = new Set<string>();
+  for (const n of notes) {
+    const persons = [...n.text.matchAll(/\[(?:owe|wait)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]/g)].map((m) => target(m[1]));
+    for (const p of [...persons, ...asList(keysOf(n)?.people).map(target)]) {
+      if (!norm(p) || personNames.has(norm(p)) || seen.has(norm(p))) continue;
+      seen.add(norm(p));
+      const first = norm(p.split(/\s+/)[0]);
+      const guess = open.filter((x) => norm(x.name.split(/\s+/)[0]) === first);
+      const change = guess.length === 1 ? addAliases(guess[0], [p]) : [];
+      find('person-unknown', change.length ? guess[0].path : n.path, p, change.length ? { ask: `Add the alias "${p}" to ${guess[0].path}?`, change } : {});
     }
-  } else notChecked.push('people in owe, wait and people (crm pack off)');
+  }
 
   // Links: a [[target]] resolves to a vault file by name, with or without .md, or by path.
   const known = new Set(files.flatMap((f) => [f, f.replace(/\.md$/, ''), f.slice(f.lastIndexOf('/') + 1), f.slice(f.lastIndexOf('/') + 1).replace(/\.md$/, '')]).map((s) => s.toLowerCase()));
@@ -583,7 +581,7 @@ export const summary = (r: Report) =>
 const q = JSON.stringify;
 const dailyOf = (date: string) => `daily/${date}.md`;
 // The Health lines of the day's note as a view write: under `### Health` of its first `## Review`.
-// The core builds every Health line, undo data included: none is the agent's, so none is rewritten or screened.
+// The core builds every Health line, undo data included: none is the agent's, so none is screened.
 const healthWrite = (date: string, lines: string[]): NoteWrite => ({ note: dailyOf(date), fresh: `# ${date}\n`, kind: 'view', view: 'Health', lines, screen: [] });
 
 // The Health step of the daily run: the check, the fixes that need no yes (each a move of a processed inbox file to

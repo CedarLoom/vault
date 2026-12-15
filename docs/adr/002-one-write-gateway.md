@@ -9,7 +9,7 @@ Agents write vault files directly by a 16 KB prose contract in `templates/core.m
 ## Decision
 
 - A typed TypeScript core library owns every read and write of the vault. The CLI, the MCP server and the HTTP API call the same core functions.
-- Each write through the core runs these steps: parse, validate against the schema, screen the new text by `rules.md`, check people consent, write additively under a lock, assign a block id to each new line record and require its `(source: ...)`, and commit the batch to the vault's git repository, with a subject that names its client and op.
+- Each write through the core runs these steps: parse, validate against the schema, screen the new text by `rules.md`, write additively under a lock, assign a block id to each new line record and require its `(source: ...)`, and commit the batch to the vault's git repository, with a subject that names its client and op.
 - Writes are additive. The only in-place edits are the ones `core.md` already allows (tick, supersede, alias add, forget, health fix), and the block ids `sb migrate vault` adds to agent lines once ([migration-plan.md §3](../architecture/migration-plan.md) M1). Edits a human must approve run only with `--yes`, after a `preview` the human saw; the edit computes its change again under the vault lock and writes only that change.
 - No tool deletes or overwrites a user line. `forget_person` is the only deletion and needs a preview and `--yes`.
 - The core never calls a language model. Mechanical rules (formats, ids, dedup, screening) move into code; judgement (what a mail means, which project it belongs to) stays in skill prose.
@@ -17,8 +17,8 @@ Agents write vault files directly by a 16 KB prose contract in `templates/core.m
 
 ## Consequences
 
-- Formats, additive writes, sources, rule screening and consent become guarantees for writes through the core, not hopes in a prompt.
-- A write that does not go through the core, such as an agent's file edit or a shell command, bypasses the screen, consent check and commit. A host that must not write into the vault gets no shell access to it.
+- Formats, additive writes, sources and rule screening become guarantees for writes through the core, not hopes in a prompt.
+- A write that does not go through the core, such as an agent's file edit or a shell command, bypasses the screen and commit. A host that must not write into the vault gets no shell access to it.
 - Every write through the core lands in its batch's git commit, whose subject records it and which gives undo through `git revert`. The archive moves of inbox files of one daily run, the moves of one Health run, an answer or an undo get one empty commit whose subject gives their count and names no file: a record only, which `git revert` cannot undo. Writes in a vault without a repository leave no record.
 - `scripts/*.mjs` are ported into `packages/core` and deleted; scheduler lines change to `sb` subcommands ([migration-plan.md §5](../architecture/migration-plan.md)).
 

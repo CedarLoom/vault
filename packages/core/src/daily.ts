@@ -8,7 +8,7 @@
 //                 (a note is projects/<name>.md, projects/<name>/<name>.md, people/[<group>/]<name>.md or daily/<date>.md)
 //                 "meetings": [{ "date": "YYYY-MM-DD", "time": "HH:MM", "title": "...", "lines": ["- ..."] }],
 //                 "fixes": [{ "slug": "<slug>", "error": "<exact error text>", "lines": ["- ..."] }] }],
-//     "review": { "<active pack id>": ["- ... (source: ...)"] },
+//     "review": { "people": ["- ... (source: ...)"], "<active pack id>": ["- ... (source: ...)"] },
 //     "weekly": ["- ... (source: ...)"], "visibility": ["- ... (source: <win>; <person>)"],
 //     "conflicts": [{ "note": "<path in the vault>", "rule": "<rule>" }] }
 import { createHash } from 'node:crypto';
@@ -19,7 +19,6 @@ import { type Addition, commitMoves, ConflictError, inboxFolder, moveFile, type 
 import { CONFLICT, type HealthConfig, healthStep, INGEST } from './health.ts';
 import { inboxFiles, isGeneral, mdFiles, mergedAway, named, projectNotes, projectShaped } from './inbox.ts';
 import type { Kind } from './kinds.ts';
-import { labels } from './people.ts';
 import { audit, skip } from './rules.ts';
 import { holds, rules as readRules } from './screen.ts';
 import { fenced, levels, rowsOf, sectionRows } from './sections.ts';
@@ -42,7 +41,7 @@ const LINE_MAX = 4000;
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
 // The keys of config.json the daily run reads.
-export type DailyConfig = HealthConfig & { people?: 'names' | 'roles' };
+export type DailyConfig = HealthConfig;
 
 // The hash of a file's content with line endings, a BOM, trailing blanks and Unicode normalization evened out, so a
 // re-export or a copy saved on another system matches. Bytes that are not UTF-8, such as a .msg, hash as they are.
@@ -188,21 +187,19 @@ export type Plan = {
 // Checks the whole plan before anything is written, so a bad plan changes nothing. Each file entry becomes its note
 // writes: record lines as append writes, `Working with` lines as a view, meetings as meeting writes and fix notes as
 // create writes, each line ending with the entry's source.
-export function checkPlan(home: string, vault: string, plan: unknown, active: string[], roles?: 'names' | 'roles'): Plan {
+export function checkPlan(home: string, vault: string, plan: unknown, active: string[]): Plan {
   if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw new Error('the plan must be a JSON object');
   const given = plan as Record<string, unknown>;
-  const crm = active.includes('crm');
   // The files the rules screen covers, so the daily run takes no file it passed over, such as a symlink or one in skipped/.
   const inbox = inboxFiles(vault);
   const seen = new Set<string>();
   const slugs = new Set<string>();
   // A project or person note by its name: the note the plan names by its path, else the note of that name, a merged
   // note only when no other has the name, else the path the plan first gave that name, else the path as given, so no
-  // name gets a second note in another folder. A name of two stored notes must be given by its path. In roles mode only
-  // a label note at the top of people/ matches. A note in a folder that is no real folder, such as a symlink that could
-  // lead out of the vault, is refused.
+  // name gets a second note in another folder. A name of two stored notes must be given by its path. A note in a folder
+  // that is no real folder, such as a symlink that could lead out of the vault, is refused.
   const people = lstatSync(join(vault, 'people'), { throwIfNoEntry: false })?.isDirectory()
-    ? mdFiles(vault, 'people').filter((n) => n.file && (roles !== 'roles' || !n.path.includes('/'))).map((n) => n.path) : [];
+    ? mdFiles(vault, 'people').filter((n) => n.file).map((n) => n.path) : [];
   const stored: Record<string, string[]> = { projects: projectNotes(vault), people: people.filter((p) => !mergedAway(join(vault, 'people', p))) };
   const all: Record<string, string[]> = { projects: projectShaped(vault), people };
   const planned = new Map<string, string>();
@@ -263,11 +260,8 @@ export function checkPlan(home: string, vault: string, plan: unknown, active: st
       if (!m || [m[2], m[3]].some((s) => s?.startsWith('.')) || (m[2] !== undefined && (m[1] === 'daily' || (m[1] === 'projects' && m[2].normalize('NFC') !== m[3].normalize('NFC'))))) {
         throw new Error(`${w}.note must be projects/<name>.md, projects/<name>/<name>.md, people/<name>.md, people/<group>/<name>.md or daily/<date>.md: ${note}`);
       }
-      const [, dir, group, name] = m;
+      const [, dir, , name] = m;
       if (dir === 'daily' && !isDate(name)) throw new Error(`${w}.note must name a date YYYY-MM-DD: ${note}`);
-      if (dir === 'people' && !crm) throw new Error(`${w}.note: people/ notes are written only while the crm pack is on`);
-      // In roles mode a folder name could be a person's.
-      if (dir === 'people' && roles === 'roles' && (group !== undefined || !labels.includes(name))) throw new Error(`${w}.note: people is "roles", so a people/ note is one of ${labels.join(', ')}: ${note}`);
       const target = dir === 'daily' ? note : resolve(dir, name, note);
       if (dir === 'projects' && project && target.normalize('NFC') !== project.normalize('NFC')) throw new Error(`${w}.note: a file in inbox/${folder}/ files into ${project}: ${note}`);
       const heading = oneLine(a.heading, `${w}.heading`);
@@ -325,21 +319,21 @@ export function checkPlan(home: string, vault: string, plan: unknown, active: st
   if (typeof review !== 'object' || Array.isArray(review)) throw new Error('review must be an object');
   const packLines: Record<string, string[]> = {};
   for (const [id, ls] of Object.entries(review)) {
-    if (!active.includes(id)) throw new Error(`review.${id} is not an active pack`);
+    if (id !== 'people' && !active.includes(id)) throw new Error(`review.${id} is not people or an active pack`);
     packLines[id] = list(ls, `review.${id}`).map((l, k) => viewLine(l, `review.${id}[${k}]`));
   }
   // A view line starts with its text, names a source and holds no Dataview field, in brackets or parentheses.
   const view = (key: string, source: RegExp) => list(given[key], key).map((l, k) => {
     const text = viewLine(l, `${key}[${k}]`);
-    if (/^- \s/.test(text) || !source.test(text)) throw new Error(`${key}[${k}] must be "- <text> ${source === ANY ? '(source: <note>)"' : `(source: <win note>; goals.md)"${crm ? ', or people/[<group>/]<name>.md for goals.md' : ''}`}`);
+    if (/^- \s/.test(text) || !source.test(text)) throw new Error(`${key}[${k}] must be "- <text> ${source === ANY ? '(source: <note>)"' : '(source: <win note>; goals.md)", or people/[<group>/]<name>.md for goals.md'}`);
     if (/[[(][^\]()[]*::/.test(text)) throw new Error(`${key}[${k}] may not hold a [field::]: the note it comes from holds it`);
     return text;
   });
   // Absent or null: no weekly status; empty: a status that says none.
   const weekly = given.weekly == null ? null : view('weekly', ANY);
   if (weekly && weekly.length > WEEKLY_MAX) throw new Error(`weekly holds ${weekly.length} lines: at most ${WEEKLY_MAX}, so it reads in five minutes`);
-  // The person's source is goals.md, or a people/ note only while the crm pack is on.
-  const visibility = view('visibility', crm ? /\(source: \S.*; (goals\.md|people\/(?:[^/\\]+\/)?[^/\\]+\.md)\)$/ : /\(source: \S.*; goals\.md\)$/);
+  // The person's source is goals.md or a people/ note.
+  const visibility = view('visibility', /\(source: \S.*; (goals\.md|people\/(?:[^/\\]+\/)?[^/\\]+\.md)\)$/);
   const conflicts = list(given.conflicts, 'conflicts').map((raw, k): [string, string] => {
     const c = (raw ?? {}) as Record<string, unknown>;
     const note = oneLine(c.note, `conflicts[${k}].note`);
@@ -415,10 +409,10 @@ const conflictLine = ([note, rule, secret]: string[]) =>
   `- [${note}](<../${note}>): ${secret ? `${rule} may hold a secret: ${secret} (source: sb rules audit)` : `${rule} (source: rules.md)`}`;
 
 // The review as the lines of a view write: open tasks due by the date, one block per active pack in the config's order,
-// the possible rule conflicts that the audit finds or the plan names, the likely secrets the audit finds, the
-// duplicates archived unread, and the Health block. The screen reads the lines the plan gave and the rule names that are
-// not headings of rules.md; the due tasks, the audit's rows and the names of the duplicates come from what the vault
-// already holds.
+// the people block, the visibility chances, the possible rule conflicts that the audit finds or the plan names, the
+// likely secrets the audit finds, the duplicates archived unread, and the Health block. The screen reads the lines the
+// plan gave and the rule names that are not headings of rules.md; the due tasks, the audit's rows and the names of the
+// duplicates come from what the vault already holds.
 function review(home: string, vault: string, date: string, active: { id: string; title?: string }[], plan: Plan, healthLines: string[], tasks: string[]) {
   // A parenthesis in a name could pose as a (source: ...) that the Health step takes for a filed file, a bracket or
   // angle bracket as a link or a comment, and a control character would split the line.
@@ -430,8 +424,9 @@ function review(home: string, vault: string, date: string, active: { id: string;
   const headings = new Set(readRules(vault).map((r) => r.heading));
   const conflicts = [...new Map([...audited, ...plan.conflicts].map((row) => [row.join('\t'), conflictLine(row)])).values()];
   const blocks: [string, string[]][] = [
-    ['Tasks', tasks], ...active.map((p): [string, string[]] => [p.title ?? p.id, plan.review[p.id] ?? []]),
-    ['Visibility chances', plan.visibility], ['Possible rule conflicts', conflicts], ['Duplicates', duplicateLines], ['Health', healthLines],
+    // A pack with the id people gives its lines to the core People block, so they show once.
+    ['Tasks', tasks], ...active.filter((p) => p.id !== 'people').map((p): [string, string[]] => [p.title ?? p.id, plan.review[p.id] ?? []]),
+    ['People', plan.review.people ?? []], ['Visibility chances', plan.visibility], ['Possible rule conflicts', conflicts], ['Duplicates', duplicateLines], ['Health', healthLines],
   ];
   const out = blocks.flatMap(([title, ls]) => [`### ${title}`, '', ...(ls.length ? ls : ['- None']), '']);
   out.pop();
@@ -453,7 +448,7 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
   outsideVault(home, vault);
   const all = packs(templates);
   const active = (config.templates ?? []).flatMap((id) => all.filter((p) => p.id === id));
-  const checked = checkPlan(home, vault, raw, active.map((p) => p.id), config.people);
+  const checked = checkPlan(home, vault, raw, active.map((p) => p.id));
   const name = `daily/${date}.md`;
   // The review is appended at the end, where a code fence that never closes would hide its Health block from later runs.
   let day = '';
@@ -467,10 +462,7 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
   // A Skip: term, written either way (rules.ts), marks a whole message: a file whose planned lines, or the first line
   // of a note it creates, hold one goes to inbox/skipped/ whole in every format, and so does a duplicate of it. The
   // batch's drop leaves out a likely secret, and a term in a weekly, review or conflict line, in a note path or a
-  // Home.md entry, or only after the roles-mode rewrite. The plan goes on without them, and without a conflict on a
-  // note only they write.
-  // shortcut: matches the lines as given, so a term only the roles-mode rewrite makes stays a line drop; screen the
-  // rewritten lines if that matters.
+  // Home.md entry. The plan goes on without them, and without a conflict on a note only they write.
   const marked = new Map<Entry, string>();
   const ruleSet = readRules(vault);
   for (const f of checked.files.filter((x) => !x.duplicate)) {
@@ -586,7 +578,7 @@ export async function applyWeekly(home: string, vault: string, raw: unknown, dat
   if (!raw || typeof raw !== 'object' || Object.keys(raw).join() !== 'weekly' || !Array.isArray((raw as { weekly: unknown }).weekly)) {
     throw new Error('a weekly plan holds only the key "weekly", a list of lines');
   }
-  const plan = checkPlan(home, vault, raw, [], undefined);
+  const plan = checkPlan(home, vault, raw, []);
   const name = `daily/${date}.md`;
   const { changed, skipped } = await writeNotes(home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Weekly status', lines: plan.weekly ?? [] }], { ...options, drop: true });
   return [...(changed.length > 0 ? [`weekly status in ${name}`] : []), ...skipped.map((message) => new Error(message))];

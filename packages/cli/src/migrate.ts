@@ -5,16 +5,15 @@
 // 2. A git repository after the user's yes, when the vault has none. Its first commit holds the notes about to get
 //    block ids, as they are (startRepository).
 // 3. A block id on each agent line of a record that has none, one commit per note (addIds). Every other line stays.
-// 4. `schema_version` in config.json, after a copy of it to config.json.m1.bak, once every note the people policy
-//    allows has its ids.
-// A note the people policy refuses keeps its lines and is listed. With nothing left to do, it writes nothing, no
-// backup either, so a second run changes nothing. With --dry-run it prints the diff and writes nothing; the real run
-// draws its block ids anew. Exit 0 when the vault is migrated, 1 when a note is not, 2 on a bad call or an error.
+// 4. `schema_version` in config.json, after a copy of it to config.json.m1.bak, once every note has its ids.
+// A note that fails keeps its lines and is listed. With nothing left to do, it writes nothing, no backup either, so a
+// second run changes nothing. With --dry-run it prints the diff and writes nothing; the real run draws its block ids
+// anew. Exit 0 when the vault is migrated, 1 when a note is not, 2 on a bad call or an error.
 import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
 import { createInterface } from 'node:readline';
-import { type Added, addIds, ConflictError, notePaths, read, RuleError, type Snapshot, startRepository } from '@second-brain/core';
+import { type Added, addIds, ConflictError, notePaths, read, type Snapshot, startRepository } from '@second-brain/core';
 import { vaultSchemaVersion } from '@second-brain/schema';
 import { configHome, configJson, configuredVault, updateConfig } from './config.ts';
 
@@ -124,13 +123,12 @@ async function migrateVault(dryRun: boolean) {
     throw new Error(`${configFile}: schema_version ${version} is newer than this sb, which knows ${vaultSchemaVersion}`);
   }
   const setVersion = version !== vaultSchemaVersion;
-  // Each note's ids by a dry run of the core, which checks the people policy and the note as the run will. `left`
-  // holds the notes that keep lines without ids: refused by the people policy, or failed, such as a note that is no
-  // UTF-8. The run plans again after the question and the backup, which may take long enough for a note to change.
+  // Each note's ids by a dry run of the core, which checks the note as the run will. `left` holds the notes that keep
+  // lines without ids, as they failed, such as a note that is no UTF-8. The run plans again after the question and the
+  // backup, which may take long enough for a note to change.
   let changes: { snapshot: Snapshot; added: Added[] }[] = [];
-  let left: { line: string; refused: boolean }[] = [];
-  const leave = (path: string, error: unknown) =>
-    left.push({ line: `${path}: not migrated: ${(error as Error).message}`, refused: error instanceof RuleError });
+  let left: string[] = [];
+  const leave = (path: string, error: unknown) => left.push(`${path}: not migrated: ${(error as Error).message}`);
   const plan = async () => {
     changes = [];
     left = [];
@@ -145,7 +143,7 @@ async function migrateVault(dryRun: boolean) {
     }
   };
   await plan();
-  const report = () => left.forEach(({ line }) => console.log(line));
+  const report = () => left.forEach((line) => console.log(line));
   const hasGit = existsSync(join(root, '.git'));
   if (dryRun) {
     for (const { snapshot, added } of changes) console.log(noteDiff(snapshot, added).join('\n'));
@@ -177,11 +175,11 @@ async function migrateVault(dryRun: boolean) {
       const added = await addIds(home, snapshot, { client });
       console.log(`${snapshot.path}: ${added.length} block ids`);
     } catch (error) {
-      if (!(error instanceof ConflictError || error instanceof RuleError)) throw error;
+      if (!(error instanceof ConflictError)) throw error;
       leave(snapshot.path, error);
     }
   }
-  if (setVersion && left.every(({ refused }) => refused)) {
+  if (setVersion && left.length === 0) {
     updateConfig((data) => {
       data.schema_version = vaultSchemaVersion;
     }, 'config.json.m1.bak');

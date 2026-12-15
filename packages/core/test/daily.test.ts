@@ -183,18 +183,6 @@ test('a plan names an inbox file the archive move would refuse: the plan is refu
   expect(snapshot()).toEqual(before);
 });
 
-test('in roles mode the review copies a due task as written, also one that names a person without a group label', async () => {
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, people: 'roles' }));
-  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n');
-  writeFileSync(join(vault, 'people/Jane Doe.md'), '# Jane Doe\n');
-  const task = '- [ ] Call Jane Doe [due:: 2026-12-01] (source: chat 2026-11-20)';
-  writeFileSync(join(vault, 'projects/web-shop.md'), `# web-shop\n\n## Tasks\n${task}\n`);
-  writeFileSync(join(vault, 'inbox/a.txt'), 'a');
-  const out = await run({ files: [{ file: 'a.txt', source: 'file a.txt 2026-12-06', add: [{ note: 'projects/web-shop.md', heading: 'Log', lines: ['- 2026-12-06 A'] }] }] });
-  expect(out).toContain('review in daily/2026-12-14.md');
-  expect(readFileSync(join(vault, 'daily/2026-12-14.md'), 'utf8')).toContain('\n### Tasks\n\n- Overdue 2026-12-01: Call Jane Doe (source: [web-shop](<../projects/web-shop.md>))\n');
-});
-
 test('a conflict names a note of the vault or of the plan: a made-up note is refused before any write', async () => {
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n');
   writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');

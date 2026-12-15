@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { addIds, ConflictError, LockError, read, RuleError, startRepository } from '../src/index.ts';
+import { addIds, ConflictError, LockError, read, startRepository } from '../src/index.ts';
 
 // A scratch config folder and vault per test, and a git identity and config of their own: never the real ones.
 let dir: string;
@@ -57,16 +57,6 @@ test('ids: a note changed after it was read gets no id and keeps the change', as
   await expect(startRepository(home, vault, [snapshot], { client: 'migrate' })).rejects.toThrow(ConflictError);
   expect(readFileSync(join(vault, path), 'utf8')).toBe(changed);
   expect(existsSync(join(vault, '.git'))).toBe(false);
-});
-
-test('ids: a people note without the crm consent is refused, and a dry run of it writes nothing', async () => {
-  mkdirSync(join(vault, 'people'));
-  writeFileSync(join(vault, 'people/sam.md'), '# Sam\n\n## Log\n\n- 2026-12-01 Prefers mail (source: chat)\n');
-  const snapshot = read(vault, 'people/sam.md');
-  await expect(addIds(home, snapshot, { client: 'migrate', dryRun: true })).rejects.toThrow(RuleError);
-  expect(readdirSync(home)).toEqual([]);
-  await expect(addIds(home, snapshot, { client: 'migrate' })).rejects.toMatchObject({ rule: 'people: no crm consent' });
-  expect(readFileSync(join(vault, 'people/sam.md'), 'utf8')).toBe(snapshot.text);
 });
 
 test('ids: the first commit holds only the notes given; each ids batch commits its note alone, named in its subject', async () => {

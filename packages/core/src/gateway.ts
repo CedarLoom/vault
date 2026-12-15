@@ -1,12 +1,11 @@
 // The write gateway: appends agent lines to a vault note under the vault lock, refuses a note that changed after the
-// caller read it, and gives each new line a block id. Every other line of the note stays byte for byte; a people note
-// also gets the `consent` key in its front matter when it has none (people.ts). It also creates a note at a path no
-// file holds (create), fills an empty section of a note (fill), ticks one task line in place (tick), supersedes one
-// decision line in place and adds its successor (supersede), and gives the agent lines of a note's records that have
-// none a block id in place, for `sb migrate vault` (addIds). Each batch commits to the vault's git repository, whose
-// log is the record of the batches; an append emits one event per line, a tick or a supersede one. A batch whose new
-// text breaks a rule of the screen (screen.ts), or that the people policy (people.ts) refuses, writes nothing: its
-// refusal gets a `rule.blocked` event that names the rule, never the text or the note.
+// caller read it, and gives each new line a block id. Every other line of the note stays byte for byte. It also creates
+// a note at a path no file holds (create), fills an empty section of a note (fill), ticks one task line in place
+// (tick), supersedes one decision line in place and adds its successor (supersede), and gives the agent lines of a
+// note's records that have none a block id in place, for `sb migrate vault` (addIds). Each batch commits to the vault's
+// git repository, whose log is the record of the batches; an append emits one event per line, a tick or a supersede
+// one. A batch whose new text breaks a rule of the screen (screen.ts) writes nothing: its refusal gets a `rule.blocked`
+// event that names the rule, never the text or the note.
 // startRepository starts the vault's git repository under the vault lock. writeNotes writes several notes in one batch
 // and one commit: record lines, meetings, new notes, the views of kinds.ts, front matter changes and the Home.md entry
 // of a new project. moveFile moves one inbox file to the archive, or back, under the lock and with no commit, as raw
@@ -25,7 +24,6 @@ import { commit, first, prepare } from './git.ts';
 import { type Kind, kinds, type View, viewParts, views } from './kinds.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
-import { noteLines, noteRefusal, personNote, policy, refusals, rewrite, withConsent } from './people.ts';
 import { records } from './records.ts';
 import { breaking, rules } from './screen.ts';
 import { addLines, bare, fenced, homeEntry, levels, rowsOf, sectionRows, unheld } from './sections.ts';
@@ -63,8 +61,8 @@ export class ConflictError extends Error {
 export class LockError extends Error {
   name = 'LockError';
 }
-// A batch the screen or the people policy refused. `rule` is the rule's heading in `rules.md`, `secret: <kind>` or
-// `people: <rule>`; the message names it and, when it failed, the refusal's event, never the text.
+// A batch the screen refused. `rule` is the rule's heading in `rules.md` or `secret: <kind>`; the message names it
+// and, when it failed, the refusal's event, never the text.
 export class RuleError extends Error {
   name = 'RuleError';
   readonly rule: string;
@@ -86,12 +84,6 @@ const same = (a: Stat, b: Stat) =>
   a.dev === b.dev && a.ino === b.ino && a.mode === b.mode && a.size === b.size && a.mtimeNs === b.mtimeNs &&
   a.ctimeNs === b.ctimeNs;
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
-
-// A note's paths for the people policy (people.ts): as its caller gave it, through the real folders as git stores it,
-// and as the volume stores it, `stored` being its real path by the volume. They differ by a symbolic link, such as
-// contacts/ to people/, and in case on a volume that ignores case.
-const policyPaths = (root: string, note: string, file: string, stored: string) =>
-  [note, relative(root, file), relative(realpathSync.native(root), stored)].map((path) => path.split(sep).join('/'));
 
 // The parts of a note path: a relative `.md` path without a hidden, empty, `.` or `..` part, in a vault given by its
 // absolute path.
@@ -429,8 +421,8 @@ function blocked(rules: string[], client: string, onEvent: Options['onEvent']) {
   return failures;
 }
 
-// Reports a batch the screen or the people policy refused (blocked) and throws its RuleError. A failure of the event
-// joins the error's message.
+// Reports a batch the screen refused (blocked) and throws its RuleError. A failure of the event joins the error's
+// message.
 function refuse({ rule, reason }: { rule: string; reason: string }, client: string, onEvent: Options['onEvent']): never {
   const failures = blocked([rule], client, onEvent);
   throw new RuleError(rule, failures.length === 0 ? reason : `${reason}, but ${failures.join('; ')}`);
@@ -462,8 +454,9 @@ type Step = {
   path: string; text: string; added: Added[]; put: () => void; keep?: true; counts?: { notes: number; mentions: number };
 };
 
-// A people folder behind a symbolic link holds people notes under another path, which the people policy does not read,
-// so the vault takes no write. Its name in any case, as noteRefusal folds it.
+// A people folder behind a symbolic link: forget's scan of the vault (notePaths) skips a linked folder while
+// personNotes reads through it, so a forget would miss rows. The vault takes no write. Its name in any case, as a
+// volume that ignores case finds it.
 function peopleFolder(root: string) {
   for (const name of readdirSync(root)) {
     if (name.toLowerCase() === 'people' && lstatSync(join(root, name)).isSymbolicLink()) {
@@ -483,29 +476,27 @@ function recordOf(op: Op, client: string, steps: Step[]): Batch {
   return { client, op, ids };
 }
 
-// Runs a batch on the notes `steps` returns, `note` naming them in an error. `texts(root)`, given the vault's real path,
-// returns the new lines the screen reads, or the refusal of a policy such as the people policy of every batch
-// (people.ts); `validate` throws for a change the gateway refuses by its shape; `steps(write)` checks the notes and
-// returns their changes, none when nothing changes. Under the lock, git's checks run before the writes, and the batch is
-// committed to the vault's git repository, one commit for all its notes that git may hold (git.ts), whose subject is
-// the batch's record; a batch without a commit, such as in a vault without a repository, leaves no record. When a note
-// write fails after earlier ones landed, the batch commits those and throws an error that names the rest; when the
-// first fails, it writes nothing. Known limit: a crash between a note write and the commit leaves the note
-// uncommitted, until the user's-edits commit of the next batch that writes that note takes it in (git.ts). After the
-// lock, `onEvent` gets the events `eventsOf` gives; its error propagates, inside the error below when there is one.
-// Throws RuleError, and writes nothing to the vault, when the policy refuses the batch or a line breaks a rule of the
-// screen (refuse); ConflictError, and writes nothing, when a note changed after it was read or, for a create, exists;
+// Runs a batch on the notes `steps` returns, `note` naming them in an error. `texts(root)`, given the vault's real
+// path, returns the new lines the screen reads; `validate` throws for a change the gateway refuses by its shape;
+// `steps(write)` checks the notes and returns their changes, none when nothing changes. Under the lock, git's checks
+// run before the writes, and the batch is committed to the vault's git repository, one commit for all its notes that
+// git may hold (git.ts), whose subject is the batch's record; a batch without a commit, such as in a vault without a
+// repository, leaves no record. When a note write fails after earlier ones landed, the batch commits those and throws
+// an error that names the rest; when the first fails, it writes nothing. Known limit: a crash between a note write and
+// the commit leaves the note uncommitted, until the user's-edits commit of the next batch that writes that note takes
+// it in (git.ts). After the lock, `onEvent` gets the events `eventsOf` gives; its error propagates, inside the error
+// below when there is one. Throws RuleError, and writes nothing to the vault, when a line breaks a rule of the screen
+// (refuse); ConflictError, and writes nothing, when a note changed after it was read or, for a create, exists;
 // LockError when the lock stays held for `wait` ms; an error, and writes nothing, when the vault's people folder is a
 // symbolic link; an error that names the note when its commit failed, after its events. A dry run runs the checks of
-// the policy, the lines and the notes without the lock and returns the steps' lines. It checks no write access (lock,
-// a read-only note) and writes no note, folder, commit or event; a batch the policy or the screen refuses throws its
-// RuleError without them. With `drop`, a line the screen finds is left out instead: `drop` takes the found texts with
-// their rules, removes their lines and says how many it removed and whether any write is left; the texts are read and
-// screened again until the screen finds none. Each rule that left a line out gets a `rule.blocked` event (blocked), not
-// in a dry run; a batch with no write left writes nothing. A found text whose line `drop` cannot remove refuses the
-// batch.
+// the lines and the notes without the lock and returns the steps' lines. It checks no write access (lock, a read-only
+// note) and writes no note, folder, commit or event; a batch the screen refuses throws its RuleError without them. With
+// `drop`, a line the screen finds is left out instead: `drop` takes the found texts with their rules, removes their
+// lines and says how many it removed and whether any write is left; the texts are read and screened again until the
+// screen finds none. Each rule that left a line out gets a `rule.blocked` event (blocked), not in a dry run; a batch
+// with no write left writes nothing. A found text whose line `drop` cannot remove refuses the batch.
 async function batch(
-  home: string, vault: string, note: string, op: Op, texts: (root: string) => string[] | { rule: string; reason: string },
+  home: string, vault: string, note: string, op: Op, texts: (root: string) => string[],
   { client, wait = WAIT_MS, onEvent, dryRun }: Options,
   validate: () => void, steps: (write: boolean) => Step[], eventsOf: (added: Added[], at: string) => VaultEvent[],
   drop?: (found: Map<string, string>) => { removed: number; left: boolean },
@@ -516,23 +507,19 @@ async function batch(
   const left = new Set<string>();
   let found;
   for (;;) {
-    const screened = texts(root);
-    if (!Array.isArray(screened)) found = screened;
-    else {
-      const all = breaking(rules(root), screened);
-      found = all.values().next().value;
-      if (found && drop) {
-        const { removed, left: more } = drop(new Map([...all].map(([text, { rule }]) => [text, rule])));
-        if (removed > 0) {
-          for (const { rule } of all.values()) left.add(rule);
-          if (more) continue;
-          found = undefined;
-          if (!dryRun) {
-            const failures = blocked([...left], client, onEvent);
-            if (failures.length > 0) throw new Error(`${note} stayed as it was: ${failures.join('; ')}`);
-          }
-          return [];
+    const all = breaking(rules(root), texts(root));
+    found = all.values().next().value;
+    if (found && drop) {
+      const { removed, left: more } = drop(new Map([...all].map(([text, { rule }]) => [text, rule])));
+      if (removed > 0) {
+        for (const { rule } of all.values()) left.add(rule);
+        if (more) continue;
+        found = undefined;
+        if (!dryRun) {
+          const failures = blocked([...left], client, onEvent);
+          if (failures.length > 0) throw new Error(`${note} stayed as it was: ${failures.join('; ')}`);
         }
+        return [];
       }
     }
     break;
@@ -621,24 +608,11 @@ const checkClient = (client: string) => {
   }
 };
 
-// The people policy of config.json in `home` (people.ts) on the texts of a batch into the note at `paths`: its refusal,
-// or the texts as written, which roles mode rewrites (`eol` is rewrite's), and the `consent` date a people note gets.
-function governed(home: string, root: string, paths: string[], texts: string[], eol?: string) {
-  const people = policy(home);
-  const refused = noteRefusal(paths, people);
-  if (refused) return refused;
-  const written = people.roles ? rewrite(root, texts, eol) : texts;
-  if (!Array.isArray(written)) return written;
-  return { written, consent: personNote(paths) ? people.consent! : undefined };
-}
-
 // Appends the lines to the note of the snapshot, each under its kind's heading with a new block id, and returns them.
 // `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock. One
-// `item.added` event per line follows the batch. `home` also holds config.json, whose people policy the batch follows:
-// a people note takes lines only with the crm consent and gets its date as `consent`, and in roles mode the lines name
-// group labels for the people of people/ notes (people.ts). Throws RuleError, and writes nothing to the vault, when the
-// policy refuses the note or a line, or a line, as given or as rewritten, breaks a rule of the screen; an error, and
-// writes nothing, for a note the lines or the date cannot go into. The rest is the batch's (batch).
+// `item.added` event per line follows the batch. Throws RuleError, and writes nothing to the vault, when a line breaks
+// a rule of the screen; an error, and writes nothing, for a note the lines cannot go into. The rest is the batch's
+// (batch).
 export async function append(home: string, snapshot: Snapshot, additions: Addition[], options: Options) {
   checkClient(options.client);
   // Copies: a later change to the caller's objects, such as by a listener, changes neither the lines nor the events.
@@ -646,30 +620,17 @@ export async function append(home: string, snapshot: Snapshot, additions: Additi
   const note = snapshot.path;
   if (given.length === 0) return [];
   const file = locate(snapshot.vault, note);
-  // The lines as the policy rewrites them, and the `consent` date a people note gets.
-  let items = given;
-  let consent: string | undefined;
   return batch(home, snapshot.vault, note, 'append',
-    (root) => {
-      const texts = given.map((item) => item.text);
-      const ruled = governed(home, root, policyPaths(root, note, file, realpathSync.native(file)), texts);
-      if ('rule' in ruled) return ruled;
-      const { written } = ruled;
-      items = given.map(({ kind }, i): Addition => ({ kind, text: written[i] }));
-      consent = ruled.consent;
-      // The text as given too, so a rule on a name holds in roles mode.
-      return written === texts ? texts : [...texts, ...written];
-    },
+    () => given.map((item) => item.text),
     options,
-    () => items.forEach(validate),
+    () => given.forEach(validate),
     (write) => {
       const now = current(file, snapshot, write);
-      const consented = consent === undefined ? now.text : withConsent(now.text, note, consent);
-      const { text, added } = insert(consented, note, items);
+      const { text, added } = insert(now.text, note, given);
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
       return [{ path, text, added, put: () => replace(file, note, text, now.stat) }];
     },
-    (added, at) => added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: items[i].kind, note, client: options.client, at })));
+    (added, at) => added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: given[i].kind, note, client: options.client, at })));
 }
 
 // The note's text with a new block id on each agent line of its records that has none, and those lines: a list line
@@ -699,17 +660,15 @@ function withBlockIds(text: string, path: string) {
 }
 
 // Gives each agent line of the snapshot's note that has no block id one, in place (withBlockIds), for `sb migrate vault`,
-// and returns those lines; [] without a batch when no line needs one. The people policy of config.json in `home`
-// holds: a note it refuses throws RuleError and gets no id. The batch adds no text, so the policy rewrites no line, a
-// people note gets no `consent` key and the screen reads nothing. The batch, op `ids`, emits no event; the rest is
-// the batch's (batch), its commit holding the note alone.
+// and returns those lines; [] without a batch when no line needs one. The batch adds no text, so the screen reads
+// nothing. The batch, op `ids`, emits no event; the rest is the batch's (batch), its commit holding the note alone.
 export async function addIds(home: string, snapshot: Snapshot, options: Options) {
   checkClient(options.client);
   const note = snapshot.path;
   const file = locate(snapshot.vault, note);
   if (withBlockIds(snapshot.text, note).added.length === 0) return [];
   return batch(home, snapshot.vault, note, 'ids',
-    (root) => noteRefusal(policyPaths(root, note, file, realpathSync.native(file)), policy(home)) ?? [],
+    () => [],
     options, () => {},
     (write) => {
       const now = current(file, snapshot, write);
@@ -762,38 +721,19 @@ function putNew(folder: string, missing: string[], file: string, bytes: string, 
 // Creates the note `path` of the vault with `text`, where no file is: the folders of its path that do not exist are
 // made, each inside the vault, and the file appears by an exclusive create, so no file is ever replaced. Its mode is
 // 0600 when `private`, else 0644. A private note gets no commit: git stores its objects
-// readable by others whatever the file's mode. The note follows the people policy as an append's lines do: the policy
-// refuses it or rewrites its text line by line, and a people note gets the `consent` key (people.ts); one whose text holds another
-// consent date is an error. The screen reads its lines as given and as rewritten. The rest is the batch's (batch); a create emits no event.
+// readable by others whatever the file's mode. The screen reads its lines. The rest is the batch's (batch); a create
+// emits no event.
 export async function create(home: string, vault: string, path: string, text: string, options: Options & { private?: boolean }) {
   checkClient(options.client);
   locateNew(vault, path);
   const mode = options.private ? 0o600 : 0o644;
-  // The text as the policy rewrites it, and the `consent` date a people note gets.
-  let written = text;
-  let consent: string | undefined;
-  await batch(home, vault, path, 'create', (root) => {
-    const { folder, missing, name } = locateNew(vault, path);
-    const file = join(folder, ...missing, name);
-    const paths = policyPaths(root, path, file, join(realpathSync.native(folder), ...missing, name));
-    const ruled = governed(home, root, paths, noteLines(text), '');
-    if ('rule' in ruled) return ruled;
-    written = ruled.written.join('');
-    consent = ruled.consent;
-    return written === text ? textLines(text) : [...textLines(text), ...textLines(written)];
-  }, options, () => wellFormed(path, text), () => {
+  await batch(home, vault, path, 'create', () => textLines(text), options, () => wellFormed(path, text), () => {
     const { root, folder, missing, name } = locateNew(vault, path);
     const file = join(folder, ...missing, name);
     if (lstatSync(file, { throwIfNoEntry: false }) !== undefined) throw new ConflictError(`${path} exists`);
-    const bytes = consent === undefined ? written : withConsent(written, path, consent);
-    // A new people note records the consent of config.json, never a date its text brings.
-    const front = consent === undefined ? undefined : parse(bytes).front;
-    if (front && 'data' in front && front.data.consent !== consent) {
-      throw new Error(`${path}: its consent key is not the crm consent date ${consent}: leave the key out`);
-    }
-    const put = () => putNew(folder, missing, file, bytes, mode, path);
+    const put = () => putNew(folder, missing, file, text, mode, path);
     return [{
-      path: relative(root, file).split(sep).join('/'), text: bytes, added: [], put,
+      path: relative(root, file).split(sep).join('/'), text, added: [], put,
       ...(options.private && { keep: true as const }),
     }];
   }, () => []);
@@ -848,28 +788,13 @@ function filled(text: string, path: string, heading: string, block: string[]) {
 // Fills the empty section `## <heading>` of the snapshot's note with the lines, which may hold headings of level 3 to 6
 // and blank lines, and returns the line number of the first. A note without the heading gets it at its end. Every other
 // line of the note stays byte for byte. Throws ConflictError, and writes nothing, when the section holds a line. The
-// rest is the batch's (batch); a fill emits no event. The heading and lines follow the people policy as an append's
-// lines do: the policy refuses the note or rewrites them, and a people note gets the `consent` key (people.ts). The
-// screen reads the lines as given and as rewritten.
-export async function fill(home: string, snapshot: Snapshot, given: string, lines: string[], options: Options) {
+// rest is the batch's (batch); a fill emits no event. The screen reads the lines.
+export async function fill(home: string, snapshot: Snapshot, heading: string, block: string[], options: Options) {
   checkClient(options.client);
   const note = snapshot.path;
   const file = locate(snapshot.vault, note);
   let line = 0;
-  // The heading and lines as the policy rewrites them, and the `consent` date a people note gets.
-  let heading = given;
-  let block = lines;
-  let consent: string | undefined;
-  const texts = (root: string) => {
-    const all = [given, ...lines];
-    // Joined by a line ending: the lines of the section are adjacent, the heading a blank line above them.
-    const ruled = governed(home, root, policyPaths(root, note, file, realpathSync.native(file)), all, '\n');
-    if ('rule' in ruled) return ruled;
-    [heading, ...block] = ruled.written;
-    consent = ruled.consent;
-    return ruled.written === all ? lines : [...lines, ...block];
-  };
-  await batch(home, snapshot.vault, note, 'fill', texts, options, () => {
+  await batch(home, snapshot.vault, note, 'fill', () => block, options, () => {
     if (!/^[^\s#](?:[^\r\n#]*[^\s#])?$/u.test(heading)) throw new Error(`not a heading: ${JSON.stringify(heading)}`);
     wellFormed(`the heading of ${note}`, heading);
     if (block.length === 0 || blank(block[0]) || blank(block.at(-1)!)) {
@@ -882,7 +807,7 @@ export async function fill(home: string, snapshot: Snapshot, given: string, line
     }
   }, (write) => {
     const now = current(file, snapshot, write);
-    const result = filled(consent === undefined ? now.text : withConsent(now.text, note, consent), note, heading, block);
+    const result = filled(now.text, note, heading, block);
     line = result.line;
     const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
     return [{ path, text: result.text, added: [], put: () => replace(file, note, result.text, now.stat) }];
@@ -898,9 +823,8 @@ export type Tick = {
 
 // Replaces the line `line` of the snapshot's note, which must be `before` and hold ` ^<id>`, by `after`: every other
 // byte of the note stays. Under the lock, `check` runs before git's checks, so what is written is what was checked. One
-// `item.state_changed` event from `from` to `done` follows the batch. The note follows the people policy's refusal of a
-// note (people.ts), without a rewrite or a `consent` key: the tick changes its line only. The screen reads the line
-// after the tick. The rest is the batch's (batch); a dry run runs `check` and writes nothing.
+// `item.state_changed` event from `from` to `done` follows the batch. The screen reads the line after the tick. The
+// rest is the batch's (batch); a dry run runs `check` and writes nothing.
 export async function tick(home: string, snapshot: Snapshot, change: Tick, options: Options) {
   checkClient(options.client);
   const note = snapshot.path;
@@ -908,7 +832,7 @@ export async function tick(home: string, snapshot: Snapshot, change: Tick, optio
   const { id, line, before, after, from, check } = change;
   const text = after.replace(/\r?\n$/, '');
   const [added] = await batch(home, snapshot.vault, note, 'tick',
-    (root) => noteRefusal(policyPaths(root, note, file, realpathSync.native(file)), policy(home)) ?? [text],
+    () => [text],
     options,
     () => {
       if (!/^t[0-9a-z]{6}$/.test(id)) throw new Error(`a tick takes a task's block id, such as t1a2b3c: ${id}`);
@@ -932,37 +856,26 @@ export async function tick(home: string, snapshot: Snapshot, change: Tick, optio
 }
 
 // A supersede of one decision line: its block id, 1-based line number and text before and after, each with its line
-// ending; the new decision line as given and as the people policy writes it, as computed before the lock. `check`
-// throws for a supersede that is no longer the one computed before the lock.
+// ending; and the new decision line. `check` throws for a supersede that is no longer the one computed before the lock.
 export type Supersede = {
-  id: string; line: number; before: string; after: string; text: string; written: string; check: () => void;
+  id: string; line: number; before: string; after: string; text: string; check: () => void;
 };
 
 // Replaces the line `line` of the snapshot's note, which must be `before` and hold ` ^<id>`, by `after`, and adds the
-// new decision line under the note's first `## Decisions` with a new block id: every other byte of the note stays,
-// apart from the `consent` key a people note gets. It returns the old line, then the new one, each with its line
-// number after the write. Under the lock, `check` runs before git's checks, so what is written is what was checked. One
-// `decision.superseded` event follows the batch. The new line follows the people policy as an append's does, and the
-// screen reads the old line after the edit and the new line as given and as written. Throws ConflictError, and writes
-// nothing, when the policy writes the new line otherwise than `written`. The rest is the batch's (batch); a dry run runs
-// `check` and writes nothing.
+// new decision line under the note's first `## Decisions` with a new block id: every other byte of the note stays. It
+// returns the old line, then the new one, each with its line number after the write. Under the lock, `check` runs
+// before git's checks, so what is written is what was checked. One `decision.superseded` event follows the batch. The
+// screen reads the old line after the edit and the new line. The rest is the batch's (batch); a dry run runs `check`
+// and writes nothing.
 export async function supersede(home: string, snapshot: Snapshot, change: Supersede, options: Options) {
   checkClient(options.client);
   const note = snapshot.path;
   const file = locate(snapshot.vault, note);
-  const { id, line, before, after, text, written, check } = change;
+  const { id, line, before, after, text, check } = change;
   const edited = after.replace(/\r?\n$/, '');
-  let item: Addition = { kind: 'decision', text };
-  let consent: string | undefined;
+  const item: Addition = { kind: 'decision', text };
   const added = await batch(home, snapshot.vault, note, 'supersede',
-    (root) => {
-      const ruled = governed(home, root, policyPaths(root, note, file, realpathSync.native(file)), [text]);
-      if ('rule' in ruled) return ruled;
-      item = { kind: 'decision', text: ruled.written[0] };
-      consent = ruled.consent;
-      // The new line as given too, so a rule on a name holds in roles mode.
-      return [edited, text, ...(ruled.written[0] === text ? [] : [ruled.written[0]])];
-    },
+    () => [edited, text],
     options,
     () => {
       if (!/^d[0-9a-z]{6}$/.test(id)) throw new Error(`a supersede takes a decision's block id, such as d1a2b3c: ${id}`);
@@ -970,7 +883,6 @@ export async function supersede(home: string, snapshot: Snapshot, change: Supers
       if (!ends(before) || !ends(after.replace(/\r?\n$/, '')) || /[\r\n]/.test(edited) || !edited.isWellFormed()) {
         throw new Error(`a supersede changes one line that holds ^${id}`);
       }
-      if (item.text !== written) throw new ConflictError('the people notes changed after they were read; run it again');
       validate(item);
     },
     (write) => {
@@ -979,12 +891,9 @@ export async function supersede(home: string, snapshot: Snapshot, change: Supers
       if (lines[line - 1] !== before) throw new ConflictError(`${note}:${line} is not the line to supersede; read it again`);
       check();
       const changed = [...lines.slice(0, line - 1), after, ...lines.slice(line)].join('');
-      const consented = consent === undefined ? changed : withConsent(changed, note, consent);
-      const count = (t: string) => (t.match(/[^\n]*\n|[^\n]+$/g) ?? []).length;
-      const { text: final, added: [next] } = insert(consented, note, [item]);
-      // The old line's number after the consent key and the new line above it, when insert put it there.
-      const moved = line + count(consented) - count(changed);
-      const old = { id, line: next.line <= moved ? moved + 1 : moved, text: edited };
+      const { text: final, added: [next] } = insert(changed, note, [item]);
+      // The old line's number after the new line above it, when insert put it there.
+      const old = { id, line: next.line <= line ? line + 1 : line, text: edited };
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
       return [{
         path, text: final, added: [old, next], put: () => replace(file, note, final, now.stat),
@@ -1155,21 +1064,10 @@ export function textsOf(write: NoteWrite) {
   switch (write.kind) {
     case 'append': return write.additions.map((item) => item.text);
     case 'meeting': return [write.heading, ...write.lines];
-    case 'create': return noteLines(write.text);
+    case 'create': return textLines(write.text);
     case 'view': return write.lines;
     case 'front': return 'add' in write.change ? [write.change.add] : 'to' in write.change ? write.change.to.split('\n') : [];
     case 'home': return [];
-  }
-}
-
-// The write with its new lines as the people policy rewrote them.
-function withTexts(write: NoteWrite, texts: string[]): NoteWrite {
-  switch (write.kind) {
-    case 'append': return { ...write, additions: write.additions.map((item, i) => ({ kind: item.kind, text: texts[i] })) };
-    case 'meeting': return { ...write, heading: texts[0], lines: texts.slice(1) };
-    case 'create': return { ...write, text: texts.join('') };
-    case 'view': return { ...write, lines: texts };
-    default: return write;
   }
 }
 
@@ -1236,82 +1134,46 @@ function checkWrite(write: NoteWrite) {
   }
 }
 
-// Writes the notes of `writes` in one batch of op `op`: one lock and one commit (batch). The
-// writes of one note apply in their order to the note as read under the lock; a note that ends as it was gets no write.
-// A view or front batch writes one note. Each note follows the people policy of config.json in `home` (people.ts): a
-// note it refuses refuses the batch; record, meeting, view and new note lines go in as the policy rewrites them, and a
-// people note they reach gets the `consent` key; a front matter change gets neither, as a tick. The screen reads each
-// write's new lines, as given and as rewritten. With `drop`, the daily run's batches leave out a line the screen finds
-// instead of refusing (drop below). `guard` checks the change under the lock before git's checks. Returns the added
-// lines with their notes, the notes it changed, and why a Home.md entry or a line stayed out.
-// The rest is the batch's.
+// Writes the notes of `writes` in one batch of op `op`: one lock and one commit (batch). The writes of one note apply
+// in their order to the note as read under the lock; a note that ends as it was gets no write. A view or front batch
+// writes one note. The screen reads each write's new lines. With `drop`, the daily run's batches leave out a line the
+// screen finds instead of refusing (drop below). `guard` checks the change under the lock before git's checks. Returns
+// the added lines with their notes, the notes it changed, and why a Home.md entry or a line stayed out. The rest is the
+// batch's.
 export async function writeNotes(
   home: string, vault: string, op: 'view' | 'front' | Multi, given: NoteWrite[], options: Options & { guard?: Guard; drop?: boolean },
 ) {
   checkClient(options.client);
-  // Copies: a later change to the caller's objects changes nothing of the batch. `base` holds the writes as given, less
-  // the lines a drop left out; `writes` the same as the policy rewrote them.
-  const base: NoteWrite[] = structuredClone(given);
-  let writes: NoteWrite[] = structuredClone(base);
+  // A copy: a later change to the caller's objects changes nothing of the batch. It holds the writes as given, less the
+  // lines a drop left out.
+  const writes: NoteWrite[] = structuredClone(given);
   let notes = [...new Set(writes.map((write) => write.note))];
   if (notes.length === 0) return { added: [], changed: [], skipped: [] };
   if (!isMulti(op) && (notes.length > 1 || writes.some((write) => write.kind !== op))) throw new Error(`a ${op} batch makes ${op} writes to one note`);
   for (const note of notes) noteParts(vault, note);
   const dropped: string[] = [];
-  const consent = new Map<string, string>();
   const kindOf = new Map<string, Kind>();
   const skipped: string[] = [];
   const changed: string[] = [];
   const out: (Added & { note: string })[] = [];
-  // The note's file and, where it exists, its real path by the volume, for the people policy.
   const place = (note: string) => {
     const { folder, missing, name } = locateNew(vault, note);
     const file = join(folder, ...missing, name);
-    return { file, exists: missing.length === 0 && lstatSync(file, { throwIfNoEntry: false }) !== undefined, stored: join(realpathSync.native(folder), ...missing, name) };
+    return { file, exists: missing.length === 0 && lstatSync(file, { throwIfNoEntry: false }) !== undefined };
   };
-  const texts = (root: string) => {
-    writes = structuredClone(base);
+  const texts = () => {
     notes = [...new Set(writes.map((write) => write.note))];
-    consent.clear();
     const screened: string[] = [];
-    const people = policy(home);
     for (const note of notes) {
-      const { file, stored, exists } = place(note);
-      const paths = policyPaths(root, note, file, stored);
-      const refused = noteRefusal(paths, people);
-      if (refused) return refused;
-      // A note this batch creates takes its first line from the caller, such as `# <name>`: the screen reads it, and in
-      // roles mode a name the policy would rewrite is refused, as the note's file name holds the same text.
+      // A note this batch creates takes its first line from the caller, such as `# <name>`: the screen reads it.
       const fresh = writes.find((write) => write.note === note && write.fresh !== undefined)?.fresh?.replace(/\n$/, '');
-      if (fresh !== undefined && !exists) {
-        const named = governed(home, root, paths, [fresh]);
-        if ('rule' in named) return named;
-        if (named.written[0] !== fresh) return refusals.name;
-        screened.push(fresh);
-      }
-      for (const [i, write] of writes.entries()) {
+      if (fresh !== undefined && !place(note).exists) screened.push(fresh);
+      for (const write of writes) {
         if (write.note !== note) continue;
-        const own = textsOf(write);
-        if (write.kind === 'front' || write.kind === 'home' || own.length === 0) {
-          screened.push(...own, ...(write.kind === 'home' ? [write.project] : []));
-          continue;
-        }
-        // A view's screen names the lines the agent supplied: only they go in as the policy rewrites them and are
-        // screened; the others, copies of vault lines and lines the core builds such as undo data, go in as given.
-        if (write.kind === 'view' && write.screen !== undefined) {
-          const agent = write.screen;
-          const named = agent.length === 0 ? { written: [] as string[], consent: undefined } : governed(home, root, paths, agent);
-          if ('rule' in named) return named;
-          writes[i] = { ...write, lines: write.lines.map((line) => (agent.includes(line) ? named.written[agent.indexOf(line)] : line)), screen: named.written };
-          if (named.consent !== undefined) consent.set(note, named.consent);
-          screened.push(...agent, ...named.written);
-          continue;
-        }
-        const ruled = governed(home, root, paths, own, write.kind === 'create' ? '' : undefined);
-        if ('rule' in ruled) return ruled;
-        writes[i] = withTexts(write, ruled.written);
-        if (ruled.consent !== undefined) consent.set(note, ruled.consent);
-        screened.push(...(ruled.written === own ? own : [...own, ...ruled.written]));
+        // A view's screen names the lines the agent supplied: only they are screened; the others, copies of vault lines
+        // and lines the core builds such as undo data, go in as given.
+        if (write.kind === 'view' && write.screen !== undefined) screened.push(...write.screen);
+        else screened.push(...textsOf(write), ...(write.kind === 'home' ? [write.project] : []));
       }
     }
     return screened;
@@ -1347,8 +1209,6 @@ export async function writeNotes(
       const first = mine[0];
       let text = now?.text ?? (first.kind === 'create' ? first.text : mine.find((entry) => entry.fresh !== undefined)?.fresh);
       if (text === undefined) throw new Error(`${note} is missing`);
-      const date = consent.get(note);
-      if (date !== undefined) text = withConsent(text, note, date);
       const ids: string[] = [];
       for (const entry of mine) {
         if (entry.kind === 'create') {
@@ -1401,26 +1261,25 @@ export async function writeNotes(
     options.guard?.check();
     return list;
   };
-  // Leaves out each line of `base` whose text, as given or as the policy rewrote it in `writes`, the screen found.
+  // Leaves out each line of `writes` whose text the screen found.
   const drop = (found: Map<string, string>) => {
     let removed = 0;
     const hit = (...texts: (string | undefined)[]) => texts.map((text) => (text === undefined ? undefined : found.get(text))).find(Boolean);
     const gone = new Set<number>();
-    for (const note of new Set(base.map((write) => write.note))) {
+    for (const note of new Set(writes.map((write) => write.note))) {
       // A new note whose first line, or Home.md entry, goes takes all its writes and its entry along, and its one message
       // names no note: its path may hold the term.
-      const fresh = base.find((write) => write.note === note && write.fresh !== undefined)?.fresh?.replace(/\n$/, '');
+      const fresh = writes.find((write) => write.note === note && write.fresh !== undefined)?.fresh?.replace(/\n$/, '');
       const entry = (write: NoteWrite) => write.kind === 'home' && `projects/${write.project}.md` === note;
-      const rule = place(note).exists ? undefined : hit(fresh, ...base.filter(entry).map((write) => write.kind === 'home' ? write.project : undefined));
+      const rule = place(note).exists ? undefined : hit(fresh, ...writes.filter(entry).map((write) => write.kind === 'home' ? write.project : undefined));
       if (rule) {
-        base.forEach((write, i) => (write.note === note || entry(write)) && gone.add(i));
+        writes.forEach((write, i) => (write.note === note || entry(write)) && gone.add(i));
         dropped.push(`a new note was left out by the rule ${JSON.stringify(rule)}`);
         removed++;
       }
     }
-    base.forEach((write, i) => {
+    writes.forEach((write, i) => {
       if (gone.has(i)) return;
-      const now = writes[i];
       const left = (rule: string | undefined) => {
         if (!rule) return false;
         dropped.push(`a line for ${write.note} was left out by the rule ${JSON.stringify(rule)}`);
@@ -1429,27 +1288,24 @@ export async function writeNotes(
       };
       switch (write.kind) {
         case 'append': {
-          const kept = write.additions.filter((item, j) => !left(hit(item.text, now.kind === 'append' ? now.additions[j]?.text : undefined)));
+          const kept = write.additions.filter((item) => !left(hit(item.text)));
           if (kept.length === 0) gone.add(i);
           write.additions = kept;
           return;
         }
-        case 'meeting': {
-          const rewritten = now.kind === 'meeting' ? now : undefined;
-          if (left(hit(write.heading, rewritten?.heading))) gone.add(i);
-          else write.lines = write.lines.filter((line, j) => !left(hit(line, rewritten?.lines[j])));
+        case 'meeting':
+          if (left(hit(write.heading))) gone.add(i);
+          else write.lines = write.lines.filter((line) => !left(hit(line)));
           return;
-        }
         case 'view': {
-          const rewritten = now.kind === 'view' ? now : undefined;
           if (write.screen !== undefined) {
-            // The agent's lines only, as the policy wrote them in the same order.
-            const out = new Set(write.screen.filter((line, j) => left(hit(line, rewritten?.screen?.[j]))));
+            // The agent's lines only.
+            const out = new Set(write.screen.filter((line) => left(hit(line))));
             if (out.size === 0) return;
             write.screen = write.screen.filter((line) => !out.has(line));
             write.lines = write.lines.filter((line) => !out.has(line));
           } else {
-            const kept = write.lines.filter((line, j) => !left(hit(line, rewritten?.lines[j])));
+            const kept = write.lines.filter((line) => !left(hit(line)));
             if (kept.length === write.lines.length) return;
             if (kept.length === 0) gone.add(i);
             write.lines = kept;
@@ -1457,9 +1313,7 @@ export async function writeNotes(
           return;
         }
         case 'create':
-          // Whole: a fix note without its heading would block a rerun of the plan.
-          if (left(hit(...noteLines(write.text), ...(now.kind === 'create' ? noteLines(now.text) : [])))) gone.add(i);
-          return;
+        // A create goes whole: a fix note without its heading would block a rerun of the plan.
         case 'front':
           if (left(hit(...textsOf(write)))) gone.add(i);
           return;
@@ -1468,15 +1322,15 @@ export async function writeNotes(
       }
     });
     // A Home.md entry of a project note the batch no longer creates goes too, without a message.
-    const kept = base.filter((_, i) => !gone.has(i));
-    for (const [i, write] of base.entries()) {
+    const kept = writes.filter((_, i) => !gone.has(i));
+    for (const [i, write] of writes.entries()) {
       if (write.kind === 'home' && !gone.has(i) && !kept.some((other) => other.note === `projects/${write.project}.md`) &&
         !place(`projects/${write.project}.md`).exists) gone.add(i);
     }
-    const rest = base.filter((_, i) => !gone.has(i));
-    base.length = 0;
-    base.push(...rest);
-    return { removed, left: base.length > 0 };
+    const rest = writes.filter((_, i) => !gone.has(i));
+    writes.length = 0;
+    writes.push(...rest);
+    return { removed, left: writes.length > 0 };
   };
   await batch(home, vault, notes.length === 1 ? notes[0] : `the ${op}`, op, texts, options, () => writes.forEach(checkWrite), steps,
     (added, at) => added.map(({ id }): VaultEvent => ({
@@ -1520,9 +1374,8 @@ export type Move = { from: string; date: string } | { from: string; back: string
 // file never replaces another: a taken name gets -1, -2 and so on, chosen under the vault lock and taken by a hard link,
 // or where the volume has none by an exclusive copy, before the source goes. Each folder of the target path must have
 // its real path inside the vault; a missing one is made. The batch, op `move`, has no commit, as raw material stays out
-// of git: the caller records its run's moves with commitMoves. It reads no text, so neither the people policy nor the
-// screen applies, and it emits no event. `guard` checks the move under the lock before the move. The rest is the
-// batch's.
+// of git: the caller records its run's moves with commitMoves. It reads no text, so the screen does not apply, and it
+// emits no event. `guard` checks the move under the lock before the move. The rest is the batch's.
 export async function moveFile(home: string, vault: string, move: Move, options: Options & { guard?: Guard }) {
   checkClient(options.client);
   const { from } = move;

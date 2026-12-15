@@ -24,7 +24,7 @@ Written by the health, daily and dashboard scripts before their port into the co
 | Path | What |
 |------|------|
 | `health/` | the vault of the health check's test of each kind of decay, without `inbox/fresh.txt` and `inbox/.DS_Store`, which the test writes |
-| `health.json` | the check's JSON line on `health/`, config `{"templates": ["crm"], "thresholds": {"noteLines": 20}}` |
+| `health.json` | the check's JSON line on `health/`, config `{"thresholds": {"noteLines": 20}}` |
 | `daily/before/`, `daily/plan.json`, `daily/config.json` | the vault, the plan and the config keys of one daily run |
 | `daily/after/` | the vault after the run |
 | `dashboard/` | the vault of the dashboard test's fixture |

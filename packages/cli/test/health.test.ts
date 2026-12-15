@@ -35,7 +35,7 @@ const files = (dir: string) => readdirSync(dir, { recursive: true, withFileTypes
 const tree = (vault: string) => Object.fromEntries(files(vault).map((file) => [file, readFileSync(join(vault, file), 'utf8')]));
 
 test('health golden: sb health prints the result of the health script, with each missing front matter key a question', () => {
-  const { run } = vaultOf({ templates: ['crm'], thresholds: { noteLines: 20 } });
+  const { run } = vaultOf({ thresholds: { noteLines: 20 } });
   const r = run('health', '--dir', repo);
   expect(r.status, r.stderr).toBe(0);
   const [json, summary, ...tools] = r.stdout.trimEnd().split('\n');
@@ -53,7 +53,7 @@ test('health golden: sb health prints the result of the health script, with each
 });
 
 test('answer then undo, preview then yes: a merge made with --yes after its preview, then reversed, leaves every note as it was', () => {
-  const { home, vault, run } = vaultOf({ templates: ['crm'], thresholds: { noteLines: 20 }, consent: { crm: '2020-01-01' } });
+  const { home, vault, run } = vaultOf({ thresholds: { noteLines: 20 } });
   const before = tree(vault);
   const id = 'H-fde185c5';
   // answer without --yes: the preview prints the changes and writes nothing.
@@ -95,7 +95,7 @@ test('answer then undo, preview then yes: a merge made with --yes after its prev
 });
 
 test('answer yes and undo with --yes exit 1 on a ConflictError: a question answered no, and changes that grow while undo waits for the lock', async () => {
-  const { home, vault, env, run } = vaultOf({ templates: ['crm'], thresholds: { noteLines: 20 }, consent: { crm: '2020-01-01' } });
+  const { home, vault, env, run } = vaultOf({ thresholds: { noteLines: 20 } });
   expect(run('answer', 'H-5064258b', 'no', '--dir', repo).status).toBe(0);
   const before = tree(vault);
   expect(run('answer', 'H-5064258b', 'yes', '--dir', repo, '--yes')).toMatchObject({ status: 1, stderr: 'sb answer: refused: H-5064258b was answered no\n' });
@@ -111,7 +111,7 @@ test('answer yes and undo with --yes exit 1 on a ConflictError: a question answe
 });
 
 test('answer no records the answer without a preview, and the question is closed for good', () => {
-  const { vault, run } = vaultOf({ templates: ['crm'], thresholds: { noteLines: 20 } });
+  const { vault, run } = vaultOf({ thresholds: { noteLines: 20 } });
   const no = run('answer', 'H-5064258b', 'no', '--dir', repo);
   expect(no).toMatchObject({ status: 0, stdout: `recorded H-5064258b: no in daily/${today()}.md\n` });
   expect(readFileSync(join(vault, `daily/${today()}.md`), 'utf8')).toBe(`# ${today()}\n\n## Review\n\n### Health\n\n- H-5064258b: no\n`);

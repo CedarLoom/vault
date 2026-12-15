@@ -23,7 +23,7 @@
 - Critical:
   - A change to where an existing vault write lands: which file, or where in it.
   - A change that adds or alters a move, a delete or an in-place edit in the vault, or weakens its preview or `--yes`. The vault holds the user's notes. A write that replaces its file through a temp file and a rename is that write, not a move or a delete.
-  - A change to the people policy: the consent check and forget.
+  - A change to the people policy: forget and the people folder check.
   - A change to the write guard: parsing, validation, the lock, block ids, the source check and the batch commit to the vault's git repository.
   - A change to which rule the rules screen applies, to an inbox file or a write.
   - A change that loosens a path or line check.

@@ -6,7 +6,7 @@ export const IsoDate = z.iso.date();
 // A value of one line without surrounding blanks: a line break would write further lines or headings into a note.
 // A pattern, not a trim, so the JSON Schema refuses what zod refuses.
 const text = z.string().regex(/^\S(?:[^\r\n]*\S)?$/);
-// A person as a note writes them: a name, a [[link]] while crm is on, or a group label in roles mode.
+// A person as a note writes them: a name or a [[link]].
 export const Person = text;
 // A goal's id in goals.md without its caret, such as g-cust.
 export const GoalId = z.string().regex(/^g-[0-9a-z-]+$/);
@@ -159,8 +159,6 @@ export const PersonFront = NoteFront.extend({
   role: text,
   relation: z.enum(['manager', 'report', 'peer', 'stakeholder', 'external']),
   merged_into: link,
-  // The date the crm consent covered this person.
-  consent: IsoDate,
 }).partial();
 export const OrganizationFront = NoteFront.extend({
   aliases: z.array(text),
@@ -179,9 +177,6 @@ export const Config = z.looseObject({
   vault: path,
   thresholds: z.record(z.string(), z.number().nonnegative()).optional(),
   templates: z.array(z.string()).optional(),
-  people: z.enum(['names', 'roles']).optional(),
-  // The date the user agreed to each pack that needs consent, such as crm for people notes.
-  consent: z.strictObject({ crm: IsoDate }).partial().optional(),
   dashboard: z.enum(['on', 'off']).optional(),
   sessions: z.union([z.literal('off'), z.strictObject({ allow: z.array(path) })]).optional(),
   exports: path.optional(),

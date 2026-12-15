@@ -7,7 +7,7 @@ import { forgetPerson, type ForgetInput, previewForget } from '../src/forget.ts'
 import { ConflictError, RuleError, type VaultEvent } from '../src/gateway.ts';
 import { ShapeError } from '../src/ops.ts';
 
-// A scratch config folder and vault per test, with the crm pack on, and a git identity of their own.
+// A scratch config folder and vault per test, and a git identity of their own.
 let dir: string;
 let vault: string;
 let home: string;
@@ -15,14 +15,12 @@ const options = { client: 'test' };
 const date = '2026-12-15';
 const person = 'people/Sam Lee.md';
 
-const config = (data: Record<string, unknown>) => writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, ...data }));
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'forget-')));
   vault = join(dir, 'vault');
   home = join(dir, 'home');
   for (const folder of ['people', 'projects', 'daily', 'inbox', 'archive/2026-12-01']) mkdirSync(join(vault, folder), { recursive: true });
   mkdirSync(home);
-  config({ templates: ['crm'], consent: { crm: '2026-12-01' } });
   writeFileSync(join(dir, 'gitconfig'), '');
   vi.stubEnv('HOME', dir);
   vi.stubEnv('GIT_CONFIG_GLOBAL', join(dir, 'gitconfig'));
@@ -31,7 +29,7 @@ beforeEach(() => {
     vi.stubEnv(`GIT_${role}_NAME`, 'Test');
     vi.stubEnv(`GIT_${role}_EMAIL`, 'test@example.com');
   }
-  put(person, '---\naliases: [Sammy]\nconsent: 2026-12-01\n---\n# Sam Lee\n\n## Log\n- 2026-12-01 Started (source: chat)\n');
+  put(person, '---\naliases: [Sammy]\n---\n# Sam Lee\n\n## Log\n- 2026-12-01 Started (source: chat)\n');
   put('people/Riya Patel.md', '---\naliases: [Riya]\n---\n# Riya Patel\n');
 });
 afterEach(() => {
@@ -90,7 +88,7 @@ test('forget: the preview writes nothing; a row that still needs a text refuses 
   expect(preview.front).toEqual([{ note: 'projects/shop.md', line: 3, text: '  - "[[Sam Lee]]"' }]);
   expect(preview.kept.unsure).toEqual([{ note: 'projects/shop.md', line: 13, text: '- 2026-12-03 Sam said hello (source: chat)' }]);
   expect(tree()).toEqual(before);
-  expect(readdirSync(home)).toEqual(['config.json']);
+  expect(readdirSync(home)).toEqual([]);
 
   const events: VaultEvent[] = [];
   const result = await forgetPerson(home, vault, input(), { ...options, onEvent: (event) => events.push(event) });
@@ -213,12 +211,10 @@ test('forget commits only its result: the person\'s uncommitted text and an untr
   expect(texts.some((text) => text.includes('secret plan') || text.includes('# Sam Lee'))).toBe(false);
 });
 
-test('forget refused: a label note, a path outside people/, a linked person note, a note that is not UTF-8', async () => {
-  put('people/team.md', '# Team\n');
+test('forget refused: a path outside people/, a linked person note, a note that is not UTF-8', async () => {
   put('projects/shop.md', shop);
   const before = tree();
-  for (const [path, message] of [['people/team.md', 'a person note of people/'], ['projects/shop.md', 'a person note of people/'],
-    ['people/../projects/shop.md', 'a person note of people/']] as const) {
+  for (const [path, message] of [['projects/shop.md', 'a person note of people/'], ['people/../projects/shop.md', 'a person note of people/']] as const) {
     await expect(previewForget(home, vault, { person: path, date }, options)).rejects.toThrow(message);
   }
   symlinkSync(join(vault, person), join(vault, 'people/Link.md'));
@@ -228,18 +224,6 @@ test('forget refused: a label note, a path outside people/, a linked person note
   await expect(previewForget(home, vault, { person, date }, options)).rejects.toThrow('cannot be read as UTF-8');
   rmSync(join(vault, 'projects/bad.md'));
   expect(tree()).toEqual(before);
-});
-
-test('forget consent: forget runs without the crm pack or its consent, and in roles mode', async () => {
-  put('projects/team.md', '# Team\n\nSam Lee left.\n');
-  for (const data of [{}, { templates: ['crm'] }, { people: 'roles', templates: ['crm'], consent: { crm: '2026-12-01' } }]) {
-    config(data);
-    const preview = await previewForget(home, vault, { person, date }, options);
-    expect(preview.delete).toEqual([{ note: 'projects/team.md', line: 3, text: 'Sam Lee left.', taken: false, others: false }]);
-  }
-  await forgetPerson(home, vault, { person, date }, options);
-  expect(existsSync(join(vault, person))).toBe(false);
-  expect(at('projects/team.md')).toBe('# Team\n\n');
 });
 
 test('forget screen: an edit the rules screen refuses writes nothing', async () => {

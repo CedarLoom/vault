@@ -13,7 +13,6 @@ import { type Kind, kinds, type View, viewParts, views } from './kinds.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
-import { asWritten, noteLines } from './people.ts';
 import { type Item, normalized, records } from './records.ts';
 import { rules, screen } from './screen.ts';
 
@@ -81,8 +80,8 @@ function unchanged(kind: Kind, lost: string[]) {
 }
 
 // A line to add, and its check after the screen: it throws when the line breaks its kind's shape, else returns the test
-// for the twin of `stored`, the line as append writes it, which roles mode rewrites (people.ts).
-type Draft = { line: string; verify: (stored: string) => (item: Item) => boolean };
+// for the line's twin.
+type Draft = { line: string; verify: () => (item: Item) => boolean };
 
 // The line of a list record, `- [ ] ` before a task or commitment and its date before a dated record, with its fields in
 // the order given and one field per value of a list. Its twin is a line of its kind with the same normalized text
@@ -92,7 +91,7 @@ function shape(kind: ListKind, date: string | undefined, text: string, source: s
   const body = `${text}${given.map(([key, value]) => ` [${key}:: ${blockRefs.has(key) ? '^' : ''}${value}]`).join('')}`;
   const line = `- ${date === undefined ? '[ ]' : date} ${body} (source: ${source})`;
   const read = (text: string) => records(parse(`## ${kinds[kind].heading}\n${text}\n`), 'note.md');
-  const verify = (stored: string) => {
+  const verify = () => {
     const items = read(line);
     if (items.length === 1) check(kind, items[0].record);
     const back = items.length === 1 ? items[0].record : undefined;
@@ -102,18 +101,16 @@ function shape(kind: ListKind, date: string | undefined, text: string, source: s
       ...(back?.source === source ? [] : ['source']),
       ...(JSON.stringify(readBack) === JSON.stringify(given) ? [] : ['fields']),
     ]);
-    const twin = stored === line ? items[0] : read(stored)[0];
-    const same = twin?.parts && normalized(twin.parts);
+    const same = items[0]?.parts && normalized(items[0].parts);
     return (item: Item) => item.kind === kind && (!closable.has(kind) || open.has(item.record.state ?? '')) &&
       same !== undefined && item.parts !== undefined && normalized(item.parts) === same;
   };
   return { line, verify };
 }
 
-// Writes the line under its kind's heading of the snapshot's note, or skips it when the note holds the twin of the line
-// as append writes it, which roles mode rewrites (people.ts). A skip writes nothing: no lock, commit or event. A line
-// the screen or the roles-mode rewrite refuses goes to append before its shape is checked, whose errors can quote the
-// text: append's refusal names the rule, never the text, by an event.
+// Writes the line under its kind's heading of the snapshot's note, or skips it when the note holds the twin of the
+// line. A skip writes nothing: no lock, commit or event. A line the screen refuses goes to append before its shape is
+// checked, whose errors can quote the text: append's refusal names the rule, never the text, by an event.
 // The raw folder, `inbox` or `archive`, a note lies in by the real folders, as the gateway writes through them, in any
 // case: a symbolic link into inbox/ is inbox/. Undefined for any other note.
 function rawFolder(root: string, note: string) {
@@ -127,11 +124,8 @@ async function add(home: string, snapshot: Snapshot, kind: Kind, { line, verify 
   const top = rawFolder(root, note);
   if (top) throw new ShapeError(`${article(kind)} goes into a note, not into ${top}/: ${note}`);
   const addition = [{ kind, text: line }];
-  const written = asWritten(home, root, [line]);
-  if (!Array.isArray(written) || screen(rules(root), [line, ...written])) {
-    return { note, ...(await append(home, snapshot, addition, options))[0] };
-  }
-  const found = records(parse(snapshot.text), note).find(verify(written[0]));
+  if (screen(rules(root), [line])) return { note, ...(await append(home, snapshot, addition, options))[0] };
+  const found = records(parse(snapshot.text), note).find(verify());
   if (found) {
     // The twin as the note holds it now: append refuses a changed note the same way.
     const now = read(snapshot.vault, note);
@@ -196,7 +190,7 @@ export async function addMeeting(home: string, snapshot: Snapshot, input: Meetin
   if (date === undefined) throw new ShapeError(`a meeting goes into a daily note, daily/<YYYY-MM-DD>.md: ${snapshot.path}`);
   const line = `### ${time} ${title}`;
   const read = (text: string) => records(parse(`## ${kinds.meeting.heading}\n${text}\n`), snapshot.path);
-  const verify = (stored: string) => {
+  const verify = () => {
     const items = read(line);
     if (items.length === 1) check('meeting', items[0].record);
     const back = items.length === 1 ? items[0].record : undefined;
@@ -205,9 +199,8 @@ export async function addMeeting(home: string, snapshot: Snapshot, input: Meetin
     ]);
     // The gateway takes no heading that ends in `#`, which a closing run of `#` would drop.
     if (title.endsWith('#')) throw new ShapeError('a meeting title must not end in #');
-    const twin = read(stored)[0]?.record;
-    return (item: Item) => item.kind === 'meeting' && twin !== undefined && item.record.time === twin.time &&
-      item.record.title === twin.title;
+    return (item: Item) => item.kind === 'meeting' && back !== undefined && item.record.time === back.time &&
+      item.record.title === back.title;
   };
   return add(home, snapshot, 'meeting', { line, verify }, options);
 }
@@ -228,8 +221,7 @@ function landsIn(vault: string, path: string) {
 }
 
 // `derived add`: a new note `---\nderived_from: <derivedFrom>\n---\n<body>` (create). A note there with the bytes of that
-// text as create writes it, which roles mode rewrites (people.ts), is skipped; any other file there is a ConflictError
-// and stays as it is. A text the roles-mode rewrite refuses goes to create, whose refusal names the rule, never the text.
+// text is skipped; any other file there is a ConflictError and stays as it is.
 export async function addDerived(home: string, vault: string, input: DerivedInput, options: Options) {
   const { path, body, derivedFrom } = input;
   const top = /^[^/]+\/./.test(path) ? landsIn(vault, path) : undefined;
@@ -247,9 +239,8 @@ export async function addDerived(home: string, vault: string, input: DerivedInpu
       throw new ConflictError(`${path} exists and is no note to compare: ${(error as Error).message}`);
     }
   }
-  const written = asWritten(home, realpathSync(vault), noteLines(text), '');
-  if (existing !== undefined && Array.isArray(written)) {
-    if (existing === written.join('')) return { note: path, skipped: 'duplicate' as const };
+  if (existing !== undefined) {
+    if (existing === text) return { note: path, skipped: 'duplicate' as const };
     throw new ConflictError(`${path} exists with other text`);
   }
   await create(home, vault, path, text, { ...options, private: input.private });
@@ -350,8 +341,7 @@ export const criteriaNames = (text: string) =>
 // `criteria set`: the review criteria into `## Review criteria` of goals.md, with the subsections `### Levels`,
 // `### Scale`, `### Review dates`, `### Criteria` and `### Sources`, through fill. When the section already holds lines,
 // it writes nothing and returns each item as the section holds it: the same, in conflict or absent, by its key and
-// lines as fill writes them, which roles mode rewrites (people.ts). Criteria are never merged into criteria goals.md
-// holds.
+// lines. Criteria are never merged into criteria goals.md holds.
 export async function setReviewCriteria(home: string, snapshot: Snapshot, criteria: ReviewCriteria, options: Options) {
   if (snapshot.path !== 'goals.md') throw new ShapeError(`review criteria go into goals.md: ${snapshot.path}`);
   const checked = Goals.shape.reviewCriteria.safeParse(criteria);
@@ -362,13 +352,9 @@ export async function setReviewCriteria(home: string, snapshot: Snapshot, criter
   if (items.length === 0) return { note: snapshot.path, items: [] as CriteriaItem[] };
   const { held, filled } = heldCriteria(snapshot.text);
   if (filled) {
-    const root = realpathSync(snapshot.vault);
     return {
       note: snapshot.path,
-      items: items.map(({ sub, key: given, label, lines: block }): CriteriaItem => {
-        // An item the rewrite refuses compares as given: fill would refuse it.
-        const written = asWritten(home, root, [given, ...block], '\n');
-        const [key, ...lines] = Array.isArray(written) ? written : [given, ...block];
+      items: items.map(({ sub, key, label, lines }): CriteriaItem => {
         const own = (held.get(sub) ?? []).filter((line) => lineKey(sub, line.text) === key);
         if (own.length === 0) return { label, state: 'absent' };
         const same = sub === 'Scale' ? JSON.stringify(steps(own.map((line) => line.text))) === JSON.stringify(steps(lines)) :
@@ -524,12 +510,12 @@ export async function tickTask(home: string, vault: string, id: string, date: st
 // of a note outside inbox/ and archive/ that the agent wrote, with its `(source: ...)`, and the new decision's date is
 // not before the old one's, which a decision without a date does not check. The line after it holds
 // `[status:: superseded]` in place of its one `[status:: accepted]`; no other byte changes. The new line is the
-// decision line of `input` with `[supersedes:: ^<id>]` after its status, and `written` that line as the people policy
-// writes it (people.ts), or `refused` its refusal. Throws ShapeError, as nothing may be superseded. `change` joins by
-// NUL the note path, line number, the line before and after, the new line as given and as written, and the note's text.
+// decision line of `input` with `[supersedes:: ^<id>]` after its status. Throws ShapeError, as nothing may be
+// superseded. `change` joins by NUL the note path, line number, the line before and after, the new line and the note's
+// text.
 // The new line's shape check, whose errors can quote the text, is `draft.verify`, which runs after the screen.
-function supersedeOf(home: string, vault: string, id: string, input: DecisionInput) {
-  const { snapshot, item, before, parts, where, root } = editable(vault, id, 'supersede', 'decision');
+function supersedeOf(vault: string, id: string, input: DecisionInput) {
+  const { snapshot, item, before, parts, where } = editable(vault, id, 'supersede', 'decision');
   if (!IsoDate.safeParse(input.date).success) throw new ShapeError(`a decision's date is a date YYYY-MM-DD: ${input.date}`);
   // The status value is free text, which can name a person: the error does not quote it.
   if (JSON.stringify(parts.fields.status) !== '["accepted"]' || parts.text.split('[status:: accepted]').length !== 2) {
@@ -543,12 +529,9 @@ function supersedeOf(home: string, vault: string, id: string, input: DecisionInp
     throw new ShapeError(`${where} would not read back superseded`);
   }
   const draft = shape('decision', input.date, input.text, input.source, [['status', 'accepted'], ['supersedes', id], ['ref', input.ref]]);
-  const written = asWritten(home, root, [draft.line]);
-  const base = { snapshot, line: item.line, before, after, draft };
-  if (!Array.isArray(written)) return { ...base, refused: written };
   // The whole note, so the new line lands where the computation before the lock put it.
-  const change = [snapshot.path, String(item.line), before, after, draft.line, written[0], snapshot.text].join('\0');
-  return { ...base, refused: undefined, written: written[0], change };
+  const change = [snapshot.path, String(item.line), before, after, draft.line, snapshot.text].join('\0');
+  return { snapshot, line: item.line, before, after, draft, change };
 }
 
 // A supersede as its preview shows it: the old line's number in the note now, the old line before and after, and the
@@ -565,21 +548,20 @@ export type SupersedeResult =
 const withoutId = (text: string) => text.replace(/ \^[0-9a-z]{7}$/, '');
 
 // `decision supersede <id>` without `--yes`: the preview of the supersede of the decision line `^<id>` by a new
-// decision of `input` (supersedeOf). It runs the supersede's checks as a dry run, the people policy, the screen and the
-// new line's shape included; a refusal throws RuleError without an event. It writes nothing.
+// decision of `input` (supersedeOf). It runs the supersede's checks as a dry run, the screen and the new line's shape
+// included; a refusal throws RuleError without an event. It writes nothing.
 export async function previewSupersede(
   home: string, vault: string, id: string, input: DecisionInput, options: Options,
 ): Promise<SupersedePreview> {
   outsideVault(home, vault);
-  const of = supersedeOf(home, vault, id, input);
-  if (of.refused) throw new RuleError(of.refused.rule, of.refused.reason);
-  const { snapshot, line, before, after, draft, written, change } = of;
+  const { snapshot, line, before, after, draft, change } = supersedeOf(vault, id, input);
   const [, next] = await supersede(home, snapshot, {
-    id, line, before, after, text: draft.line, written,
+    id, line, before, after, text: draft.line,
     check: () => {
-      const now = supersedeOf(home, vault, id, input);
-      if (now.refused || now.change !== change) throw new ConflictError(`${snapshot.path}:${line} changed while it was read; preview it again`);
-      draft.verify(written);
+      if (supersedeOf(vault, id, input).change !== change) {
+        throw new ConflictError(`${snapshot.path}:${line} changed while it was read; preview it again`);
+      }
+      draft.verify();
     },
   }, { ...options, dryRun: true });
   return { id, note: snapshot.path, line, before: bare(before), after: bare(after), new: { line: next.line, text: withoutId(next.text) } };
@@ -587,7 +569,7 @@ export async function previewSupersede(
 
 // `decision supersede <id> --yes`: supersedes the decision line `^<id>` by a new decision of `input` as the vault is
 // when it runs, through supersede. Throws ShapeError when the line cannot be superseded (supersedeOf) or the new line
-// breaks its shape. A people policy refusal goes to the supersede, which reports it by an event.
+// breaks its shape.
 // Under the lock, after the screen, the checks of supersedeOf run again over the whole vault, so a note that came to
 // hold the id while the supersede waited refuses it, and a supersede other than the one computed before the lock
 // throws ConflictError; either writes nothing. The rest is supersede's.
@@ -595,18 +577,14 @@ export async function supersedeDecision(
   home: string, vault: string, id: string, input: DecisionInput, options: Options,
 ): Promise<SupersedeResult> {
   outsideVault(home, vault);
-  const of = supersedeOf(home, vault, id, input);
-  const { snapshot, line, before, after, draft } = of;
-  const change = of.refused ? undefined : of.change;
-  const written = of.refused ? draft.line : of.written;
+  const { snapshot, line, before, after, draft, change } = supersedeOf(vault, id, input);
   const [old, next] = await supersede(home, snapshot, {
-    id, line, before, after, text: draft.line, written,
+    id, line, before, after, text: draft.line,
     check: () => {
-      const now = supersedeOf(home, vault, id, input);
-      if (now.refused || now.change !== change) {
+      if (supersedeOf(vault, id, input).change !== change) {
         throw new ConflictError(`${snapshot.path}:${line} or its new line changed after it was read; run it again`);
       }
-      draft.verify(written);
+      draft.verify();
     },
   }, options);
   const supersedes = { id: old.id, line: old.line, text: old.text };

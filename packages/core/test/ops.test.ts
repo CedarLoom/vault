@@ -360,20 +360,15 @@ test('tick preview refuses a done task, the user\'s line, an unknown or repeated
   expect(readdirSync(home)).toEqual([]);
 });
 
-test('tick refusals: a people note without crm consent and a line that breaks a rule, with a rule.blocked event each', async () => {
-  mkdirSync(join(vault, 'people'));
-  writeFileSync(join(vault, 'people/team.md'), '## Tasks\n\n- [ ] Plan the offsite (source: chat) ^t000007\n');
+test('tick refusals: a line that breaks a rule, with a rule.blocked event', async () => {
   writeFileSync(join(vault, path), '## Tasks\n\n- [ ] Pay the salary (source: chat) ^t000008\n');
-  previewTick(home, vault, 't000007', '2026-12-14');
   previewTick(home, vault, 't000008', '2026-12-14');
   writeFileSync(join(vault, 'rules.md'), '## Your rules\n\n### Pay\n\nSkip line: salary\n');
   const events: VaultEvent[] = [];
   const onEvent = (event: VaultEvent) => events.push(event);
-  await expect(tickTask(home, vault, 't000007', '2026-12-14', { client: 'test', onEvent })).rejects.toThrow(RuleError);
   await expect(tickTask(home, vault, 't000008', '2026-12-14', { client: 'test', onEvent })).rejects.toThrow(RuleError);
-  expect(readFileSync(join(vault, 'people/team.md'), 'utf8')).toBe('## Tasks\n\n- [ ] Plan the offsite (source: chat) ^t000007\n');
   expect(note()).toBe('## Tasks\n\n- [ ] Pay the salary (source: chat) ^t000008\n');
-  expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['people: no crm consent', 'Pay']);
+  expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['Pay']);
 });
 
 test('tick refuses a ticked line that breaks the task schema, after the screen', async () => {
@@ -482,61 +477,17 @@ test('supersede takes a decision without a date, which has no date to keep the n
   expect(note()).toBe(`## Decisions\n\n- Keep the old checkout [status:: superseded] (source: chat) ^d000001\n${nextLine} ^${id(result.text)}\n`);
 });
 
-test('supersede refusals: a people note without crm consent at preview writes nothing; at apply each refusal emits an event', async () => {
-  mkdirSync(join(vault, 'people'));
-  const team = '## Decisions\n\n- 2026-12-01 Weekly sync [status:: accepted] (source: chat) ^d000010\n';
-  writeFileSync(join(vault, 'people/team.md'), team);
-  await expect(previewSupersede(home, vault, 'd000010', next, { client: 'test' })).rejects.toThrow(RuleError);
-  expect(readdirSync(home)).toEqual([]);
-  // With consent the preview passes; consent revoked before the apply refuses it with an event.
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, templates: ['crm'], consent: { crm: '2026-12-01' } }));
-  await previewSupersede(home, vault, 'd000010', next, { client: 'test' });
+test('supersede refusals: a new line that breaks a rule at apply writes nothing and emits an event', async () => {
   writeFileSync(join(vault, path), decisions);
   await previewSupersede(home, vault, 'd000001', { ...next, text: 'Pay the salary early' }, { client: 'test' });
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault }));
   writeFileSync(join(vault, 'rules.md'), '## Your rules\n\n### Pay\n\nSkip line: salary\n');
   const events: VaultEvent[] = [];
   const onEvent = (event: VaultEvent) => events.push(event);
-  await expect(supersedeDecision(home, vault, 'd000010', next, { client: 'test', onEvent })).rejects.toThrow(RuleError);
   await expect(supersedeDecision(home, vault, 'd000001', { ...next, text: 'Pay the salary early' }, { client: 'test', onEvent }))
     .rejects.toThrow(RuleError);
-  expect(readFileSync(join(vault, 'people/team.md'), 'utf8')).toBe(team);
   expect(note()).toBe(decisions);
-  expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['people: no crm consent', 'Pay']);
-});
-
-test('supersede in a people note with consent adds its consent key, and the line numbers count it', async () => {
-  mkdirSync(join(vault, 'people'));
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, templates: ['crm'], consent: { crm: '2026-12-01' } }));
-  writeFileSync(join(vault, 'people/team.md'), '## Decisions\n\n- 2026-12-01 Weekly sync [status:: accepted] (source: chat) ^d000010\n');
-  const preview = await previewSupersede(home, vault, 'd000010', next, { client: 'test' });
-  expect([preview.line, preview.new.line]).toEqual([3, 7]);
-  const result = await supersedeDecision(home, vault, 'd000010', next, { client: 'test' });
-  const newLine = nextLine.replace('^d000001', '^d000010');
-  expect(result).toEqual({
-    note: 'people/team.md', id: id(result.text), line: 7, text: `${newLine} ^${id(result.text)}`,
-    supersedes: { id: 'd000010', line: 6, text: '- 2026-12-01 Weekly sync [status:: superseded] (source: chat) ^d000010' },
-  });
-  expect(readFileSync(join(vault, 'people/team.md'), 'utf8')).toBe('---\nconsent: 2026-12-01\n---\n## Decisions\n\n' +
-    `- 2026-12-01 Weekly sync [status:: superseded] (source: chat) ^d000010\n${newLine} ^${id(result.text)}\n`);
-});
-
-test('supersede in roles mode: the preview shows the line as written; a person without a group label refuses the apply', async () => {
-  mkdirSync(join(vault, 'people'));
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, people: 'roles' }));
-  writeFileSync(join(vault, 'people/Riya Patel.md'), '---\nrelation: manager\n---\n');
-  writeFileSync(join(vault, path), decisions);
-  const input = { ...next, text: 'Ask Riya Patel to approve the checkout' };
-  const preview = await previewSupersede(home, vault, 'd000001', input, { client: 'test' });
-  expect(preview.new.text).toBe(nextLine.replace('Move to the new checkout', 'Ask management to approve the checkout'));
-  // A person of the new text without a group label: the refusal gets its event.
-  await previewSupersede(home, vault, 'd000001', { ...input, text: 'Ask Riya Patel and Sam Lee' }, { client: 'test' });
-  writeFileSync(join(vault, 'people/Sam Lee.md'), '# Sam Lee\n');
-  const events: VaultEvent[] = [];
-  await expect(supersedeDecision(home, vault, 'd000001', { ...input, text: 'Ask Riya Patel and Sam Lee' },
-    { client: 'test', onEvent: (event) => events.push(event) })).rejects.toMatchObject({ rule: 'people: no group label' });
-  expect(note()).toBe(decisions);
-  expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['people: no group label']);
+  expect(readdirSync(home)).toEqual([]);
+  expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['Pay']);
 });
 
 test('supersede puts the new line under the first ## Decisions and gives each line its number after the write', async () => {

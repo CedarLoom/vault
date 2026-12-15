@@ -104,19 +104,6 @@ test('ids on agent lines only: each agent line of a record gets an id, every oth
   expect(readFileSync(join(dir, 'config', 'config.json.m1.bak'), 'utf8')).toBe(JSON.stringify({ vault: join(dir, 'vault') }));
 });
 
-test('migrate skips a people note the people policy refuses and still sets the version', () => {
-  const dir = home();
-  const person = '# Sam\n\n## Log\n\n- 2026-12-01 Prefers mail (source: chat)\n';
-  mkdirSync(join(dir, 'vault', 'people'));
-  writeFileSync(join(dir, 'vault', 'people', 'sam.md'), person);
-  const result = run(dir);
-  expect(result.status).toBe(1);
-  expect(result.stdout).toContain('people/sam.md: not migrated: refused: a people note takes lines only while the crm pack is on');
-  expect(note(dir, 'people/sam.md')).toBe(person);
-  for (const path of migrated) expect(placeholders(note(dir, path))).toBe(notes[path][1]);
-  expect(JSON.parse(readFileSync(join(dir, 'config', 'config.json'), 'utf8')).schema_version).toBe(1);
-});
-
 test('migrate backup: an archive of the vault and config.json as they were lands outside the vault first', () => {
   const dir = home();
   const config = readFileSync(join(dir, 'config', 'config.json'));

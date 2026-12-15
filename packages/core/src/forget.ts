@@ -1,4 +1,4 @@
-// `sb forget`: forgets a person of a people/ note, by templates/crm.md "Forget <person>" and the owner's rules of
+// `sb forget`: forgets a person of a people/ note, by `## People notes` of templates/core.md and the owner's rules of
 // CedarLoom/second-brain#178. The plan reads the vault and names each change: the person note is deleted; each row that
 // names the person by its note name, an alias or a link is deleted, a heading or list row naming no one else with the
 // rows under it; a row that also names another person takes the text the caller gives for it, or an explicit delete;
@@ -15,7 +15,7 @@ import { fieldSpans, parseLine } from './line.ts';
 import { rows } from './note.ts';
 import { ShapeError } from './ops.ts';
 import { notePaths } from './paths.ts';
-import { decode, key, labels, personNotes, words } from './people.ts';
+import { decode, key, personNotes, words } from './people.ts';
 import { isDate } from './values.ts';
 
 // A row the caller gives a new text for, or null to delete it, by its note and 1-based line number in the preview.
@@ -60,8 +60,8 @@ const quotes = (text: string) => /^[ \t]*(?:>[ \t]?)*/.exec(text)![0].replace(/[
 const idOf = (text: string) => / \^([A-Za-z0-9-]+)[ \t]*$/.exec(text)?.[1];
 
 // The matchers of the person: certain by a name or alias no other person note has, unsure by the first name or a
-// shared name, which `firstName` makes certain too, and the names of the other persons. Each tests a text as the people policy compares names: percent
-// escapes decoded, in NFC, as whole words in any case.
+// shared name, which `firstName` makes certain too, and the names of the other persons. Each tests a text as people.ts
+// compares names: percent escapes decoded, in NFC, as whole words in any case.
 function matchers(root: string, person: string, firstName: boolean) {
   const notes = personNotes(root);
   const own = notes.find((entry) => entry.path === person);
@@ -163,8 +163,7 @@ function plan(home: string, vault: string, input: ForgetInput): Plan {
   const { person, date, firstName = false, edits = [] } = input;
   const root = outsideVault(home, vault);
   if (!isDate(date)) throw new ShapeError(`a forget takes a date as YYYY-MM-DD: ${date}`);
-  const parts = /^people\/(?:([^/]+)\/)?([^/]+)\.md$/.exec(person);
-  if (!parts || (parts[1] === undefined && labels.includes(parts[2]))) throw new ShapeError(`a forget takes a person note of people/: ${person}`);
+  if (!/^people\/(?:[^/]+\/)?[^/]+\.md$/.test(person)) throw new ShapeError(`a forget takes a person note of people/: ${person}`);
   const snapshot = read(vault, person);
   // The person note by its file: on a volume that ignores case, notePaths may list it as People/<name>.md.
   const self = statSync(join(root, person), { bigint: true });

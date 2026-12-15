@@ -22,7 +22,6 @@ export {
   ShapeError, type SupersedePreview, supersedeDecision, type SupersedeResult, type TaskInput, type TickPreview, tickTask,
 } from './ops.ts';
 export { noteKind, notePaths } from './paths.ts';
-export { policy } from './people.ts';
 export { audit, screenInbox } from './rules.ts';
 export { type Item, normalized, outsideFields, records, type Shape, unfenced } from './records.ts';
 export { coreFields, type Field, type Pack, packs } from './templates.ts';

@@ -104,7 +104,7 @@ test('brief fixed date: what is due, done and dated around 2026-12-06', () => {
     done: ids(summary.done), events: ids(summary.events) }).toEqual({
     date: '2026-12-06', overdue: [], today: [], week: [owedTestPlan], done: [owedVisit, taskSandbox],
     events: [logRepo, logSandbox, winSandbox, logRefunds, logNext], open: { task: 1, commitment: 2 },
-    people: null, review: null, questions: [], meetings: [], unreadable: [],
+    people: [], review: null, questions: [], meetings: [], unreadable: [],
   });
   expect(briefText(summary)).toBe(`Brief for 2026-12-06
 Overdue: none
@@ -123,7 +123,8 @@ Events in the last 7 days: 5
 Open tasks: 1, open commitments: 2
 Review: none
 Open Health questions: none
-Meetings with notes in the last 7 days: none`);
+Meetings with notes in the last 7 days: none
+People to be in touch with: none`);
   // The due buckets move with the date: due on it, then overdue after it.
   expect(ids(brief(home, golden, '2026-12-12').today)).toEqual([owedTestPlan]);
   expect(ids(brief(home, golden, '2026-12-13').overdue)).toEqual([owedTestPlan]);
@@ -148,7 +149,7 @@ test('brief: a task with a completion date counts as done only while its box is 
   }
 });
 
-test('brief people: with the crm consent, who has had no Log line for 14 days, or 30 for a stakeholder', () => {
+test('brief people: who has had no Log line for 14 days, or 30 for a stakeholder, with no config', () => {
   const vault = mkdtempSync(join(tmpdir(), 'index-query-vault-'));
   const config = mkdtempSync(join(tmpdir(), 'index-query-'));
   const person = (name: string, relation: string, ...log: string[]) => writeFileSync(join(vault, 'people', `${name}.md`),
@@ -163,10 +164,6 @@ test('brief people: with the crm consent, who has had no Log line for 14 days, o
     // A line after the date is no contact before it.
     person('Fay', 'report', '2026-12-20');
     rebuild(vault, config);
-    expect(brief(config, vault, '2026-12-13').people).toBeNull();
-    writeFileSync(join(config, 'config.json'), JSON.stringify({ vault, templates: ['crm'] }));
-    expect(brief(config, vault, '2026-12-13').people).toBeNull();
-    writeFileSync(join(config, 'config.json'), JSON.stringify({ vault, templates: ['crm'], consent: { crm: '2026-12-01' } }));
     const summary = brief(config, vault, '2026-12-13');
     expect(summary.people).toEqual([
       { note: 'people/Ann.md', relation: 'manager', last: '2026-11-29' },

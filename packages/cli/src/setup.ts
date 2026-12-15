@@ -4,13 +4,13 @@
 //                                        also inside another repository
 //   sb ensure                            creates what is missing of the configured vault and prints its path
 //   sb templates --dir <folder> [add <id>]   lists the template packs of the plugin's templates folder, or switches
-//                                        one on; adding crm records today as its consent date unless one is set
-//   sb templates remove <id>             switches a pack off; removing crm withdraws its consent date
+//                                        one on
+//   sb templates remove <id>             switches a pack off, also one without a pack file
 // Each prints its result. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  checkVaultPath, ensureVault, gitStatus, localDate, notePaths, packs, read, type Snapshot, startRepository,
+  checkVaultPath, ensureVault, gitStatus, notePaths, packs, read, type Snapshot, startRepository,
 } from '@second-brain/core';
 import type { Config } from '@second-brain/schema';
 import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
@@ -104,8 +104,6 @@ const templates = command('templates', 'usage: sb templates --dir <folder> [add 
     return switched((data, on) => {
       if (!on.includes(second)) throw new Error(`template "${second}" is not on`);
       data.templates = on.filter((t) => t !== second);
-      // Switching crm off withdraws its consent.
-      if (second === 'crm') delete data.consent;
     });
   }
   const all = packs(second);
@@ -115,13 +113,10 @@ const templates = command('templates', 'usage: sb templates --dir <folder> [add 
   }
   if (!all.some((p) => p.id === id)) throw new Error(`template "${id}" has no pack file in ${second}`);
   return switched((data, on) => {
-    // A crm pack switched on before consent dates were kept takes today's date.
-    if (on.includes(id) && !(id === 'crm' && data.consent?.crm === undefined)) throw new Error(`template "${id}" is already on`);
+    if (on.includes(id)) throw new Error(`template "${id}" is already on`);
     // The where pack answers from the session pointers alone.
     if (id === 'where' && data.sessions === 'off') throw new Error(`template "where" needs session pointers, and sessions is "off" in ${configFile()}`);
-    data.templates = on.includes(id) ? on : [...on, id];
-    // The crm pack is switched on after the user's yes to its person rules: that yes is the consent people notes need.
-    if (id === 'crm') data.consent = { crm: localDate(), ...data.consent };
+    data.templates = [...on, id];
   });
 });
 

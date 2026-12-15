@@ -23,7 +23,7 @@ test('forget preview then yes: the preview prints as JSON and writes nothing; --
   mkdirSync(join(vault, 'people'), { recursive: true });
   mkdirSync(join(vault, 'projects'));
   mkdirSync(join(dir, 'config'));
-  writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault, templates: ['crm'], consent: { crm: '2026-12-01' } }));
+  writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault }));
   writeFileSync(join(vault, 'people', 'Sam Lee.md'), '# Sam Lee\n');
   writeFileSync(join(vault, 'people', 'Riya Patel.md'), '# Riya Patel\n');
   writeFileSync(join(vault, 'projects', 'shop.md'), '# Shop\n\n- Call Sam Lee (source: chat)\n- Lunch with Sam Lee and Riya Patel (source: chat)\n- Ship it (source: chat)\n');

@@ -50,8 +50,7 @@ function start(dir: string, folders: unknown) {
     }
     if (outside(parsed.sessions, folders)) return '';
     const config = resolveVault(parsed);
-    const roles = config.people === 'roles' ? '\nsecond-brain people: roles. Write each person as a group label, by People modes in the core file; never a name.' : '';
-    const head = `second-brain vault: ${ensureVault(config.vault, configFile())} (config ${configFile()}).\n${templateLines(dir, config.templates ?? [])}${roles}`;
+    const head = `second-brain vault: ${ensureVault(config.vault, configFile())} (config ${configFile()}).\n${templateLines(dir, config.templates ?? [])}`;
     return `${head}\n\n${guide(config.vault, 9000 - head.length)}`;
   } catch (error) {
     return `second-brain: ${(error as Error).message}`;

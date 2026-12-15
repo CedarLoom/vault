@@ -1,10 +1,8 @@
 // The dashboard: one static page of people, projects, wins and criteria, written outside the vault.
-// While the config's dashboard is "off", it writes and prints nothing but that. While its people is "roles", the page
-// counts only the group labels, so no person name reaches it outside a decision's or task's text, and drops the
-// per-person views.
+// While the config's dashboard is "off", it writes and prints nothing but that.
 // The page holds names, dates, counts, the fixed values of fields, the vault's folder name for its Obsidian links and the
-// text of each decision and of each task line in a project note or another note of a folder project, and outside roles
-// mode the paths of those notes: no log or win text, and no aliases or mail addresses outside a decision's or task's
+// text of each decision and of each task line in a project note or another note of a folder project, and the paths of
+// those notes: no log or win text, and no aliases or mail addresses outside a decision's or task's
 // text. It inlines dashboard/page.js, the CedarLoom tokens and fonts of the plugin folder's brand/ and
 // dashboard/page.css, allowed by hash or as data, and loads Chart.js from the file of its installed npm package by
 // that file's URL: no network request.
@@ -12,11 +10,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, closeSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { localDate, mdFiles, projectNotes as projectPaths } from './inbox.ts';
-import { labels } from './people.ts';
 import { levels } from './sections.ts';
 import { DUE, isDate, uncomment } from './values.ts';
 
-export type DashboardConfig = { vault: string; dashboard?: 'on' | 'off'; people?: 'names' | 'roles' };
+export type DashboardConfig = { vault: string; dashboard?: 'on' | 'off' };
 type Note = { path: string; name: string; text: string };
 type Front = Record<string, string | string[]>;
 
@@ -118,7 +115,7 @@ function fields(row: string) {
 }
 
 // Reads the vault into the page data: indexes into people, projects and criteria, dates, sources, counts and decisions.
-function collect(vault: string, today: string, roles: boolean) {
+function collect(vault: string, today: string) {
   const people: { name: string; org?: string | null; relation?: string | null }[] = [];
   const byKey = new Map<string, number>();
   // Each name and alias as written, for the meetings.
@@ -129,14 +126,11 @@ function collect(vault: string, today: string, roles: boolean) {
     people.push({ name, ...extra });
     return people.length - 1;
   };
-  if (roles) labels.forEach((g) => addPerson(g));
   // A known person by name or alias, else a new person by the name in the value. A mail address is never a name.
   const person = (raw: string) => {
     const whole = clean(raw);
     const known = byKey.get(key(whole));
     if (known !== undefined) return known;
-    // In roles mode only a label or a group note's alias, so no person is added.
-    if (roles) return byKey.get(key(nameOf(raw))) ?? -1;
     const n = nameOf(raw);
     if (!n) return -1;
     return byKey.get(key(n)) ?? (n.includes('@') ? -1 : addPerson(n));
@@ -170,9 +164,8 @@ function collect(vault: string, today: string, roles: boolean) {
     if (p >= 0 && isDate(d)) interactions.push({ p, d, s, j });
   };
 
-  // People notes first, so their aliases resolve the names in fields and meetings. In roles mode only the label notes at
-  // the top of people/.
-  const peopleNotes = notes(vault, 'people', roles).filter((n) => !n.path.includes('@') && (!roles || byKey.has(key(n.name))));
+  // People notes first, so their aliases resolve the names in fields and meetings.
+  const peopleNotes = notes(vault, 'people').filter((n) => !n.path.includes('@'));
   const aliases: [string, number][] = [];
   for (const n of peopleNotes) {
     const fm = frontMatter(n.text);
@@ -253,7 +246,7 @@ function collect(vault: string, today: string, roles: boolean) {
           }
           if (h2 === 'Tasks' && box) {
             const m = own.match(DUE);
-            const t = { j: noteProject, text: plain(own.replace(/^- \[.\] /, '').replace(DUE, ' ')), state: box, due: [m?.[1], m?.[2]].find(isDate) ?? null, note: `projects/${(roles ? projectNotes[noteProject] : n).path}` };
+            const t = { j: noteProject, text: plain(own.replace(/^- \[.\] /, '').replace(DUE, ' ')), state: box, due: [m?.[1], m?.[2]].find(isDate) ?? null, note: `projects/${n.path}` };
             tasks.push(t);
             if (t.state !== 'done') open.push(t);
           }
@@ -279,9 +272,8 @@ function collect(vault: string, today: string, roles: boolean) {
   }
 
   // A meeting names a person by name or alias as a whole word, as written, so an alias such as "May" misses "we may".
-  // A label is a common word, so in roles mode it matches in any case, as "Management" starting a sentence.
   // An alias stays out of the page.
-  const names = spelled.map(([k, p]): [RegExp, number] => [new RegExp(`(?<![\\p{L}\\p{N}_])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, roles ? 'iu' : 'u'), p]);
+  const names = spelled.map(([k, p]): [RegExp, number] => [new RegExp(`(?<![\\p{L}\\p{N}_])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'u'), p]);
   for (const m of meetings) {
     const text = m.text.join('\n').normalize('NFC');
     const j = project(fields(text).project);
@@ -290,14 +282,12 @@ function collect(vault: string, today: string, roles: boolean) {
 
   return {
     today,
-    roles,
     people: people.map(({ name, org = null, relation = null }) => ({ name, org, relation })),
     projects: projects.map((name, j) => {
       const { status, last } = state[j];
       const own = tasks.filter((t) => t.j === j);
       const open = own.filter((t) => t.state !== 'done');
-      // In roles mode a note's name could be a person's.
-      const listed = roles ? [] : folderNotes.filter((n) => owner(n) === j).map((n) => n.path.slice(name.length + 1, -3));
+      const listed = folderNotes.filter((n) => owner(n) === j).map((n) => n.path.slice(name.length + 1, -3));
       return { name, status, open: open.length, overdue: open.filter((t) => t.due && t.due < today).length, done: own.length - open.length, last, note: `projects/${projectNotes[j].path}`, notes: listed };
     }),
     // Newest first and undated last. A note appends new lines, so one date and the undated keep the notes' order reversed.
@@ -378,7 +368,7 @@ export function dashboard(home: string, config: DashboardConfig, dir: string, { 
   if (up.split(sep)[0] !== '..' && !isAbsolute(up)) throw new Error(`the config folder ${real} lies in the vault; the dashboard is written outside the vault only`);
   // Obsidian names a vault by the folder it opened: a linked vault by its link, any other by its name in the case on disk.
   const vault = basename(lstatSync(config.vault).isSymbolicLink() ? config.vault : realpathSync.native(config.vault));
-  const collected = collect(config.vault, today, config.people === 'roles');
+  const collected = collect(config.vault, today);
   // Done tasks carry no date, so the trend comes from the counts each run appends; json shows today's row unwritten.
   const history = join(real, 'tasks.csv');
   const csv = read(history);

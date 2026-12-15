@@ -54,7 +54,7 @@ function snapshot(dir: string) {
 }
 
 function fixture(config?: HealthConfig) {
-  const s = scratch({ templates: ['crm'], thresholds: { noteLines: 20 }, ...config });
+  const s = scratch({ thresholds: { noteLines: 20 }, ...config });
   const { write, at } = s;
   write('inbox/scan.pdf', 'pdf');
   write('inbox/.DS_Store', 'x');
@@ -154,7 +154,7 @@ test('a merge keeps an alias row\'s comment, and a Log line counts before the da
 });
 
 test('an unquoted [[link]] in front matter is a question to quote it, and the quoted form names the person', () => {
-  const { write, health } = scratch({ templates: ['crm'] });
+  const { write, health } = scratch();
   write('projects/demo.md', [
     '---',
     'project: [[billing]]',
@@ -276,7 +276,7 @@ test('a run after a recorded one in the same week runs only the daily checks, an
   assert.equal(r.cadence, 'daily');
   assert.deepEqual(r.findings, []);
   assert.deepEqual(Object.keys(r.counts), ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown', 'links']);
-  assert.deepEqual(r.notChecked, ['weekly checks (on the first run of the week)', 'monthly checks (on the first run of the month)', 'people in owe, wait and people (crm pack off)']);
+  assert.deepEqual(r.notChecked, ['weekly checks (on the first run of the week)', 'monthly checks (on the first run of the month)']);
 
   const strict = scratch({ thresholds: { inboxDays: 1 } });
   mkdirSync(strict.at('inbox/general'));
