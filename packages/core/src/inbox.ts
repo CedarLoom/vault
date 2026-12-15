@@ -101,6 +101,24 @@ export function inboxFiles(vault: string) {
   ];
 }
 
+// The text of an Outlook mail, a .msg file that inboxFiles lists, read as UTF-16LE: its sender, date, subject and body
+// stand among the strings of its binary parts. inbox/ and the file's folder must be real folders, not links, and the
+// file is opened without following a link and checked on the open file, so no other file is read than the one listed.
+export function msgText(vault: string, file: string) {
+  const folders = ['inbox', ...(file.includes('/') ? [join('inbox', file.slice(0, file.indexOf('/')))] : [])];
+  if (!/\.msg$/i.test(file) || !folders.every((dir) => lstatSync(join(vault, dir), { throwIfNoEntry: false })?.isDirectory()) ||
+    !inboxFiles(vault).includes(file)) {
+    throw new Error(`no .msg file of inbox/ or one of its folders: ${file}`);
+  }
+  const fd = openSync(join(vault, 'inbox', file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`no .msg file of inbox/ or one of its folders: ${file}`);
+    return readFileSync(fd).toString('utf16le');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // The .md files of the vault folder `dir` and its folders, regular or not, as paths relative to it with /, in path
 // order. Dot entries are left out and a symbolic link to a folder is not entered, so no read leaves the vault. A
 // subfolder that cannot be read goes to `skipped` with its error code; an unreadable `dir` throws.

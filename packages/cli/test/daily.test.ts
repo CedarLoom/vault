@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,4 +44,32 @@ test('daily apply golden: sb daily apply on the golden plan writes what the scri
   const want = Object.fromEntries(files(join(golden, 'after')).map((file) => [file, readFileSync(join(golden, 'after', file), 'utf8')]));
   expect(Object.keys(got)).toEqual(Object.keys(want));
   for (const file of Object.keys(want)) expect(got[file].replace(ids, ''), file).toBe(want[file]);
+});
+
+test('daily msg prints the UTF-16LE text of an inbox .msg; another file, a path out of inbox/ and a link are refused', () => {
+  const { vault, run } = vaultOf();
+  mkdirSync(join(vault, 'inbox/web-shop'), { recursive: true });
+  writeFileSync(join(vault, 'inbox/web-shop/mail.msg'), Buffer.concat([Buffer.from([0xd0, 0xcf]), Buffer.from('From: Sam\nSubject: Plan', 'utf16le')]));
+  writeFileSync(join(vault, 'inbox/note.txt'), 'text');
+  writeFileSync(join(vault, 'secret.msg'), Buffer.from('secret', 'utf16le'));
+  symlinkSync(join(vault, 'secret.msg'), join(vault, 'inbox/link.msg'));
+  const read = run('daily', 'msg', 'web-shop/mail.msg');
+  expect([read.stdout, read.stderr, read.status]).toEqual(['\ucfd0From: Sam\nSubject: Plan\n', '', 0]);
+  for (const file of ['note.txt', '../secret.msg', 'link.msg', 'missing.msg']) {
+    const refused = run('daily', 'msg', file);
+    expect([refused.stdout, refused.stderr, refused.status]).toEqual(['', `sb daily: no .msg file of inbox/ or one of its folders: ${file}\n`, 2]);
+  }
+  expect(run('daily', 'msg').status).toBe(2);
+  renameSync(join(vault, 'inbox'), join(vault, 'elsewhere'));
+  symlinkSync(join(vault, 'elsewhere'), join(vault, 'inbox'));
+  const linked = run('daily', 'msg', 'web-shop/mail.msg');
+  expect([linked.stdout, linked.stderr, linked.status]).toEqual(['', 'sb daily: no .msg file of inbox/ or one of its folders: web-shop/mail.msg\n', 2]);
+});
+
+test('daily today prints the local date and its weekday', () => {
+  const { run } = vaultOf();
+  const result = run('daily', 'today');
+  expect([result.stdout, result.stderr, result.status])
+    .toEqual([`${today()} ${new Date().toLocaleDateString('en-US', { weekday: 'long' })}\n`, '', 0]);
+  expect(run('daily', 'today', 'x').status).toBe(2);
 });

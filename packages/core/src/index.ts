@@ -8,7 +8,7 @@ export { type Day, day } from './day.ts';
 export {
   answerNo, answerYes, check, type Finding, type HealthConfig, previewAnswer, previewUndo, type Report, summary, undo,
 } from './health.ts';
-export { fileExports, localDate, saveInbox } from './inbox.ts';
+export { fileExports, localDate, msgText, saveInbox } from './inbox.ts';
 export { type Kind, kinds } from './kinds.ts';
 export { type Line, parseLine, serializeLine } from './line.ts';
 export { installPlugins, openVault, prepareVault } from './obsidian.ts';

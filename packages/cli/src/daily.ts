@@ -9,16 +9,20 @@
 //                                            file of the list, as the JSON ["<file>", "<file it matches>"]; changes nothing
 //   sb daily transcripts                     prints each inbox session pointer whose host gave no transcript path, with the
 //                                            path its transcript is found at, as the JSON ["<file>", "<transcript>"]
+//   sb daily msg <file>                      prints the text of the Outlook mail inbox/<file>, a .msg, as UTF-16LE
+//   sb daily today                           prints today's local date and weekday, such as `2026-12-18 Friday`
 // Exit 0 on success, 1 when a file was not checked or the core refused the plan by a rule, 2 on a bad call or an error.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { applyPlan, applyWeekly, duplicates, ensureVault, localDate, RuleError, transcripts } from '@second-brain/core';
+import { applyPlan, applyWeekly, duplicates, ensureVault, localDate, msgText, RuleError, transcripts } from '@second-brain/core';
 import { configFile, configHome, configuredVault, loadConfig } from './config.ts';
 import { print } from './inbox.ts';
 
 const client = 'sb';
-const usage = 'usage: sb daily apply <plan.json> --dir <plugin folder> | sb daily weekly <plan.json> | sb daily duplicates | sb daily transcripts';
+const usage = 'usage: sb daily apply <plan.json> --dir <plugin folder> | sb daily weekly <plan.json> | sb daily duplicates | ' +
+  'sb daily transcripts | sb daily msg <file> | sb daily today';
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function readPlan(file: string) {
   try {
@@ -44,6 +48,14 @@ async function daily(args: string[]) {
       const vault = ensureVault(configuredVault(), configFile());
       return action === 'duplicates' ? duplicates(configHome(), vault) : transcripts(vault);
     });
+  }
+  if (ok && action === 'today' && bare) {
+    const date = localDate();
+    console.log(`${date} ${weekdays[new Date(`${date}T12:00:00Z`).getUTCDay()]}`);
+    return 0;
+  }
+  if (ok && action === 'msg' && file !== undefined && dir === undefined) {
+    return print('daily', () => [msgText(ensureVault(configuredVault(), configFile()), file)]);
   }
   if (ok && file !== undefined && ((action === 'apply' && dir !== undefined) || (action === 'weekly' && dir === undefined))) {
     try {
