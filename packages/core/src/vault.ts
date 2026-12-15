@@ -18,6 +18,7 @@ export const expandHome = (path: string) => (path === '~' || path.startsWith('~/
 // The path with symlinks resolved as far as it exists, so a link into ~/Documents counts as ~/Documents.
 export function realPath(path: string): string {
   const rest: string[] = [];
+  let hops = 0;
   for (let dir = path; ;) {
     try {
       return join(realpathSync(dir), ...rest.reverse());
@@ -31,6 +32,9 @@ export function realPath(path: string): string {
         if (code(err) !== 'ENOENT' && code(err) !== 'EINVAL') throw err;
       }
       if (target !== null) {
+        if (++hops > 40) {
+          throw Object.assign(new Error(`ELOOP: too many symbolic links encountered, realPath '${path}'`), { code: 'ELOOP' });
+        }
         dir = resolve(dirname(dir), target);
         continue;
       }
@@ -40,6 +44,21 @@ export function realPath(path: string): string {
   }
 }
 
+// On macOS, folds a path to NFC lowercase with /System/Volumes/Data stripped, so comparisons match what APFS and its
+// firmlinks treat as the same folder.
+// shortcut: compares case-insensitively as APFS does by default (~/documents is ~/Documents); a case-sensitive volume gets a needless refusal.
+const fold = (path: string) => (process.platform === 'darwin'
+  ? path.normalize('NFC').toLowerCase().replace(/^\/system\/volumes\/data(?=\/|$)/, '') || sep
+  : path);
+
+// The path with symlinks resolved and, on macOS, folded for case, NFC and /System/Volumes/Data.
+export const pathKey = (path: string) => fold(realPath(path));
+
+const atOrAbove = (dir: string, target: string) => {
+  const up = relative(dir, target);
+  return up.split(sep)[0] !== '..' && !isAbsolute(up);
+};
+
 // The absolute path of the vault, or of the folder `what` names, or an error with the reason it is refused: a relative
 // path, the home folder or one above it, and on macOS a folder under ~/Desktop or ~/Documents (docs/agents/macos-privacy.md).
 export function checkVaultPath(raw: unknown, what = 'vault') {
@@ -47,17 +66,14 @@ export function checkVaultPath(raw: unknown, what = 'vault') {
   const path = expandHome(raw.trim());
   if (!isAbsolute(path)) throw new Error(`the ${what} path must be absolute or start with ~/: ${raw}`);
   const vault = resolve(path);
-  const up = relative(vault, homedir());
-  if (!up.startsWith('..') && !isAbsolute(up)) {
+  const home = resolve(homedir());
+  const real = pathKey(vault);
+  if (atOrAbove(real, pathKey(home)) || atOrAbove(fold(vault), fold(home)) || atOrAbove(real, pathKey(dirname(home)))) {
     throw new Error(`the ${what} must be a folder of its own, not your home folder or one above it: ${raw}`);
   }
   if (process.platform === 'darwin') {
-    // shortcut: compares case-insensitively as APFS does by default (~/documents is ~/Documents); a case-sensitive volume gets a needless refusal.
-    // /System/Volumes/Data/Users/... names the same folder as /Users/..., and realpath keeps either spelling.
-    const key = (path: string) => realPath(path).toLowerCase().replace(/^\/system\/volumes\/data(?=\/)/, '');
-    const real = key(vault);
     for (const name of ['Desktop', 'Documents']) {
-      const blocked = key(join(homedir(), name));
+      const blocked = pathKey(join(homedir(), name));
       if (real === blocked || real.startsWith(blocked + sep)) {
         throw new Error(`the ${what} may not be under ~/${name}: macOS privacy protection blocks scheduled jobs there, so they could not read or write the ${what}`);
       }

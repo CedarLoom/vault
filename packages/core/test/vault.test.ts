@@ -34,6 +34,58 @@ test('a relative vault path and the home folder or one above it are refused', ()
   expect(checkVaultPath(' ~/brain/ ')).toBe(join(home, 'brain'));
 });
 
+test('a vault path through a link to home or above it is refused', () => {
+  symlinkSync(home, join(home, 'home-link'));
+  symlinkSync('.', join(home, 'rel-home'));
+  symlinkSync(join(home, 'home-link'), join(home, 'chain'));
+  symlinkSync(join(home, '..'), join(home, 'parent-link'));
+  symlinkSync('/', join(home, 'root-link'));
+  // Unnormalized target so realpathSync fails with ENOENT and exercises realPath's dangling-link branch.
+  symlinkSync(`${home}/missing/..`, join(home, 'dangling-home'));
+  for (const vault of ['~/home-link', '~/rel-home', '~/chain', '~/parent-link', '~/root-link', '~/dangling-home']) {
+    expect(() => checkVaultPath(vault), vault)
+      .toThrow(`the vault must be a folder of its own, not your home folder or one above it: ${vault}`);
+  }
+  expect(() => checkVaultPath('~/home-link', 'exports folder'))
+    .toThrow('the exports folder must be a folder of its own, not your home folder or one above it: ~/home-link');
+  expect(checkVaultPath('~/home-link/brain')).toBe(join(home, 'home-link/brain'));
+
+  // A dangling symlink cycle fails with ELOOP instead of looping forever.
+  symlinkSync(`${home}/missing/../loop`, join(home, 'loop'));
+  expect(() => checkVaultPath('~/loop')).toThrow(/ELOOP/);
+
+  // When HOME itself is a symlink to another tree, its parent and a link to its parent stay refused while siblings pass.
+  const users = join(home, 'users');
+  const vol = join(home, 'vol/alice');
+  mkdirSync(users);
+  mkdirSync(vol, { recursive: true });
+  const linkedHome = join(users, 'alice');
+  symlinkSync(vol, linkedHome);
+  symlinkSync(users, join(vol, 'users-link'));
+  vi.stubEnv('HOME', linkedHome);
+  for (const vault of [users, '~/users-link', join(vol, '..')]) {
+    expect(() => checkVaultPath(vault), vault)
+      .toThrow(`the vault must be a folder of its own, not your home folder or one above it: ${vault}`);
+  }
+  expect(checkVaultPath(join(users, 'bob'))).toBe(join(users, 'bob'));
+  expect(checkVaultPath('~/brain')).toBe(join(linkedHome, 'brain'));
+});
+
+test('on macOS a vault path through a link to home, another case, NFD/NFC or /System/Volumes/Data is refused', { skip: process.platform !== 'darwin' }, () => {
+  symlinkSync(home.toUpperCase(), join(home, 'upper-home'));
+  for (const vault of [home.toUpperCase(), join(home, '..').toUpperCase(), `/System/Volumes/Data${home}`,
+    `/System/Volumes/Data${join(home, '..')}`, '/System/Volumes/Data', '~/upper-home']) {
+    expect(() => checkVaultPath(vault), vault)
+      .toThrow(`the vault must be a folder of its own, not your home folder or one above it: ${vault}`);
+  }
+  const nfc = join(home, 'caf\u00e9');
+  const nfd = join(home, 'cafe\u0301');
+  mkdirSync(nfc);
+  vi.stubEnv('HOME', nfc);
+  expect(() => checkVaultPath(nfd))
+    .toThrow(`the vault must be a folder of its own, not your home folder or one above it: ${nfd}`);
+});
+
 test('ensureVault creates the missing folders and starter files, keeps the user\'s, and makes no missing vault', () => {
   const vault = join(home, 'brain');
   expect(() => ensureVault(vault, '/c/config.json')).toThrow(`the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in /c/config.json, or run sb init with it to create an empty vault there`);

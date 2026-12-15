@@ -6,9 +6,8 @@ import {
   mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, type Stats, statSync, unlinkSync,
   utimesSync, writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
-import { checkVaultPath, realPath } from './vault.ts';
+import { basename, extname, join, relative, sep } from 'node:path';
+import { checkVaultPath, pathKey } from './vault.ts';
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
@@ -255,14 +254,7 @@ export function* saveInbox(vault: string, folder: string, items: string[] | { te
 // topic folder could then be a vault folder, and its notes would move.
 function checkExports(raw: string, vault: string, home: string) {
   const dir = checkVaultPath(raw, 'exports folder');
-  // Compared as the macOS check of checkVaultPath compares, since the volume folds letter case there.
-  const key = (path: string) => (process.platform === 'darwin' ? realPath(path).normalize('NFC').toLowerCase() : realPath(path));
-  const [exports, user, ...others] = [dir, homedir(), vault, home].map(key);
-  // checkVaultPath compares the path as written, so a symbolic link to the home folder or to / passes it.
-  const up = relative(exports, user);
-  if (!up.startsWith('..') && !isAbsolute(up)) {
-    throw new Error(`the exports folder must be a folder of its own, not your home folder or one above it: ${raw}`);
-  }
+  const [exports, ...others] = [dir, vault, home].map(pathKey);
   if (others.some((other) => exports === other || exports.startsWith(other + sep) || other.startsWith(exports + sep))) {
     throw new Error(`the exports folder may not hold the vault or the config folder, or lie in one: ${raw}`);
   }
