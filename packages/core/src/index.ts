@@ -14,10 +14,8 @@ export { type Line, parseLine, serializeLine } from './line.ts';
 export { installPlugins, openVault, prepareVault } from './obsidian.ts';
 export { type FrontMatter, type Note, type Section, parse, serialize } from './note.ts';
 export {
-  type AchievementInput, addAchievement, addCommitment, addDecision, addDerived, addLog, addMeeting, addSection, addTask,
-  type CommitmentInput, criteriaNames, type CriteriaItem, type DecisionInput, type DerivedInput, findItem, type Found,
-  type LogInput, type MeetingInput, previewSupersede, previewTick, type Result, type ReviewCriteria, setReviewCriteria,
-  ShapeError, type SupersedePreview, supersedeDecision, type SupersedeResult, type TaskInput, type TickPreview, tickTask,
+  type AchievementInput, addAchievement, criteriaNames, type DecisionInput, findItem, type Found, previewSupersede,
+  type Result, ShapeError, type SupersedePreview, supersedeDecision, type SupersedeResult,
 } from './ops.ts';
 export { noteKind, notePaths } from './paths.ts';
 export { audit, screenInbox } from './rules.ts';

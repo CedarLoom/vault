@@ -4,7 +4,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { create, fill } from '../src/gateway.ts';
+import { writeNotes } from '../src/gateway.ts';
 import { type Addition, append, read } from '../src/index.ts';
 
 // A scratch config folder without a config.json and a vault per test: never the real ones.
@@ -55,8 +55,8 @@ test('a vault whose people/ is a symbolic link takes no write, also not to the f
   await expect(append(home, read(vault, 'people/team.md'), [line('Shipped the plan')], options)).rejects.toThrow(linked);
   await expect(append(home, read(vault, project), [line('Shipped the plan')], { ...options, dryRun: true }))
     .rejects.toThrow(linked);
-  await expect(fill(home, read(vault, 'contacts/team.md'), 'Notes', ['Met Ana'], options)).rejects.toThrow(linked);
-  await expect(create(home, vault, 'contacts/Ana Wu.md', '# Ana Wu\n', options)).rejects.toThrow(linked);
+  await expect(writeNotes(home, vault, 'plan', [{ note: 'contacts/Ana Wu.md', kind: 'create', text: '# Ana Wu\n' }], options))
+    .rejects.toThrow(linked);
   expect(note('contacts/Riya Patel.md')).toBe(riya);
   expect(note('contacts/team.md')).toBe('## Log\n');
   expect(note(project)).toBe(plain);

@@ -1,19 +1,18 @@
 import { readFileSync } from 'node:fs';
-import { recordCommands } from './add.ts';
+import { addCommands } from './add.ts';
 import { checkCommand } from './check.ts';
 import { dailyCommands } from './daily.ts';
 import { dashboardCommands } from './dashboard.ts';
 import { forgetCommands } from './forget.ts';
-import { evidence } from './evidence.ts';
 import { get } from './get.ts';
 import { inboxCommands } from './inbox.ts';
 import { mcp } from './mcp.ts';
 import { queryCommands } from './queries.ts';
 import { rulesCommands } from './rules.ts';
 import { search } from './search.ts';
-import { sectionCommands } from './section.ts';
 import { session } from './session.ts';
 import { setupCommands } from './setup.ts';
+import { decisionCommand } from './supersede.ts';
 import { toolsCommands } from './tools.ts';
 
 type Command = (args: string[]) => number | Promise<number>;
@@ -23,7 +22,7 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 
 // The commands of `sb`, by name: a new command registers here.
 const commands = new Map<string, Command>([
-  ...recordCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...toolsCommands, ...dailyCommands, ...dashboardCommands, ...sectionCommands, ...forgetCommands, ['check', checkCommand], ['evidence', evidence], ['get', get],
+  ...addCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...toolsCommands, ...dailyCommands, ...dashboardCommands, ...forgetCommands, ['check', checkCommand], ['decision', decisionCommand], ['get', get],
   ['mcp', (args) => mcp(args, version)], ['search', search], ['session', session],
 ]);
 

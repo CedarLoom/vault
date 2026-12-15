@@ -45,9 +45,9 @@ export function holds(row: string, line: string) {
   return r.startsWith(line) || (SOURCE.test(line) && /^- (\[[ /]\] |(?!\[.\] ))/.test(row) && r.startsWith(line.replace(SOURCE, ' (source: ')));
 }
 
-// The lines neither a row nor an earlier line of the list holds, by `held`.
-export const unheld = (rows: string[], lines: string[], held = holds) =>
-  lines.reduce<string[]>((kept, l) => ([...rows, ...kept].some((r) => held(r, l)) ? kept : [...kept, l]), []);
+// The lines neither a row nor an earlier line of the list holds.
+export const unheld = (rows: string[], lines: string[]) =>
+  lines.reduce<string[]>((kept, l) => ([...rows, ...kept].some((r) => holds(r, l)) ? kept : [...kept, l]), []);
 
 // The rows without heading of the section the heading path names, its subsections included; [] when it has none, and
 // undefined when the text has no such section.
@@ -69,9 +69,9 @@ export function sectionRows(text: string, path: string[]): string[] | undefined 
 
 // Adds the lines at the end of the own text of the section the heading path names, such as ['## Meetings', '### 09:30
 // Sync'], adding each missing heading at the end of its parent. A heading matches with or without a block id. A line
-// the section holds, by `held`, is not added again. Lines that would land inside a code fence that never closes are
-// refused: no reader would see them as rows. `name` names the note in an error.
-export function addLines(name: string, text: string, path: string[], add: string[], held = holds) {
+// the section holds is not added again. Lines that would land inside a code fence that never closes are refused: no
+// reader would see them as rows. `name` names the note in an error.
+export function addLines(name: string, text: string, path: string[], add: string[]) {
   const rows = rowsOf(text);
   const level = levels(rows);
   // Inserts the block at the row, with a blank row before a heading that follows it.
@@ -96,7 +96,7 @@ export function addLines(name: string, text: string, path: string[], add: string
     from = start + 1;
     to = end < 0 ? rows.length : end;
   }
-  const fresh = unheld(rows.filter((_, k) => k >= from && k < to && level[k] === 0), add, held);
+  const fresh = unheld(rows.filter((_, k) => k >= from && k < to && level[k] === 0), add);
   if (!fresh.length) return text;
   const sub = level.findIndex((l, k) => k >= from && l !== null && l > 0);
   const end = back(sub < 0 || sub > to ? to : sub, from);

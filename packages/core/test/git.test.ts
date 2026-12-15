@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { commitMoves, moveFile, type NoteWrite, writeNotes } from '../src/gateway.ts';
 import {
-  type Addition, append, read, supersedeDecision, tickTask, type VaultEvent,
+  type Addition, append, read, supersedeDecision, type VaultEvent,
 } from '../src/index.ts';
 
 // A test sets `fault.renameSync` to stand in for the gateway's, `real` being node's.
@@ -398,22 +398,6 @@ test('a config folder inside the vault is refused before any write', async () =>
 test.each(['', 'CLI', '-cli', 'cli\nx', 'a'.repeat(65)])('refuses the client %j', async (client) => {
   await expect(append(home, read(vault, path), [log], { client })).rejects.toThrow(/a client is a name/);
   expect(readFileSync(note, 'utf8')).toBe(plain);
-  expect(readdirSync(home)).toEqual([]);
-});
-
-// A task the core wrote, open and ticked on 2026-12-14.
-const task = '- [ ] Send the invoices (source: chat) ^t000001\n';
-const tickedTask = '- [x] Send the invoices [completion:: 2026-12-14] (source: chat) ^t000001\n';
-const tickIt = () => tickTask(home, vault, 't000001', '2026-12-14', { client: 'cli' });
-
-test('tick: one commit that names its id and changes only the line', async () => {
-  writeFileSync(note, `${plain}\n## Tasks\n\n${task}`);
-  const start = repository();
-  await tickIt();
-  expect(git(vault, 'rev-parse', 'HEAD^').trim()).toBe(start);
-  expect(git(vault, 'log', '-1', '--format=%s')).toBe('cli: tick t000001 in projects/billing.md\n');
-  expect(git(vault, 'show', 'HEAD:projects/billing.md')).toBe(`${plain}\n## Tasks\n\n${tickedTask}`);
-  expect(git(vault, 'status', '--porcelain')).toBe('');
   expect(readdirSync(home)).toEqual([]);
 });
 

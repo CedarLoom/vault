@@ -67,6 +67,21 @@ test('sync refills an older index whose items table has no state column', () => 
   expect(rows(db, "SELECT id FROM fts WHERE fts MATCH 'boxes'")).toEqual([{ id: 'task-1' }]);
 });
 
+test('sync of an index of schema 1, without criteria rows, fills the criteria of goals.md again', () => {
+  const source = vault({
+    'goals.md': '# Goals\n\n## Review criteria\n\n### Criteria\n- Technical impact: leads changes\n- Collaboration: mentors\n',
+  });
+  const home = folder();
+  rebuild(source, home);
+  const old = new DatabaseSync(join(home, 'index.sqlite'));
+  old.exec("DELETE FROM criteria; UPDATE meta SET value = '1' WHERE key = 'schema_version'");
+  old.close();
+  sync(source, home);
+  expect(rows(read(home), 'SELECT name, note, line FROM criteria ORDER BY line')).toEqual([
+    { name: 'Technical impact', note: 'goals.md', line: 6 }, { name: 'Collaboration', note: 'goals.md', line: 7 },
+  ]);
+});
+
 test.each(['invalid UTF-8', 'a second hard link'])('rebuild and sync skip a note with %s', (reason) => {
   const text = '## Tasks\n\n- [ ] Order boxes ^task-1\n';
   const source = vault({ 'projects/a.md': text });

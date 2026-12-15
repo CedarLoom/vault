@@ -14,7 +14,7 @@ import { configHome, configuredVault } from './config.ts';
 const usage = 'usage: sb decision supersede <id> --date <YYYY-MM-DD> --text <text> --source <source> [--ref <ref>] [--yes]';
 const client = 'sb';
 
-export async function supersedeCommand(args: string[]): Promise<number> {
+async function supersedeCommand(args: string[]): Promise<number> {
   const string = { type: 'string' as const };
   let parsed;
   try {
@@ -45,3 +45,7 @@ export async function supersedeCommand(args: string[]): Promise<number> {
   console.log(JSON.stringify(result));
   return 0;
 }
+
+// `sb decision`: supersede is its one verb.
+export const decisionCommand = (args: string[]) =>
+  (args[0] === 'supersede' ? supersedeCommand(args.slice(1)) : (console.error(usage), 2));

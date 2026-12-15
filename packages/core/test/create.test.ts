@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { create, fill } from '../src/gateway.ts';
-import { addDerived, ConflictError, read, ShapeError } from '../src/index.ts';
+import { writeNotes } from '../src/gateway.ts';
+import { ConflictError } from '../src/index.ts';
 
 // A scratch config folder and vault per test, and a git identity and config of their own: never the real ones.
 let dir: string;
@@ -46,22 +46,18 @@ function repository(files: Record<string, string> = { 'goals.md': '# Goals\n' })
   git('commit', '-q', '-m', 'start');
 }
 
+// A new note of `text` at `path` by the create write of a batch of several notes.
+const create = (path: string, text: string, dryRun?: true) =>
+  writeNotes(home, vault, 'plan', [{ note: path, kind: 'create', text }], { client: 'cli', dryRun });
+
 test('create: a new note in new folders, one commit named for the op and its path, and nothing in the config folder', async () => {
   repository();
-  await create(home, vault, 'career/cases/2026-10.md', '# Case\n', { client: 'cli' });
-  expect(readFileSync(join(vault, 'career/cases/2026-10.md'), 'utf8')).toBe('# Case\n');
-  expect(git('log', '-1', '--format=%s').trim()).toBe('cli: create career/cases/2026-10.md');
+  await create('projects/cases/2026-10.md', '# Case\n');
+  expect(readFileSync(join(vault, 'projects/cases/2026-10.md'), 'utf8')).toBe('# Case\n');
+  expect(git('log', '-1', '--format=%s').trim()).toBe('cli: plan in projects/cases/2026-10.md');
   expect(readdirSync(home)).toEqual([]);
-  expect(git('show', '--format=', '--name-status', 'HEAD').trim()).toBe('A\tcareer/cases/2026-10.md');
+  expect(git('show', '--format=', '--name-status', 'HEAD').trim()).toBe('A\tprojects/cases/2026-10.md');
   expect(git('status', '--porcelain').trim()).toBe('');
-});
-
-test('create private: mode 0600 and no commit, so git holds no copy readable by others', async () => {
-  repository();
-  await create(home, vault, 'career/cases/2026-10-prep.md', '# Prep\n', { client: 'cli', private: true });
-  expect(statSync(join(vault, 'career/cases/2026-10-prep.md')).mode & 0o777).toBe(0o600);
-  expect(git('log', '--format=%s').trim()).toBe('start');
-  expect(git('status', '--porcelain', '--untracked-files=all').trim()).toBe('?? career/cases/2026-10-prep.md');
 });
 
 // A file system that ignores case, such as APFS by default: only there can a folder's name differ from its name on disk.
@@ -76,109 +72,34 @@ const ignoresCase = (() => {
 })();
 
 test.skipIf(!ignoresCase)('create: a folder of another case on disk is committed by its name on disk', async () => {
-  repository({ 'Career/notes.md': 'notes\n' });
-  await create(home, vault, 'career/digests/x.md', 'x\n', { client: 'cli' });
-  expect(git('ls-tree', '-r', '--name-only', 'HEAD').trim().split('\n')).toEqual(['Career/digests/x.md', 'Career/notes.md']);
+  repository({ 'Projects/notes.md': 'notes\n' });
+  await create('projects/digests/x.md', 'x\n');
+  expect(git('ls-tree', '-r', '--name-only', 'HEAD').trim().split('\n')).toEqual(['Projects/digests/x.md', 'Projects/notes.md']);
 });
 
-test('create: a note that is not private gets mode 0644', async () => {
-  await create(home, vault, 'career/digests/2026-10.md', '# October\n', { client: 'cli' });
-  expect(statSync(join(vault, 'career/digests/2026-10.md')).mode & 0o777).toBe(0o644);
+test('create: a new note gets mode 0644', async () => {
+  await create('projects/digests/2026-10.md', '# October\n');
+  expect(statSync(join(vault, 'projects/digests/2026-10.md')).mode & 0o777).toBe(0o644);
 });
 
-test('create with no first commit: an empty start commit, then the create\'s commit', async () => {
-  git('init', '-q', '-b', 'main');
-  await create(home, vault, 'career/digests/2026-10.md', '# October\n', { client: 'cli' });
-  expect(readFileSync(join(vault, 'career/digests/2026-10.md'), 'utf8')).toBe('# October\n');
-  expect(git('log', '--format=%s').trim().split('\n')).toEqual(['cli: create career/digests/2026-10.md', 'cli: start the history']);
-});
-
-test('create: a file at the path stays byte for byte, and nothing is written', async () => {
-  mkdirSync(join(vault, 'career'));
-  writeFileSync(join(vault, 'career/x.md'), 'mine\n');
-  await expect(create(home, vault, 'career/x.md', 'new\n', { client: 'cli' })).rejects.toThrow(ConflictError);
-  expect(readFileSync(join(vault, 'career/x.md'), 'utf8')).toBe('mine\n');
+test('create: a note at the path with other text stays byte for byte, and nothing is written', async () => {
+  mkdirSync(join(vault, 'projects'));
+  writeFileSync(join(vault, 'projects/x.md'), 'mine\n');
+  await expect(create('projects/x.md', 'new\n')).rejects.toThrow(ConflictError);
+  expect(readFileSync(join(vault, 'projects/x.md'), 'utf8')).toBe('mine\n');
   expect(readdirSync(home)).toEqual([]);
 });
 
 test('create: a folder linked outside the vault is refused and nothing is written there', async () => {
   const outside = join(dir, 'outside');
   mkdirSync(outside);
-  symlinkSync(outside, join(vault, 'career'));
-  await expect(create(home, vault, 'career/x.md', 'new\n', { client: 'cli' })).rejects.toThrow('career/x.md lies outside the vault');
+  symlinkSync(outside, join(vault, 'projects'));
+  await expect(create('projects/x.md', 'new\n')).rejects.toThrow('projects/x.md lies outside the vault');
   expect(existsSync(join(outside, 'x.md'))).toBe(false);
 });
 
-test('create: a path an ignore rule matches gets no commit and stays unstaged', async () => {
-  repository({ '.gitignore': 'career/cases/*-prep.md\n' });
-  await create(home, vault, 'career/cases/2026-10-prep.md', '# Prep\n', { client: 'cli' });
-  expect(git('log', '--format=%s').trim()).toBe('start');
-  expect(git('ls-files', 'career').trim()).toBe('');
-});
-
 test('create dry run: no folder, file or commit', async () => {
-  await create(home, vault, 'career/digests/2026-10.md', '# October\n', { client: 'cli', dryRun: true });
-  expect(existsSync(join(vault, 'career'))).toBe(false);
+  await create('projects/digests/2026-10.md', '# October\n', true);
+  expect(existsSync(join(vault, 'projects'))).toBe(false);
   expect(readdirSync(home)).toEqual([]);
-});
-
-test('fill: an empty section takes the lines after its blank line; every other line stays', async () => {
-  const text = '# Goals\n\n## Review criteria\n\n## Audience\n\n- Maria\n';
-  writeFileSync(join(vault, 'goals.md'), text);
-  const { line } = await fill(home, read(vault, 'goals.md'), 'Review criteria', ['### Levels', 'Current: II'], { client: 'cli' });
-  expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('# Goals\n\n## Review criteria\n\n### Levels\nCurrent: II\n\n## Audience\n\n- Maria\n');
-  expect(line).toBe(5);
-});
-
-test('fill: a note without the heading gets it at its end', async () => {
-  writeFileSync(join(vault, 'goals.md'), '# Goals\n\n## Goals\n\n- Ship');
-  const { line } = await fill(home, read(vault, 'goals.md'), 'Review criteria', ['### Scale', '- Meets'], { client: 'cli' });
-  expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('# Goals\n\n## Goals\n\n- Ship\n\n## Review criteria\n\n### Scale\n- Meets\n');
-  expect(line).toBe(9);
-});
-
-test.each([
-  ['a line', '## Review criteria\n\nCurrent: I\n'],
-  ['a subsection', '## Review criteria\n\n### Scale\n\n## Audience\n'],
-  ['a second section of that heading', '## Review criteria\n\n## Audience\n\n## Review criteria\n- x\n'],
-])('fill: a section that holds %s is refused and the note stays', async (_, text) => {
-  writeFileSync(join(vault, 'goals.md'), text);
-  await expect(fill(home, read(vault, 'goals.md'), 'Review criteria', ['### Levels', 'Current: II'], { client: 'cli' }))
-    .rejects.toThrow(ConflictError);
-  expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe(text);
-  expect(readdirSync(home)).toEqual([]);
-});
-
-test.each([['## Other'], ['```'], ['---'], ['===']])('fill: the line %s, which would end or break the section, is refused', async (bad) => {
-  writeFileSync(join(vault, 'goals.md'), '## Review criteria\n');
-  await expect(fill(home, read(vault, 'goals.md'), 'Review criteria', ['### Levels', bad, 'Current: II'], { client: 'cli' }))
-    .rejects.toThrow('would end or break the section');
-});
-
-test('fill: refuses a heading with a lone surrogate', async () => {
-  const existing = '# Goals\n\n## Review\uFFFD\n\nExisting\n';
-  writeFileSync(join(vault, 'goals.md'), existing);
-  await expect(fill(home, read(vault, 'goals.md'), 'Review\ud800', ['### Levels', 'Current: II'], { client: 'cli' }))
-    .rejects.toThrow(/lone surrogate/);
-  expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe(existing);
-  expect(readdirSync(home)).toEqual([]);
-});
-
-test('derived: a path outside career/ and views/, or linked into inbox/, is a ShapeError', async () => {
-  mkdirSync(join(vault, 'inbox'));
-  symlinkSync(join(vault, 'inbox'), join(vault, 'career'));
-  for (const path of ['projects/x.md', 'career/x.md', 'x.md']) {
-    await expect(addDerived(home, vault, { path, body: 'x\n', derivedFrom: 'wins 2026-10' }, { client: 'cli' }))
-      .rejects.toThrow(ShapeError);
-  }
-  expect(existsSync(join(vault, 'inbox/x.md'))).toBe(false);
-});
-
-test('derived: a symbolic link at the path is a ConflictError and stays', async () => {
-  mkdirSync(join(vault, 'career'));
-  writeFileSync(join(dir, 'target.md'), 'secret\n');
-  symlinkSync(join(dir, 'target.md'), join(vault, 'career/x.md'));
-  await expect(addDerived(home, vault, { path: 'career/x.md', body: 'x\n', derivedFrom: 'wins 2026-10' }, { client: 'cli' }))
-    .rejects.toThrow(ConflictError);
-  expect(readFileSync(join(dir, 'target.md'), 'utf8')).toBe('secret\n');
 });

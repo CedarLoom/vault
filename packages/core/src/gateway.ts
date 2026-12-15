@@ -1,14 +1,12 @@
 // The write gateway: appends agent lines to a vault note under the vault lock, refuses a note that changed after the
-// caller read it, and gives each new line a block id. Every other line of the note stays byte for byte. It also creates
-// a note at a path no file holds (create), fills an empty section of a note (fill), ticks one task line in place
-// (tick), and supersedes one decision line in place and adds its successor (supersede). Each batch commits to the
-// vault's git repository, whose log is the record of the batches; an append emits one event per line, a tick or a
-// supersede one. A batch whose new text breaks a rule of the screen (screen.ts) writes nothing: its refusal gets a
-// `rule.blocked` event that names the rule, never the text or the note.
-// startRepository starts the vault's git repository under the vault lock. writeNotes writes several notes in one batch
-// and one commit: record lines, meetings, new notes, the views of kinds.ts and the Home.md entry of a new project.
-// moveFile moves one inbox file to the archive under the lock and with no commit, as raw material stays out of git;
-// commitMoves records a run's moves in one empty commit that names no file.
+// caller read it, and gives each new line a block id. Every other line of the note stays byte for byte. It also
+// supersedes one decision line in place and adds its successor (supersede). Each batch commits to the vault's git
+// repository, whose log is the record of the batches; an append emits one event per line, a supersede one. A batch
+// whose new text breaks a rule of the screen (screen.ts) writes nothing: its refusal gets a `rule.blocked` event that
+// names the rule, never the text or the note. startRepository starts the vault's git repository under the vault lock.
+// writeNotes writes several notes in one batch and one commit: record lines, meetings, new notes, the views of kinds.ts
+// and the Home.md entry of a new project. moveFile moves one inbox file to the archive under the lock and with no
+// commit, as raw material stays out of git; commitMoves records a run's moves in one empty commit that names no file.
 import { randomBytes, randomInt } from 'node:crypto';
 import {
   accessSync, type BigIntStats, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, linkSync,
@@ -19,11 +17,11 @@ import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { commit, first, prepare } from './git.ts';
-import { type Kind, kinds, type View, viewParts, views } from './kinds.ts';
+import { type Kind, kinds, type View, views } from './kinds.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { breaking, rules } from './screen.ts';
-import { addLines, fenced, homeEntry, levels, rowsOf, sectionRows, unheld } from './sections.ts';
+import { addLines, fenced, homeEntry, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
 
 // A new line without its block id: a list line with its `(source: ...)`, or for a meeting its `### HH:MM title` line.
@@ -34,17 +32,15 @@ export type Added = { id: string; line: number; text: string };
 // the screen refuses.
 export type VaultEvent =
   | { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string }
-  | { type: 'item.state_changed'; id: string; from: string; to: string; note: string; client: string; at: string }
   | { type: 'decision.superseded'; id: string; by: string; note: string; client: string; at: string }
   | { type: 'person.forgotten'; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
 // The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit and the events.
 // `dryRun` runs every check of the batch and returns its lines without writing anything.
 export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean };
-// The kinds of batch: lines added under their headings, a new note, an empty section filled, a task line ticked, a
-// decision line superseded by a new one, a view written, an inbox file moved, or a batch of several notes: a daily
-// plan.
-type Op = 'append' | 'create' | 'fill' | 'tick' | 'supersede' | 'view' | 'move' | 'forget' | Multi;
+// The kinds of batch: lines added under their headings, a decision line superseded by a new one, a view written, an
+// inbox file moved, a person forgotten, or a batch of several notes: a daily plan.
+type Op = 'append' | 'supersede' | 'view' | 'move' | 'forget' | Multi;
 type Multi = 'plan';
 const isMulti = (op: unknown): op is Multi => op === 'plan';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
@@ -389,16 +385,15 @@ function replace(file: string, path: string, text: string, read: Stat) {
   }
 }
 
-// The record of a batch, which its commit subject states: its client, op, and the ids of an append, a tick, a
-// supersede (the old line's, then the new one's) or a batch of several notes.
+// The record of a batch, which its commit subject states: its client, op, and the ids of an append, a supersede (the
+// old line's, then the new one's) or a batch of several notes.
 type Batch = { client: string } & (
-  | { op: 'append' | 'tick' | 'supersede' | Multi; ids: string[] }
-  | { op: 'create' | 'fill' | 'view' | 'move' | 'forget' }
+  | { op: 'append' | 'supersede' | Multi; ids: string[] }
+  | { op: 'view' | 'move' | 'forget' }
 );
 // The commit subject of a batch, `<client>: <op>` and what it did; the note's path follows it, but for a forget, whose
 // subject names no path. So `git log` of the vault is the record of the batches.
 const subject = (batch: Batch) => batch.op === 'append' ? `${batch.client}: append ${batch.ids.join(' ')} to ` :
-  batch.op === 'tick' ? `${batch.client}: tick ${batch.ids[0]} in ` :
   batch.op === 'supersede' ? `${batch.client}: supersede ${batch.ids[0]} by ${batch.ids[1]} in ` :
   isMulti(batch.op) && 'ids' in batch ? `${batch.client}: ${batch.op}${batch.ids.length > 0 ? ` ${batch.ids.join(' ')}` : ''} in ` :
   batch.op === 'forget' ? `${batch.client}: forget a person` :
@@ -462,7 +457,7 @@ function peopleFolder(root: string) {
 
 // The record of a batch of these steps by `client`, for its commit subject.
 function recordOf(op: Op, client: string, steps: Step[]): Batch {
-  if (op === 'create' || op === 'fill' || op === 'view' || op === 'move' || op === 'forget') return { client, op };
+  if (op === 'view' || op === 'move' || op === 'forget') return { client, op };
   return { client, op, ids: steps.flatMap((step) => step.added.map((entry) => entry.id)) };
 }
 
@@ -655,142 +650,10 @@ function putNew(folder: string, missing: string[], file: string, bytes: string, 
   }
 }
 
-// Creates the note `path` of the vault with `text`, where no file is: the folders of its path that do not exist are
-// made, each inside the vault, and the file appears by an exclusive create, so no file is ever replaced. Its mode is
-// 0600 when `private`, else 0644. A private note gets no commit: git stores its objects
-// readable by others whatever the file's mode. The screen reads its lines. The rest is the batch's (batch); a create
-// emits no event.
-export async function create(home: string, vault: string, path: string, text: string, options: Options & { private?: boolean }) {
-  checkClient(options.client);
-  locateNew(vault, path);
-  const mode = options.private ? 0o600 : 0o644;
-  await batch(home, vault, path, 'create', () => textLines(text), options, () => wellFormed(path, text), () => {
-    const { root, folder, missing, name } = locateNew(vault, path);
-    const file = join(folder, ...missing, name);
-    if (lstatSync(file, { throwIfNoEntry: false }) !== undefined) throw new ConflictError(`${path} exists`);
-    const put = () => putNew(folder, missing, file, text, mode, path);
-    return [{
-      path: relative(root, file).split(sep).join('/'), text, added: [], put,
-      ...(options.private && { keep: true as const }),
-    }];
-  }, () => []);
-}
-
-// A line a filled section may hold: no heading of level 1 or 2, which would end the section; no fence, which could
+// A line a section may hold: no heading of level 1 or 2, which would end the section; no fence, which could
 // run past it; no setext underline or thematic break, which would turn the line above into a heading or end a list.
-export const breaksSection = (line: string) =>
+const breaksSection = (line: string) =>
   /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line) || /^ {0,3}(`{3,}|~{3,})/.test(line) || /^ {0,3}([-=*_])(?:[ \t]*\1)*[ \t]*$/.test(line);
-
-// The note's text with the lines under its level-2 heading `## <heading>`, after the heading's first blank line, or with
-// the heading and the lines at its end when it has no such heading; and the 1-based line number of the first line.
-// Throws ConflictError when a section of that heading holds a line that is not blank or a subsection.
-function filled(text: string, path: string, heading: string, block: string[]) {
-  const lines: string[] = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-  const eol = /\r?\n/.exec(text)?.[0] ?? '\n';
-  const note = parse(text);
-  if (note.front && 'error' in note.front) throw new Error(`${path}: its front matter is broken: ${note.front.error}`);
-  let at = (note.front?.lines.length ?? 0) + note.lines.length;
-  const sections = note.sections.map((section) => {
-    const start = at;
-    at += 1 + section.lines.length;
-    return { ...section, start };
-  });
-  const own = sections.flatMap((section, i) => (section.level === 2 && section.title === heading ? [i] : []));
-  if (own.some((i) => sections[i].lines.some((line) => !blank(line)) || (sections[i + 1]?.level ?? 0) > 2)) {
-    throw new ConflictError(`${path}: ## ${heading} already holds lines`);
-  }
-  let pos;
-  let chunk;
-  const body = block.map((line) => line + eol);
-  if (own.length === 0) {
-    pos = lines.length;
-    chunk = [...(pos > 0 && !blank(lines[pos - 1]) ? [eol] : []), `## ${heading}${eol}`, eol, ...body];
-  } else {
-    const section = sections[own[0]];
-    pos = section.start + 1;
-    // After the heading's first blank line, or a blank line of its own.
-    const gap = section.lines.length > 0 ? (pos++, []) : [eol];
-    chunk = [...gap, ...body, ...(pos < lines.length && !blank(lines[pos]) ? [eol] : [])];
-  }
-  // A code block that never closes runs past every heading, so a line after the last heading would be code.
-  if (note.fence && sections.every((section) => section.start < pos)) {
-    throw new Error(`${path} ends inside a code block that never closes: close it first`);
-  }
-  // A last line without a line ending gets one before a line follows it.
-  if (pos === lines.length && pos > 0 && !lines[pos - 1].endsWith('\n')) lines[pos - 1] += eol;
-  const first = pos + chunk.indexOf(body[0]) + 1;
-  return { text: [...lines.slice(0, pos), ...chunk, ...lines.slice(pos)].join(''), line: first };
-}
-
-// Fills the empty section `## <heading>` of the snapshot's note with the lines, which may hold headings of level 3 to 6
-// and blank lines, and returns the line number of the first. A note without the heading gets it at its end. Every other
-// line of the note stays byte for byte. Throws ConflictError, and writes nothing, when the section holds a line. The
-// rest is the batch's (batch); a fill emits no event. The screen reads the lines.
-export async function fill(home: string, snapshot: Snapshot, heading: string, block: string[], options: Options) {
-  checkClient(options.client);
-  const note = snapshot.path;
-  const file = locate(snapshot.vault, note);
-  let line = 0;
-  await batch(home, snapshot.vault, note, 'fill', () => block, options, () => {
-    if (!/^[^\s#](?:[^\r\n#]*[^\s#])?$/u.test(heading)) throw new Error(`not a heading: ${JSON.stringify(heading)}`);
-    wellFormed(`the heading of ${note}`, heading);
-    if (block.length === 0 || blank(block[0]) || blank(block.at(-1)!)) {
-      throw new Error('a filled section starts and ends with a line that is not blank');
-    }
-    for (const text of block) {
-      if (/[\r\n]/.test(text)) throw new Error(`a line of ## ${heading} holds a line break: ${JSON.stringify(text)}`);
-      wellFormed(`a line of ## ${heading}`, text);
-      if (breaksSection(text)) throw new Error(`a line of ## ${heading} would end or break the section: ${text}`);
-    }
-  }, (write) => {
-    const now = current(file, snapshot, write);
-    const result = filled(now.text, note, heading, block);
-    line = result.line;
-    const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
-    return [{ path, text: result.text, added: [], put: () => replace(file, note, result.text, now.stat) }];
-  }, () => []);
-  return { line };
-}
-
-// A tick of one line: its block id, 1-based line number and text before and after, each with its line ending, and its
-// state before (`open` or `doing`). `check` throws for a tick that is no longer the one computed before the lock.
-export type Tick = {
-  id: string; line: number; before: string; after: string; from: string; check: () => void;
-};
-
-// Replaces the line `line` of the snapshot's note, which must be `before` and hold ` ^<id>`, by `after`: every other
-// byte of the note stays. Under the lock, `check` runs before git's checks, so what is written is what was checked. One
-// `item.state_changed` event from `from` to `done` follows the batch. The screen reads the line after the tick. The
-// rest is the batch's (batch); a dry run runs `check` and writes nothing.
-export async function tick(home: string, snapshot: Snapshot, change: Tick, options: Options) {
-  checkClient(options.client);
-  const note = snapshot.path;
-  const file = locate(snapshot.vault, note);
-  const { id, line, before, after, from, check } = change;
-  const text = after.replace(/\r?\n$/, '');
-  const [added] = await batch(home, snapshot.vault, note, 'tick',
-    () => [text],
-    options,
-    () => {
-      if (!/^t[0-9a-z]{6}$/.test(id)) throw new Error(`a tick takes a task's block id, such as t1a2b3c: ${id}`);
-      if (!before.endsWith(` ^${id}${before.slice(before.trimEnd().length)}`) || /[\r\n]/.test(text) || !text.isWellFormed()) {
-        throw new Error(`a tick changes one line that holds ^${id}`);
-      }
-    },
-    (write) => {
-      const now = current(file, snapshot, write);
-      const lines: string[] = now.text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-      if (lines[line - 1] !== before) throw new ConflictError(`${note}:${line} is not the line to tick; read it again`);
-      check();
-      const changed = [...lines.slice(0, line - 1), after, ...lines.slice(line)].join('');
-      const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
-      return [{
-        path, text: changed, added: [{ id, line, text }], put: () => replace(file, note, changed, now.stat),
-      }];
-    },
-    (_, at) => [{ type: 'item.state_changed', id, from, to: 'done', note, client: options.client, at }]);
-  return added;
-}
 
 // A supersede of one decision line: its block id, 1-based line number and text before and after, each with its line
 // ending; and the new decision line. `check` throws for a supersede that is no longer the one computed before the lock.
@@ -866,8 +729,7 @@ export async function forget(home: string, vault: string, snapshot: Snapshot, op
 // - meeting: a `### HH:MM title` meeting of a daily note with a new block id, unless the note has it, and its outcome
 //   lines under it, each with its source and without an id; a line the meeting holds is skipped.
 // - create: a new note of the text; a note that starts with the text stays as it is, one with other text is refused.
-// - view: lines of a view of kinds.ts (`views`), without block ids (viewText), under its `### <under>` subsection when
-//   given, one of `viewParts`. `screen`, when given, names the lines of
+// - view: lines of a view of kinds.ts (`views`), without block ids (viewText). `screen`, when given, names the lines of
 //   the view the screen reads, such as the daily review's lines from the plan, and leaves out those it copies from
 //   notes the screen passed or names from rules.md; each must be one of its lines.
 // - home: the Tasks embed of a project in Home.md (sections.ts); a missing Home.md stays missing, and one that cannot
@@ -876,7 +738,7 @@ export type NoteWrite = { note: string; fresh?: string } & (
   | { kind: 'append'; additions: Addition[] }
   | { kind: 'meeting'; heading: string; lines: string[] }
   | { kind: 'create'; text: string }
-  | { kind: 'view'; view: View; lines: string[]; screen?: string[]; under?: string }
+  | { kind: 'view'; view: View; lines: string[]; screen?: string[] }
   | { kind: 'home'; project: string }
 );
 // The guard of a batch: `check`, under the lock, throws for a change that is no longer the one computed before it.
@@ -892,41 +754,13 @@ const viewLines: Record<View, RegExp> = {
   Health: /^(- .*|<!-- health \{.*\} -->)$/,
   'Weekly status': viewLine,
   'Working with': viewLine,
-  // A line of text, never a heading; no code fence and no comment anywhere in it, which would hide the lines after it,
-  // and no block id, which only the core gives.
-  'Review criteria': /^(?! {0,3}#)(?!\s*(?:`{3,}|~{3,}))(?!.*(?:<!--|%%))(?=.*\S)(?!.* \^[A-Za-z0-9-]+\s*$).*$/,
 };
-
-// Whether sections.ts finds the note's headings where note.ts and a Markdown reader do: the same heading rows, the
-// view's own heading written as `## <view>`, and no setext heading (a `===` or `---` row under a paragraph row below
-// the front matter), which neither parser reads as one.
-function plainHeadings(text: string, view: View) {
-  const note = parse(text);
-  const rows = rowsOf(text.replace(/^\uFEFF/, ''));
-  const level = levels(rows);
-  const front = note.front?.lines.length ?? 0;
-  const setext = rows.some((r, k) => k > front && level[k] === 0 && /^ {0,3}(=+|-+)[ \t]*$/.test(r) && level[k - 1] === 0 && rows[k - 1].trim() !== '');
-  const heading = (row: string) => row.replace(/^\uFEFF/, '').replace(/\r?\n$|\r$/, '');
-  const ours = rows.filter((_, k) => level[k]).map(heading).join('\n');
-  const odd = note.sections.some((s) => s.level === 2 && s.title === view && heading(s.heading).trimEnd() !== `## ${view}`);
-  return !setext && !odd && ours === note.sections.map((s) => heading(s.heading)).join('\n');
-}
 
 // The note's text with the view's lines. The review goes at the note's end, after a blank line, as `## Review` with its
 // block; the Health lines under `### Health` of the first `## Review`; the weekly status and `Working with` lines under
 // their heading, once each, the weekly status within WEEKLY_MAX lines unless the user grew it, and "- None" only to
-// start it. The review criteria go under their heading, or its `### <under>`, each line once, as written. A note whose
-// headings sections.ts reads otherwise than the user sees them is refused.
-function viewText(note: string, text: string, view: View, lines: string[], under?: string) {
-  if (view === 'Review criteria') {
-    if (!plainHeadings(text, view)) {
-      throw new Error(`${note} has a heading that is indented, empty, underlined, closed with # or inside an indented code fence: write each heading as # at the line's start, and ## ${view} as just that, and run again`);
-    }
-    // A byte order mark would hide a heading on the first row from sections.ts: it stays in front of the result.
-    const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
-    const same = (row: string, line: string) => row.trimEnd() === line.trimEnd();
-    return bom + addLines(note, text.slice(bom.length), [`## ${view}`, ...(under === undefined ? [] : [`### ${under}`])], unheld([], lines, same), same);
-  }
+// start it.
+function viewText(note: string, text: string, view: View, lines: string[]) {
   if (view === 'Review') {
     if (fenced(rowsOf(text))) throw new Error(`${note} ends inside a code fence that never closes; close it and run again`);
     return `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}\n## Review\n\n${lines.join('\n')}\n`;
@@ -984,13 +818,9 @@ function checkWrite(write: NoteWrite) {
     case 'view': {
       if (!Object.hasOwn(views, write.view)) throw new Error(`no view under the heading ${write.view}`);
       const target = views[write.view];
-      const where = target === 'daily' ? daily !== null && isDate(daily[1]) :
-        target === 'people' ? /^people\/(?:[^/]+\/)?[^/]+\.md$/.test(note) : note === target;
+      const where = target === 'daily' ? daily !== null && isDate(daily[1]) : /^people\/(?:[^/]+\/)?[^/]+\.md$/.test(note);
       if (!where) {
-        throw new Error(`the view ${write.view} goes into ${target === 'daily' ? 'a daily note, daily/<YYYY-MM-DD>.md' : target === 'people' ? 'a people note' : target}: ${note}`);
-      }
-      if (write.under !== undefined && !viewParts[write.view]?.includes(write.under)) {
-        throw new Error(`the view ${write.view} has no subsection ${JSON.stringify(write.under)}`);
+        throw new Error(`the view ${write.view} goes into ${target === 'daily' ? 'a daily note, daily/<YYYY-MM-DD>.md' : 'a people note'}: ${note}`);
       }
       for (const line of write.lines) {
         if (/[\r\n]/.test(line) || !line.isWellFormed() || breaksSection(line) || !viewLines[write.view].test(line)) {
@@ -1102,7 +932,7 @@ export async function writeNotes(
           }
           text = addLines(note, text, ['## Meetings', entry.heading], entry.lines);
         } else if (entry.kind === 'view') {
-          text = viewText(note, text, entry.view, entry.lines, entry.under);
+          text = viewText(note, text, entry.view, entry.lines);
         } else {
           try {
             text = homeEntry(text, entry.project);

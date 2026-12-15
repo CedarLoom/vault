@@ -1,39 +1,27 @@
-// The record operations of the write gateway: each writes one line in its kind's shape of docs/architecture/data-model.md
-// §2 under its heading, through append, and skips a line whose twin the note holds. A derived note and the review
-// criteria of goals.md go through create and fill; a task is ticked through tick, and a decision superseded through
-// supersede, each after its preview and checked again under the vault lock.
-import { existsSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { Achievement, Commitment, Decision, Goals, IsoDate, Log, Meeting, Task } from '@second-brain/schema';
+// The record operations of the write gateway: an achievement is one line in its shape of docs/architecture/data-model.md
+// §2 under its heading, through append, skipped when the note holds its twin. A decision is superseded through
+// supersede, after its preview and checked again under the vault lock.
+import { realpathSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
+import { Achievement, Decision, IsoDate } from '@second-brain/schema';
 import {
-  type Added, append, breaksSection, ConflictError, create, fill, type Options, outsideVault, read,
-  type Snapshot, supersede, tick, writeNotes,
+  type Added, append, ConflictError, type Options, outsideVault, read, type Snapshot, supersede,
 } from './gateway.ts';
-import { type Kind, kinds, type View, viewParts, views } from './kinds.ts';
+import { type Kind, kinds } from './kinds.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
 import { type Item, normalized, records } from './records.ts';
 import { rules, screen } from './screen.ts';
 
-// A new task. Each value is one line; a date is YYYY-MM-DD; `reopens` is the block id of the closed task, without caret.
-export type TaskInput = { text: string; source: string; due?: string; created?: string; ref?: string; reopens?: string };
-// A new commitment: what the user owes someone (`owe`) or waits for from someone (`wait`), at least one of them.
-export type CommitmentInput = {
-  text: string; source: string; owe?: string; wait?: string; due?: string; project?: string;
-};
 // A new decision, accepted on `date`.
 export type DecisionInput = { date: string; text: string; source: string; ref?: string };
-// A new log event that happened on `date`.
-export type LogInput = { date: string; text: string; source: string; project?: string };
 // A new win of `date`: one `[seen:: …]` per person who saw it, one `[criterion:: …]` per review criterion it evidences;
 // `goal` is a goal id of goals.md, without caret.
 export type AchievementInput = {
   date: string; text: string; source: string; kind: string; effect?: string; part?: string; seen?: string[];
   criteria?: string[]; goal?: string; project?: string;
 };
-// A new meeting of the daily note's date: its `HH:MM` time and its title.
-export type MeetingInput = { time: string; title: string };
 // The line as written, or for a skipped line its twin: the twin's block id when it has one, its line and text; or for a
 // dry run (Options) the line it would write, without its block id, and its line number.
 export type Result = (Added & { note: string; skipped?: undefined; dryRun?: undefined }) |
@@ -46,25 +34,18 @@ export class ShapeError extends Error {
   name = 'ShapeError';
 }
 
-type ListKind = Exclude<Kind, 'claim' | 'meeting'>;
 type Fields = [string, string | string[] | undefined][];
 
-const schemas = {
-  task: Task, commitment: Commitment, decision: Decision, log: Log, achievement: Achievement,
-  // The heading alone: the source of a meeting stands on its outcome lines.
-  meeting: Meeting.omit({ source: true }),
-} as const;
-// The states of a line that is not closed, and the kinds whose twin counts only while it is not closed.
-const open = new Set(['open', 'doing']);
-const closable = new Set<Kind>(['task', 'commitment']);
+// The kinds the operations write or edit, by their schemas.
+const schemas = { decision: Decision, achievement: Achievement } as const;
+type ListKind = keyof typeof schemas;
 // The fields that hold a block id or goal id, which the line writes with its caret and reads back without.
-const blockRefs = new Set(['reopens', 'supersedes', 'goal']);
-const dailyNote = /^daily\/(\d{4}-\d{2}-\d{2})\.md$/;
+const blockRefs = new Set(['supersedes', 'goal']);
 const article = (kind: Kind) => `${kind === 'achievement' ? 'an' : 'a'} ${kind}`;
 
 // Throws when the record as read back breaks its kind's schema. The error names the part that fails and can quote the
 // name of a field the text holds, so it comes after the screen.
-function check(kind: ListKind | 'meeting', record: unknown) {
+function check(kind: ListKind, record: unknown) {
   const checked = schemas[kind].safeParse(record);
   if (checked.error) {
     const issues = checked.error.issues.map((issue) => [...issue.path.map(String), issue.message].join(': '));
@@ -83,13 +64,12 @@ function unchanged(kind: Kind, lost: string[]) {
 // for the line's twin.
 type Draft = { line: string; verify: () => (item: Item) => boolean };
 
-// The line of a list record, `- [ ] ` before a task or commitment and its date before a dated record, with its fields in
-// the order given and one field per value of a list. Its twin is a line of its kind with the same normalized text
-// (data-model.md §4), for a task or commitment only while it is open.
-function shape(kind: ListKind, date: string | undefined, text: string, source: string, fields: Fields): Draft {
+// The line of a dated record, an achievement or decision, with its fields in the order given and one field per value of
+// a list. Its twin is a line of its kind with the same normalized text (data-model.md §4).
+function shape(kind: 'achievement' | 'decision', date: string, text: string, source: string, fields: Fields): Draft {
   const given = fields.flatMap(([key, value]) => (value === undefined ? [] : [value].flat().map((one) => [key, one])));
   const body = `${text}${given.map(([key, value]) => ` [${key}:: ${blockRefs.has(key) ? '^' : ''}${value}]`).join('')}`;
-  const line = `- ${date === undefined ? '[ ]' : date} ${body} (source: ${source})`;
+  const line = `- ${date} ${body} (source: ${source})`;
   const read = (text: string) => records(parse(`## ${kinds[kind].heading}\n${text}\n`), 'note.md');
   const verify = () => {
     const items = read(line);
@@ -102,8 +82,7 @@ function shape(kind: ListKind, date: string | undefined, text: string, source: s
       ...(JSON.stringify(readBack) === JSON.stringify(given) ? [] : ['fields']),
     ]);
     const same = items[0]?.parts && normalized(items[0].parts);
-    return (item: Item) => item.kind === kind && (!closable.has(kind) || open.has(item.record.state ?? '')) &&
-      same !== undefined && item.parts !== undefined && normalized(item.parts) === same;
+    return (item: Item) => item.kind === kind && same !== undefined && item.parts !== undefined && normalized(item.parts) === same;
   };
   return { line, verify };
 }
@@ -144,34 +123,7 @@ async function add(home: string, snapshot: Snapshot, kind: Kind, { line, verify 
   return options.dryRun ? { note, dryRun: true, line: added.line, text } : { note, ...added };
 }
 
-// `task add`: `- [ ] <text> [due:: …] [created:: …] [ref:: …] [reopens:: ^…] (source: …) ^t…` under `## Tasks`.
-export async function addTask(home: string, snapshot: Snapshot, input: TaskInput, options: Options) {
-  const { text, source, due, created, ref, reopens } = input;
-  const fields: Fields = [['due', due], ['created', created], ['ref', ref], ['reopens', reopens]];
-  return add(home, snapshot, 'task', shape('task', undefined, text, source, fields), options);
-}
-
-// `commitment add`: `- [ ] <text> [owe:: …] [wait:: …] [due:: …] [project:: …] (source: …) ^c…` under `## Commitments`.
-export async function addCommitment(home: string, snapshot: Snapshot, input: CommitmentInput, options: Options) {
-  const { text, source, owe, wait, due, project } = input;
-  const fields: Fields = [['owe', owe], ['wait', wait], ['due', due], ['project', project]];
-  return add(home, snapshot, 'commitment', shape('commitment', undefined, text, source, fields), options);
-}
-
-// `decision add`: `- <date> <text> [status:: accepted] [ref:: …] (source: …) ^d…` under `## Decisions`.
-export async function addDecision(home: string, snapshot: Snapshot, input: DecisionInput, options: Options) {
-  const { date, text, source, ref } = input;
-  const fields: Fields = [['status', 'accepted'], ['ref', ref]];
-  return add(home, snapshot, 'decision', shape('decision', date, text, source, fields), options);
-}
-
-// `log add`: `- <date> <text> [project:: …] (source: …) ^l…` under `## Log`.
-export async function addLog(home: string, snapshot: Snapshot, input: LogInput, options: Options) {
-  const { date, text, source, project } = input;
-  return add(home, snapshot, 'log', shape('log', date, text, source, [['project', project]]), options);
-}
-
-// `achievement add`: `- <date> <text> [type:: win] [kind:: …] [effect:: …] [part:: …] [seen:: …] [criterion:: …]
+// `add achievement`: `- <date> <text> [type:: win] [kind:: …] [effect:: …] [part:: …] [seen:: …] [criterion:: …]
 // [goal:: ^…] [project:: …] (source: …) ^a…` under `## Wins`.
 export async function addAchievement(home: string, snapshot: Snapshot, input: AchievementInput, options: Options) {
   const { date, text, source, kind, effect, part, seen, criteria, goal, project } = input;
@@ -182,126 +134,8 @@ export async function addAchievement(home: string, snapshot: Snapshot, input: Ac
   return add(home, snapshot, 'achievement', shape('achievement', date, text, source, fields), options);
 }
 
-// `meeting add`: `### <time> <title> ^m…` after the meetings under `## Meetings` of a daily note, daily/<date>.md, whose
-// date the meeting takes. Its twin is a meeting there of the same time and title.
-export async function addMeeting(home: string, snapshot: Snapshot, input: MeetingInput, options: Options) {
-  const { time, title } = input;
-  const date = dailyNote.exec(snapshot.path)?.[1];
-  if (date === undefined) throw new ShapeError(`a meeting goes into a daily note, daily/<YYYY-MM-DD>.md: ${snapshot.path}`);
-  const line = `### ${time} ${title}`;
-  const read = (text: string) => records(parse(`## ${kinds.meeting.heading}\n${text}\n`), snapshot.path);
-  const verify = () => {
-    const items = read(line);
-    if (items.length === 1) check('meeting', items[0].record);
-    const back = items.length === 1 ? items[0].record : undefined;
-    unchanged('meeting', [
-      ...(back?.time === time ? [] : ['time']), ...(back?.title === title && back.id === undefined ? [] : ['title']),
-    ]);
-    // The gateway takes no heading that ends in `#`, which a closing run of `#` would drop.
-    if (title.endsWith('#')) throw new ShapeError('a meeting title must not end in #');
-    return (item: Item) => item.kind === 'meeting' && back !== undefined && item.record.time === back.time &&
-      item.record.title === back.title;
-  };
-  return add(home, snapshot, 'meeting', { line, verify }, options);
-}
-
-// A derived note (data-model.md §1): a document rendered from records, never truth, at `path` under career/ or views/.
-// `derivedFrom` names what it was rendered from; `private` gives it mode 0600.
-export type DerivedInput = { path: string; body: string; derivedFrom: string; private?: boolean };
-
-// The top folder of the vault that a note path lands in by the real folders, or undefined when it lands outside the
-// vault: a symbolic link to career/ that points into inbox/ lands in inbox/.
-function landsIn(vault: string, path: string) {
-  const root = realpathSync(vault);
-  let dir = dirname(path);
-  while (dir !== '.' && !existsSync(join(root, dir))) dir = dirname(dir);
-  const rel = relative(root, realpathSync(join(root, dir)));
-  if (rel.startsWith('..') || isAbsolute(rel)) return undefined;
-  return rel === '' ? path.split('/')[0] : rel.split(sep)[0];
-}
-
-// `derived add`: a new note `---\nderived_from: <derivedFrom>\n---\n<body>` (create). A note there with the bytes of that
-// text is skipped; any other file there is a ConflictError and stays as it is.
-export async function addDerived(home: string, vault: string, input: DerivedInput, options: Options) {
-  const { path, body, derivedFrom } = input;
-  const top = /^[^/]+\/./.test(path) ? landsIn(vault, path) : undefined;
-  if (top !== 'career' && top !== 'views') throw new ShapeError(`a derived note goes into career/ or views/: ${path}`);
-  if (!/^[A-Za-z0-9](?:[A-Za-z0-9 ._/-]*[A-Za-z0-9])?$/.test(derivedFrom)) {
-    throw new ShapeError(`derived_from is a name of letters, digits, blanks and . _ / -: ${JSON.stringify(derivedFrom)}`);
-  }
-  if (/^﻿?---/.test(body)) throw new ShapeError(`${path}: its text starts with front matter of its own`);
-  const text = `---\nderived_from: ${derivedFrom}\n---\n${body}`;
-  let existing;
-  try {
-    existing = read(vault, path).text;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw new ConflictError(`${path} exists and is no note to compare: ${(error as Error).message}`);
-    }
-  }
-  if (existing !== undefined) {
-    if (existing === text) return { note: path, skipped: 'duplicate' as const };
-    throw new ConflictError(`${path} exists with other text`);
-  }
-  await create(home, vault, path, text, { ...options, private: input.private });
-  return { note: path, ...(options.dryRun && { dryRun: true as const }) };
-}
-
-export type ReviewCriteria = Goals['reviewCriteria'];
-// An item of the review criteria and where it stands: written by this call, held by goals.md with the same text, in
-// conflict with the goals.md line of the same key, or absent from review criteria goals.md already holds. `line` is
-// its line in goals.md: where it was written or the line it compares with.
-export type CriteriaItem = { label: string; state: 'written' | 'same' | 'conflict' | 'absent'; line?: number };
-
-// Renders the review criteria as the subsections of `## Review criteria` (`viewParts` in kinds.ts): each item with
-// its subsection, its key within it and its lines. An empty subsection is left out.
-function criteriaItems(criteria: ReviewCriteria) {
-  const { levels, scale, reviewDates, criteria: list, sources } = criteria;
-  const items: { sub: string; key: string; label: string; lines: string[] }[] = [];
-  if (levels.current !== undefined) items.push({ sub: 'Levels', key: 'current', label: 'level Current', lines: [`Current: ${levels.current}`] });
-  if (levels.target !== undefined) items.push({ sub: 'Levels', key: 'target', label: 'level Target', lines: [`Target: ${levels.target}`] });
-  if (scale.length > 0) items.push({ sub: 'Scale', key: 'scale', label: 'scale', lines: scale.map((step) => `- ${step}`) });
-  for (const { date, text } of reviewDates) {
-    items.push({ sub: 'Review dates', key: date, label: `review date ${date}`, lines: [text === undefined ? date : `- ${date}: ${text}`] });
-  }
-  for (const { name, current, target, source } of list) {
-    if (breaksSection(name)) throw new ShapeError(`the criterion name ${name} would end or break the section`);
-    const at = (level: string | undefined, which: string, expectation: string | undefined) => {
-      if (expectation === undefined) return [];
-      if (level === undefined) throw new ShapeError(`the criterion ${name} has a ${which} expectation, but Levels has no ${which} level`);
-      return [`at ${level}: ${expectation}`];
-    };
-    const parts = [...at(levels.current, 'Current', current), ...at(levels.target, 'Target', target)];
-    const line = `- ${name}${parts.length > 0 ? `: ${parts.join('; ')}` : ''}${source === undefined ? '' : ` (source: ${source})`}`;
-    items.push({ sub: 'Criteria', key: name.toLowerCase(), label: `criterion ${name}`, lines: [line] });
-  }
-  for (const source of sources) {
-    const name = sourceName(source);
-    items.push({ sub: 'Sources', key: name.toLowerCase(), label: `source ${name}`, lines: [`- ${source}`] });
-  }
-  for (const line of items.flatMap((item) => item.lines)) {
-    if (breaksSection(line)) throw new ShapeError(`the line ${line} would end or break ## Review criteria`);
-  }
-  return items;
-}
-
-// A criterion's name on its line: up to its first colon or its source. A source's name: up to its first colon, else the
-// source without the read date the import adds.
+// A criterion's name on its line: up to its first colon or its source.
 const criterionName = (text: string) => /^(.+?)(?::|\s+\(source:|$)/.exec(text)![1].trim();
-const sourceName = (text: string) => (/^([^:]+):/.exec(text)?.[1] ?? text.replace(/, read \d{4}-\d\d-\d\d$/, '')).trim();
-
-// The key of a line under a subsection of `## Review criteria`, as criteriaItems gives it, or undefined.
-function lineKey(sub: string, line: string) {
-  if (sub === 'Levels') return /^(current|target)\s*:/i.exec(line)?.[1].toLowerCase();
-  if (sub === 'Scale') return 'scale';
-  if (sub === 'Review dates') return /^(?:[-*] )?(\d{4}-\d\d-\d\d)\b/.exec(line)?.[1];
-  const item = /^[-*] (.+)$/.exec(line)?.[1];
-  if (item !== undefined && sub === 'Criteria') return criterionName(item).toLowerCase();
-  if (item !== undefined && sub === 'Sources') return sourceName(item).toLowerCase();
-  return undefined;
-}
-// The steps of a scale as `Below, Meets` or as one `- Below` line per step.
-const steps = (lines: string[]) => lines.flatMap((line) => line.replace(/^[-*] /, '').split(',')).map((s) => s.trim()).filter(Boolean);
 
 // The lines of the first `## Review criteria` section of goals.md and its subsections, with their line numbers: the
 // lines that are not blank, by subsection title ('' before the first).
@@ -310,7 +144,6 @@ function heldCriteria(text: string) {
   let at = (note.front?.lines.length ?? 0) + note.lines.length;
   const held = new Map<string, { line: number; text: string }[]>();
   let inside = false;
-  let any = false;
   for (const section of note.sections) {
     const start = at;
     at += 1 + section.lines.length;
@@ -319,7 +152,6 @@ function heldCriteria(text: string) {
       inside = section.level === 2 && section.title === 'Review criteria';
       if (!inside) continue;
     } else if (!inside) continue;
-    else any = true;
     const sub = section.level === 2 ? '' : section.title;
     const lines = held.get(sub) ?? [];
     section.lines.forEach((line, i) => {
@@ -327,55 +159,16 @@ function heldCriteria(text: string) {
     });
     held.set(sub, lines);
   }
-  return { held, filled: any || [...held.values()].some((lines) => lines.length > 0) };
+  return held;
 }
 
 // The criteria of goals.md: the name and 1-based line of each list line under `### Criteria` of its first
 // `## Review criteria`, the value a `[criterion:: …]` takes.
 export const criteriaNames = (text: string) =>
-  (heldCriteria(text).held.get('Criteria') ?? []).flatMap(({ line, text: held }) => {
+  (heldCriteria(text).get('Criteria') ?? []).flatMap(({ line, text: held }) => {
     const item = /^[-*] (.+)$/.exec(held)?.[1];
     return item === undefined ? [] : [{ name: criterionName(item), line }];
   });
-
-// `criteria set`: the review criteria into `## Review criteria` of goals.md, with the subsections `### Levels`,
-// `### Scale`, `### Review dates`, `### Criteria` and `### Sources`, through fill. When the section already holds lines,
-// it writes nothing and returns each item as the section holds it: the same, in conflict or absent, by its key and
-// lines. Criteria are never merged into criteria goals.md holds.
-export async function setReviewCriteria(home: string, snapshot: Snapshot, criteria: ReviewCriteria, options: Options) {
-  if (snapshot.path !== 'goals.md') throw new ShapeError(`review criteria go into goals.md: ${snapshot.path}`);
-  const checked = Goals.shape.reviewCriteria.safeParse(criteria);
-  if (checked.error) {
-    throw new ShapeError(`review criteria ${checked.error.issues.map((issue) => [...issue.path.map(String), issue.message].join(': ')).join('; ')}`);
-  }
-  const items = criteriaItems(checked.data);
-  if (items.length === 0) return { note: snapshot.path, items: [] as CriteriaItem[] };
-  const { held, filled } = heldCriteria(snapshot.text);
-  if (filled) {
-    return {
-      note: snapshot.path,
-      items: items.map(({ sub, key, label, lines }): CriteriaItem => {
-        const own = (held.get(sub) ?? []).filter((line) => lineKey(sub, line.text) === key);
-        if (own.length === 0) return { label, state: 'absent' };
-        const same = sub === 'Scale' ? JSON.stringify(steps(own.map((line) => line.text))) === JSON.stringify(steps(lines)) :
-          own.length === 1 && own[0].text === lines[0];
-        return { label, state: same ? 'same' : 'conflict', line: own[0].line };
-      }),
-    };
-  }
-  const block: string[] = [];
-  const at = new Map<(typeof items)[number], number>();
-  for (const item of items) {
-    if (block.length === 0 || items[items.indexOf(item) - 1].sub !== item.sub) block.push(...(block.length > 0 ? [''] : []), `### ${item.sub}`);
-    at.set(item, block.length);
-    block.push(...item.lines);
-  }
-  const { line } = await fill(home, snapshot, 'Review criteria', block, options);
-  return {
-    note: snapshot.path, ...(options.dryRun && { dryRun: true as const }),
-    items: items.map((item): CriteriaItem => ({ label: item.label, state: 'written', line: line + at.get(item)! })),
-  };
-}
 
 // A line record found by its block id: the note as read, the record and the line as the note holds it.
 export type Found = { snapshot: Snapshot; item: Item; text: string };
@@ -403,17 +196,11 @@ export function findItem(vault: string, id: string) {
   return { found, skipped };
 }
 
-// The tick of the task line `^<id>` on `date`, by the checks of a tick: the one line of the vault's notes that holds
-// the id, which no unreadable note may hide, is an open or doing task under `## Tasks` of a note outside inbox/ and
-// archive/ that the agent wrote, with its `(source: ...)`, and without a completion or cancelled date. The line after
-// it has `x` in its checkbox and ` [completion:: <date>]` right before its source; no other byte changes. Throws
-// ShapeError, as nothing may be ticked. `change` joins the note path, line number and the line before and after by NUL,
-// so the tick computed under the lock can be compared with the one computed before it.
 // The one line of the vault's notes that holds `^<id>`, for an in-place edit `op` of a line of `kind`, which no
 // unreadable note may hide: a top-level line of that kind, ending with the id, in a note outside inbox/ and archive/,
 // that the agent wrote, with its `(source: ...)`. Throws ShapeError for any other. Its snapshot, record, line with its
 // line ending, parsed parts, `<note>:<line>` and the vault's real path.
-function editable(vault: string, id: string, op: string, kind: 'task' | 'decision') {
+function editable(vault: string, id: string, op: string, kind: 'decision') {
   const prefix = kinds[kind].prefix;
   if (!new RegExp(`^${prefix}[0-9a-z]{6}$`).test(id)) {
     throw new ShapeError(`a ${op} takes the block id of ${article(kind)} the core wrote, such as ${prefix}1a2b3c: ${id}`);
@@ -439,71 +226,8 @@ function editable(vault: string, id: string, op: string, kind: 'task' | 'decisio
   return { snapshot, item, before, parts, where, root };
 }
 
-function tickOf(vault: string, id: string, date: string) {
-  const { snapshot, item, before, parts, where } = editable(vault, id, 'tick', 'task');
-  if (!IsoDate.safeParse(date).success) throw new ShapeError(`a tick's date is a date YYYY-MM-DD: ${date}`);
-  const from = item.record.state;
-  if (from !== 'open' && from !== 'doing') throw new ShapeError(`${where} is no open task: ${from ?? 'no checkbox'}`);
-  if (parts.fields.completion !== undefined || parts.fields.cancelled !== undefined) {
-    throw new ShapeError(`${where} already holds a completion or cancelled date`);
-  }
-  const after = serializeLine({ ...parts, checkbox: 'x', text: `${parts.text} [completion:: ${date}]` });
-  const back = parseLine(after);
-  if (back === undefined || back.source !== parts.source || back.id !== id || JSON.stringify(back.fields.completion) !== JSON.stringify([date])) {
-    throw new ShapeError(`${where} would not read back ticked`);
-  }
-  return { snapshot, line: item.line, before, after, from, change: [snapshot.path, String(item.line), before, after].join('\0') };
-}
-
-// Throws ShapeError when the ticked line, read back, breaks the task schema, such as by a due date that is no date: the
-// record without its fields, and each value of a field the schema knows. A field it does not know, such as a Tasks
-// plugin's scheduled date or the user's `[priority:: high]`, stays as the line holds it. Its error can quote the name of
-// a field the line holds (check), so a tick runs it after the screen.
-function checkTicked(after: string) {
-  const items = records(parse(`## ${kinds.task.heading}\n${after.replace(/\r?\n$/, '')}\n`), 'note.md');
-  if (items.length !== 1) throw new ShapeError('a ticked line would not read back as one task');
-  const { fields = {}, ...rest } = items[0].record;
-  check('task', { ...rest, fields: {} });
-  const known = Task.shape.fields.shape;
-  for (const [key, value] of Object.entries(fields)) {
-    if (!Object.hasOwn(known, key)) continue;
-    for (const one of [value].flat()) check('task', { ...rest, fields: { [key]: one } });
-  }
-}
-
 // A line without its line ending, as a preview shows it.
 const bare = (text: string) => text.replace(/\r?\n$/, '');
-
-// A tick as its preview shows it: the line before and after, without line ending.
-export type TickPreview = { id: string; note: string; line: number; before: string; after: string };
-
-// `task tick <id>` without `--yes`: the preview of the tick of the task line `^<id>` on `date` (tickOf). The ticked
-// line passes the task schema (checkTicked). It writes nothing.
-export function previewTick(home: string, vault: string, id: string, date: string): TickPreview {
-  outsideVault(home, vault);
-  const { snapshot, line, before, after } = tickOf(vault, id, date);
-  checkTicked(after);
-  return { id, note: snapshot.path, line, before: bare(before), after: bare(after) };
-}
-
-// `task tick <id> --yes`: ticks the task line `^<id>` on `date` as the vault is when it runs, through tick. Throws
-// ShapeError when the line cannot be ticked (tickOf) or the ticked line breaks the task schema (checkTicked). Under the
-// lock, after the screen, the checks of tickOf run again over the whole vault, so a note that came to hold the id while
-// the tick waited refuses it, and a tick other than the one computed before the lock throws ConflictError; either
-// writes nothing. The rest is tick's.
-export async function tickTask(home: string, vault: string, id: string, date: string, options: Options): Promise<Result> {
-  outsideVault(home, vault);
-  const { snapshot, line, before, after, from, change } = tickOf(vault, id, date);
-  const added = await tick(home, snapshot, {
-    id, line, before, after, from,
-    check: () => {
-      const now = tickOf(vault, id, date);
-      if (now.change !== change) throw new ConflictError(`${snapshot.path}:${line} changed after it was read; run it again`);
-      checkTicked(now.after);
-    },
-  }, options);
-  return options.dryRun ? { note: snapshot.path, dryRun: true, line, text: added.text } : { note: snapshot.path, ...added };
-}
 
 // The supersede of the decision line `^<id>` by a new decision of `input`, by the checks of a supersede: the one line of
 // the vault's notes that holds the id, which no unreadable note may hide, is an accepted decision under `## Decisions`
@@ -591,23 +315,4 @@ export async function supersedeDecision(
   return options.dryRun ?
     { note: snapshot.path, dryRun: true, line: next.line, text: withoutId(next.text), supersedes } :
     { note: snapshot.path, ...next, supersedes };
-}
-
-// `section add`: plain lines under `## Review criteria` of goals.md, or under one of its `###` subsections (viewParts),
-// through writeNotes. A line the section holds is not added again. Throws ShapeError for another note, heading or
-// subsection; the gateway refuses a line that is a heading. Returns whether the note changed.
-export async function addSection(
-  home: string, vault: string, input: { note: string; heading: string; under?: string; lines: string[] }, options: Options,
-) {
-  const { note, heading, under, lines } = input;
-  if (!Object.hasOwn(viewParts, heading) || views[heading as View] !== note) {
-    throw new ShapeError(`section add writes ## Review criteria of goals.md: ${note} ## ${heading}`);
-  }
-  const view = heading as View;
-  if (under !== undefined && !viewParts[view]?.includes(under)) {
-    throw new ShapeError(`## ${heading} takes the subsections ${viewParts[view]?.join(', ')}: ${under}`);
-  }
-  if (lines.length === 0) throw new ShapeError('section add takes at least one line');
-  const { changed } = await writeNotes(home, vault, 'view', [{ note, kind: 'view', view, lines, ...(under !== undefined && { under }) }], options);
-  return changed.length > 0;
 }

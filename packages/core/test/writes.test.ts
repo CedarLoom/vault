@@ -65,44 +65,6 @@ test('view heading refused: a view writes only its fixed headings of a daily or 
   expect(readFileSync(at('daily/2026-12-14.md'), 'utf8')).toBe('# 2026-12-14\n\n## Weekly status\n\n- Shipped (source: [[billing]])\n');
 });
 
-test('review criteria view: lines land under ## Review criteria or its subsection, each once as written', async () => {
-  writeFileSync(at('rules.md'), '# Rules\n\n## Your rules\n\n### Pay\nSkip line: salary\n');
-  writeFileSync(at('goals.md'), '---\ntags: [work]\n---\n# Goals\n\nIntro.\n');
-  const criteria = (lines: string[]) =>
-    writeNotes(home, vault, 'view', [{ note: 'goals.md', kind: 'view', view: 'Review criteria', lines, under: 'Levels' }], options);
-  await criteria(['Target: Staff Engineer II', 'Target: Staff Engineer II']);
-  await criteria(['Target: Staff Engineer']);
-  expect(readFileSync(at('goals.md'), 'utf8')).toBe('---\ntags: [work]\n---\n# Goals\n\nIntro.\n\n## Review criteria\n\n### Levels\n\nTarget: Staff Engineer II\nTarget: Staff Engineer\n');
-  await expect(criteria(['- Salary data stays in HR.'])).rejects.toThrow('refused by the rule "Pay" in rules.md');
-  // CRLF rows, a byte order mark before the first heading and a heading with a trailing tab still find the section.
-  writeFileSync(at('goals.md'), '\uFEFF## Review criteria\t\r\n\r\n### Levels\r\n\r\nA\r\n\r\n## Other\r\n');
-  await criteria(['B']);
-  await criteria(['B']);
-  expect(readFileSync(at('goals.md'), 'utf8')).toBe('\uFEFF## Review criteria\t\r\n\r\n### Levels\r\n\r\nA\r\nB\n\r\n## Other\r\n');
-});
-
-test('review criteria view refused: a heading or block id, another note or subsection, a note whose headings read two ways', async () => {
-  const goalsMd = '# Goals\n\n## Review criteria\n';
-  const refused: [string, Parameters<typeof writeNotes>[3][number], RegExp][] = [
-    ...['### Extra', ' ### Extra', '- A rule ^r1a2b3', '', '    ```', '\t~~~', '<!-- x', '%% x', '- A rule %% hidden', '- A rule <!-- hidden'].map((line): [string, Parameters<typeof writeNotes>[3][number], RegExp] =>
-      [goalsMd, { note: 'goals.md', kind: 'view', view: 'Review criteria', lines: [line] }, /not of its form/]),
-    [goalsMd, { note: 'projects/x.md', kind: 'view', view: 'Review criteria', lines: ['- x'] }, /goes into goals.md/],
-    [goalsMd, { note: 'rules.md', kind: 'view', view: 'Review criteria', lines: ['- x'] }, /goes into goals.md/],
-    [goalsMd, { note: 'goals.md', kind: 'view', view: 'Review criteria', lines: ['- x'], under: 'Skip' }, /no subsection "Skip"/],
-    [goalsMd, { note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: chat)'], under: 'Levels' }, /no subsection/],
-    ...['## Review criteria\n\n ## Other\n', '## Review criteria\n\n##\n', '## Review criteria\n\n    ```\n## Other\n    ```\n',
-      '## Review criteria\n\nOther\n-----\n', '## Review criteria ##\n\n## Other\n'].map((text): [string, Parameters<typeof writeNotes>[3][number], RegExp] =>
-      [`# Goals\n\n${text}`, { note: 'goals.md', kind: 'view', view: 'Review criteria', lines: ['- x'], under: 'Sources' }, /has a heading that is indented/]),
-  ];
-  for (const [text, write, message] of refused) {
-    writeFileSync(at('goals.md'), text);
-    const before = tree();
-    await expect(writeNotes(home, vault, 'view', [write], options), JSON.stringify(write)).rejects.toThrow(message);
-    expect(tree()).toEqual(before);
-  }
-  expect(readdirSync(home)).toEqual([]);
-});
-
 test('move outside archive refused: a move takes an inbox file to archive/<date>/ only, never over a file', async () => {
   writeFileSync(at('projects/billing.md'), '# billing\n');
   writeFileSync(at('inbox/a.txt'), 'a');
