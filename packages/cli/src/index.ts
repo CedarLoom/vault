@@ -9,6 +9,7 @@ import { get } from './get.ts';
 import { healthCommands } from './health.ts';
 import { importCommand } from './import.ts';
 import { inboxCommands } from './inbox.ts';
+import { mcp } from './mcp.ts';
 import { migrate } from './migrate.ts';
 import { queryCommands } from './queries.ts';
 import { rulesCommands } from './rules.ts';
@@ -27,7 +28,7 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 // The commands of `sb`, by name: a new command registers here.
 const commands = new Map<string, Command>([
   ...recordCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...toolsCommands, ...healthCommands, ...dailyCommands, ...dashboardCommands, ...sectionCommands, ...forgetCommands, ['doctor', doctor], ['evidence', evidence], ['get', get],
-  ['import', importCommand], ['migrate', migrate], ['search', search], ['session', session], ['validate', validate],
+  ['import', importCommand], ['mcp', (args) => mcp(args, version)], ['migrate', migrate], ['search', search], ['session', session], ['validate', validate],
 ]);
 
 export async function run(argv: string[]): Promise<number> {
