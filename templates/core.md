@@ -35,7 +35,7 @@ A pack names no other folder or top-level file.
 - `names`, the default: a person by name.
 - `roles`: a person is one of the group labels `team`, `management`, `customer side` and `other org`. Never write a name, alias, mail address or handle, nor a role that one person holds, such as head of X: that counts as a name. This holds for every text written in the vault: the values of `owe`, `wait`, `seen` and `people`, `## Audience` lines, meetings, decisions, log lines and headings. Where no label fits, leave the person out.
   - While the `crm` pack is on, `people/` holds one note per label, such as `people/customer side.md`, with `## Working with` and `## Log` and no `org`, `role` or `relation`. A project links its labels in `people`, so the group note's backlinks show its projects.
-  - The `crm` setup creates the notes of the labels instead of asking for people, and "forget <person>" does not apply.
+  - The `crm` setup creates the notes of the labels instead of asking for people.
 
 ## Fields and values
 
@@ -89,14 +89,14 @@ A person or note link in front matter is a quoted `"[[<name>]]"`, in a flow list
   - A session ticks an open commitment line the agent wrote, adding `[completion:: <date>]`.
   - A session supersedes an older accepted decision line the agent wrote, one that ends with `(source: ...)`, when a newer decision replaces it: `sb decision supersede <id>` with the new decision's options prints the change, the session shows it to the user, and after their yes runs it again with `--token`. The old line's `[status:: accepted]` becomes `[status:: superseded]` and the new line carries `[supersedes:: ^<id>]`. A decision with another status, or the user's own line, stays as it is. The daily run changes no decision line: it lists the case in its review instead.
   - A session adds a new alias to a person note's `aliases`.
-  - "forget <person>" of the `crm` pack: `sb forget <note>` prints the rows it deletes and edits, the session shows them to the user, and after their yes runs it again with `--token`. It deletes the person note and those rows, and takes this person out of a row naming others.
+  - "forget <person>", with the `crm` pack on or off and in roles mode, by the steps of "Forget <person>" in `crm.md` next to this file: `sb forget <note>` prints the rows it deletes and edits, the session shows them to the user, and after their yes runs it again with `--token`. It deletes the person note and those rows, and takes this person out of a row naming others.
   - A Health change the user said yes to, which carries an undo id.
 - Every line the agent writes ends with a source, such as `(source: mail 2026-12-01 "Q3 plan")`, `(source: session web-shop 2026-12-01)` or `(source: chat)`.
 - A possible rule conflict is filed, said to the user and listed in the daily review. Nothing is blocked.
 
 ## Never
 
-- Overwrite or delete a user file. The one exception is "forget <person>" of the `crm` pack, after the user's yes.
+- Overwrite or delete a user file. The one exception is "forget <person>", after the user's yes.
 
 ## Daily run
 

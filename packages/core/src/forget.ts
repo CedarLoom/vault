@@ -15,7 +15,7 @@ import { fieldSpans, parseLine } from './line.ts';
 import { rows } from './note.ts';
 import { ShapeError, tokensOutside } from './ops.ts';
 import { notePaths } from './paths.ts';
-import { decode, key, labels, personNotes, policy, words } from './people.ts';
+import { decode, key, labels, personNotes, words } from './people.ts';
 import { bindOf, dropGrants, grantOf, issue, redeem, TokenError } from './token.ts';
 import { isDate } from './values.ts';
 
@@ -164,9 +164,6 @@ function plan(home: string, vault: string, input: ForgetInput): Plan {
   const { person, date, firstName = false, edits = [] } = input;
   const root = tokensOutside(home, vault);
   if (!isDate(date)) throw new ShapeError(`a forget takes a date as YYYY-MM-DD: ${date}`);
-  const people = policy(home);
-  if (people.roles) throw new ShapeError('forget does not apply in roles mode: no note names a person');
-  if (people.consent === undefined) throw new ShapeError('forget is part of the crm pack: switch the crm pack on and run again');
   const parts = /^people\/(?:([^/]+)\/)?([^/]+)\.md$/.exec(person);
   if (!parts || (parts[1] === undefined && labels.includes(parts[2]))) throw new ShapeError(`a forget takes a person note of people/: ${person}`);
   const snapshot = read(vault, person);

@@ -214,15 +214,10 @@ test('forget audit: one commit without a name or path deletes the note from the 
   expect(readFileSync(join(home, 'audit.jsonl'), 'utf8')).not.toMatch(/sam|riya|people|shop/i);
 });
 
-test('forget refused: roles mode, no crm consent, a label note, a path outside people/, a linked person note, a note that is not UTF-8', async () => {
+test('forget refused: a label note, a path outside people/, a linked person note, a note that is not UTF-8', async () => {
   put('people/team.md', '# Team\n');
   put('projects/shop.md', shop);
   const before = tree();
-  config({ people: 'roles', templates: ['crm'], consent: { crm: '2026-12-01' } });
-  await expect(previewForget(home, vault, { person, date }, options)).rejects.toThrow('roles mode');
-  config({});
-  await expect(previewForget(home, vault, { person, date }, options)).rejects.toThrow('part of the crm pack');
-  config({ templates: ['crm'], consent: { crm: '2026-12-01' } });
   for (const [path, message] of [['people/team.md', 'a person note of people/'], ['projects/shop.md', 'a person note of people/'],
     ['people/../projects/shop.md', 'a person note of people/']] as const) {
     await expect(previewForget(home, vault, { person: path, date }, options)).rejects.toThrow(message);
@@ -234,6 +229,19 @@ test('forget refused: roles mode, no crm consent, a label note, a path outside p
   await expect(previewForget(home, vault, { person, date }, options)).rejects.toThrow('cannot be read as UTF-8');
   rmSync(join(vault, 'projects/bad.md'));
   expect(tree()).toEqual(before);
+});
+
+test('forget consent: forget runs without the crm pack or its consent, and in roles mode', async () => {
+  put('projects/team.md', '# Team\n\nSam Lee left.\n');
+  for (const data of [{}, { templates: ['crm'] }, { people: 'roles', templates: ['crm'], consent: { crm: '2026-12-01' } }]) {
+    config(data);
+    const preview = await previewForget(home, vault, { person, date }, options);
+    expect(preview.delete).toEqual([{ note: 'projects/team.md', line: 3, text: 'Sam Lee left.', taken: false, others: false }]);
+    expect(preview.token).toMatch(/^[0-9a-f]{32}$/);
+  }
+  await forgetPerson(home, vault, { person, date }, (await previewForget(home, vault, { person, date }, options)).token!, options);
+  expect(existsSync(join(vault, person))).toBe(false);
+  expect(at('projects/team.md')).toBe('# Team\n\n');
 });
 
 test('forget audit: an edit the rules screen refuses writes nothing but a blocked audit line', async () => {
