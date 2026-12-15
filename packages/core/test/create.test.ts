@@ -93,6 +93,14 @@ test('create: a note that is not private gets mode 0644', async () => {
   expect(audit()[0]).toMatchObject({ op: 'create', commit: null, uncommitted: 'no-repository' });
 });
 
+test('create with no first commit: the note is written and records no-commit', async () => {
+  git('init', '-q', '-b', 'main');
+  await create(home, vault, 'career/digests/2026-10.md', '# October\n', { client: 'cli' });
+  expect(readFileSync(join(vault, 'career/digests/2026-10.md'), 'utf8')).toBe('# October\n');
+  expect(audit()[0]).toMatchObject({ op: 'create', commit: null, uncommitted: 'no-commit' });
+  expect(spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], { cwd: vault }).status).toBe(1);
+});
+
 test('create: a file at the path stays byte for byte, and nothing is logged', async () => {
   mkdirSync(join(vault, 'career'));
   writeFileSync(join(vault, 'career/x.md'), 'mine\n');
@@ -183,6 +191,15 @@ test.each([['## Other'], ['```'], ['---'], ['===']])('fill: the line %s, which w
   writeFileSync(join(vault, 'goals.md'), '## Review criteria\n');
   await expect(fill(home, read(vault, 'goals.md'), 'Review criteria', ['### Levels', bad, 'Current: II'], { client: 'cli' }))
     .rejects.toThrow('would end or break the section');
+});
+
+test('fill: refuses a heading with a lone surrogate', async () => {
+  const existing = '# Goals\n\n## Review\uFFFD\n\nExisting\n';
+  writeFileSync(join(vault, 'goals.md'), existing);
+  await expect(fill(home, read(vault, 'goals.md'), 'Review\ud800', ['### Levels', 'Current: II'], { client: 'cli' }))
+    .rejects.toThrow(/lone surrogate/);
+  expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe(existing);
+  expect(existsSync(join(home, 'audit.jsonl'))).toBe(false);
 });
 
 test('derived: a path outside career/ and views/, or linked into inbox/, is a ShapeError', async () => {

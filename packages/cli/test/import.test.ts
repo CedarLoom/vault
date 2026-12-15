@@ -404,3 +404,21 @@ test('import criteria twice: a criterion with only its source and a source witho
     'imported 0, in the vault 2, not imported 0', '',
   ].join('\n'));
 });
+
+test('import refuses invalid utf-8: a Latin-1 wins file is not imported and writes no U+FFFD', () => {
+  const dir = home('case', days);
+  rmSync(join(dir, 'track-record', 'wins', '2026-10.md'));
+  writeFileSync(
+    join(dir, 'track-record', 'wins', '2026-03.md'),
+    Buffer.from('### 2026-03-10 Caf\xe9 launch\nKind: delivery\n', 'latin1'),
+  );
+  const result = run(dir);
+  expect([result.stderr, result.status]).toEqual(['', 1]);
+  expect(result.stdout.replace(/ \^a[0-9a-z]{6}$/gm, ' ^id')).toBe([
+    'wins/2026-03.md not imported: not valid UTF-8',
+    'wins/2026-08.md:1 imported into daily/2026-08-12.md:5 ^id',
+    'imported 1, in the vault 0, not imported 1', '',
+  ].join('\n'));
+  expect(readFileSync(join(dir, 'vault', 'daily', '2026-03-10.md'), 'utf8')).toBe('# 2026-03-10\n');
+  expect(note(dir, '2026-08-12')).toBe(`# 2026-08-12\n\n## Wins\n\n${lines[1]} ^id\n`);
+});

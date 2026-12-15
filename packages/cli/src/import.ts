@@ -224,10 +224,15 @@ export async function importCommand(args: string[]): Promise<number> {
     const vault = configuredVault();
     if (!statSync(home).isDirectory()) throw new Error(`${home} is not a folder`);
     const folder = join(home, 'wins');
-    const files = listed(folder).filter((entry) => entry.isFile() && entry.name.endsWith('.md')).map((entry) => entry.name);
+    const files = listed(folder).filter((entry) => entry.name.endsWith('.md')).map((entry) => entry.name);
     const wins = files.length > 0 ? vaultWins(vault) : new Map<string, string>();
     for (const file of files) {
-      for (const entry of entries(file, readFileSync(join(folder, file), 'utf8'))) {
+      const loaded = source(join(folder, file));
+      if (typeof loaded === 'string') {
+        refuse(`wins/${file}`, loaded);
+        continue;
+      }
+      for (const entry of entries(file, loaded.text)) {
         const input = achievement(file, entry);
         if (typeof input === 'string') {
           refuse(entry.at, input);

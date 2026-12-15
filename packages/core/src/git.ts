@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 // Why a batch has no commit; `raw` for a move of an inbox file, as raw material stays out of git.
-export type Uncommitted = 'no-repository' | 'detached-head' | 'note-not-clean' | 'commit-failed' | 'private' | 'raw';
+export const uncommittedReasons = ['no-repository', 'no-commit', 'detached-head', 'note-not-clean', 'commit-failed', 'private', 'raw'] as const;
+export type Uncommitted = (typeof uncommittedReasons)[number];
 // The branch moved to `sha`, but the user's index kept the note before the batch, so it stages the batch's removal.
 export class IndexError extends Error {
   name = 'IndexError';
@@ -59,11 +60,14 @@ function git(root: string, args: string[], options?: Parameters<typeof run>[2]) 
 export function prepare(root: string, path: string, text: string | undefined): Base | { uncommitted: Uncommitted } {
   if (!existsSync(join(root, '.git'))) return { uncommitted: 'no-repository' };
   if (run(root, ['symbolic-ref', '-q', 'HEAD']).status !== 0) return { uncommitted: 'detached-head' };
+  const resolved = run(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
+  if (resolved.status === 1) return { uncommitted: 'no-commit' };
+  if (resolved.status !== 0) throw new Error(`git rev-parse failed in ${root}: ${resolved.stderr.trim()}`);
+  const head = resolved.stdout.trim();
   // Nothing staged and nothing untracked or ignored at the note's path.
   if (git(root, ['status', '--porcelain=v1', '-z', '--ignored', '--untracked-files=all', '--', path]) !== '') {
     return { uncommitted: 'note-not-clean' };
   }
-  const head = git(root, ['rev-parse', '--verify', 'HEAD^{commit}']);
   const listed = run(root, ['ls-tree', '-z', head, '--', path]).stdout;
   if (text === undefined) {
     const ignored = run(root, ['check-ignore', '-q', '--no-index', '--', path], { literal: false });

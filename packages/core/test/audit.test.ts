@@ -180,6 +180,25 @@ test('no repository: the write lands, nothing runs git init and a repository abo
   expect(events).toHaveLength(1);
 });
 
+test('no first commit: append lands without a commit, records no-commit and recovers its journal', async () => {
+  git(vault, 'init', '-q', '-b', 'main');
+  const { id, events } = await write();
+  expect(readFileSync(note, 'utf8')).toBe(`${plain}- 2026-12-12 Sent the invoices (source: chat) ^${id}\n`);
+  expect(spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], { cwd: vault }).status).toBe(1);
+  expect(JSON.parse(auditLines()[0])).toMatchObject({ ids: [id], commit: null, uncommitted: 'no-commit' });
+  expect(events).toHaveLength(1);
+  // A pending journal with uncommitted: no-commit from a crash is accepted and completed by the next write.
+  const pending = { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: [id], head: null, uncommitted: 'no-commit' };
+  writeFileSync(join(home, 'audit.jsonl'), '');
+  writeFileSync(join(home, 'audit.pending'), JSON.stringify({ pending }));
+  const next = await write();
+  expect(auditLines().slice(0, 2).map((line) => JSON.parse(line))).toEqual([
+    { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'append', ids: [id], commit: null, uncommitted: 'no-commit' },
+    { at: next.events[0].at, client: 'cli', op: 'append', ids: [next.id], commit: null, uncommitted: 'no-commit' },
+  ]);
+  expect(existsSync(join(home, 'audit.pending'))).toBe(false);
+});
+
 test('a failed commit keeps the write and its audit line and names the written ids', async () => {
   const start = repository();
   writeFileSync(join(vault, '.git', 'index.lock'), '');
