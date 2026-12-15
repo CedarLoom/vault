@@ -53,9 +53,11 @@ export function checkVaultPath(raw: unknown, what = 'vault') {
   }
   if (process.platform === 'darwin') {
     // shortcut: compares case-insensitively as APFS does by default (~/documents is ~/Documents); a case-sensitive volume gets a needless refusal.
-    const real = realPath(vault).toLowerCase();
+    // /System/Volumes/Data/Users/... names the same folder as /Users/..., and realpath keeps either spelling.
+    const key = (path: string) => realPath(path).toLowerCase().replace(/^\/system\/volumes\/data(?=\/)/, '');
+    const real = key(vault);
     for (const name of ['Desktop', 'Documents']) {
-      const blocked = realPath(join(homedir(), name)).toLowerCase();
+      const blocked = key(join(homedir(), name));
       if (real === blocked || real.startsWith(blocked + sep)) {
         throw new Error(`the ${what} may not be under ~/${name}: macOS privacy protection blocks scheduled jobs there, so they could not read or write the ${what}`);
       }

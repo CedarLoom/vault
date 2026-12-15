@@ -1,5 +1,6 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -150,6 +151,34 @@ test('offline and templates keep a symlinked config a symlink, with its mode', (
   expect(statSync(file).mode & 0o777).toBe(0o600);
   expect(JSON.parse(readFileSync(join(home, 'dotfiles/config.json'), 'utf8'))).toEqual({ vault: '~/brain', consent: { crm: '2026-01-02' }, templates: ['crm'], offline: true });
   expect(readdirSync(join(home, '.config/second-brain'))).toEqual(['config.json']);
+});
+
+test('templates add checks and keeps a config change made while it runs', async () => {
+  const { home, templates, run, file, config } = setup();
+  expect(run(['init', '--vault', '~/brain']).status).toBe(0);
+  const vault = join(home, 'brain');
+  // A pack file that is a FIFO holds the run after it read the config and before it writes it, until the test writes the pack.
+  const fifo = join(templates, 'zz.md');
+  expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+  const held = async (change: Record<string, unknown>) => {
+    writeFileSync(file, JSON.stringify({ vault, thresholds: {}, templates: [] }));
+    const child = spawn(process.execPath, [sb, 'templates', '--dir', templates, 'add', 'where'], { env: { PATH: process.env.PATH, HOME: home } });
+    const out = { stdout: '', stderr: '' };
+    child.stdout.on('data', (chunk) => { out.stdout += chunk; });
+    child.stderr.on('data', (chunk) => { out.stderr += chunk; });
+    const closed = new Promise((resolve) => child.on('close', resolve));
+    // A run that ends before it opens the pack fails the test with its output, not a timeout.
+    const pack = await Promise.race([open(fifo, 'w'), closed.then((status) => { throw new Error(`sb exited ${status} before it read the packs: ${out.stderr}`); })]);
+    writeFileSync(file, JSON.stringify({ ...config(), ...change }));
+    await pack.writeFile('---\nid: zz\n---\n');
+    await pack.close();
+    return [await closed, out.stderr, out.stdout];
+  };
+  expect(await held({ templates: ['crm'] })).toEqual([0, '', 'crm\nwhere\n']);
+  expect(config()).toEqual({ vault, thresholds: {}, templates: ['crm', 'where'] });
+  expect(await held({ sessions: 'off' })).toEqual([2, `sb templates: template "where" needs session pointers, and sessions is "off" in ${file}\n`, '']);
+  expect(await held({ templates: 'crm' })).toEqual([2, `sb templates: ${file}: templates: Invalid input: expected array, received string\n`, '']);
+  expect(config()).toEqual({ vault, thresholds: {}, templates: 'crm' });
 });
 
 test('init starts git: a first commit of the vault\'s notes, or why none, and the config either way', () => {

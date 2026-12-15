@@ -258,8 +258,9 @@ async function lock(home: string, wait: number) {
   if (!isAbsolute(home)) throw new Error(`the config folder must be an absolute path: ${home}`);
   const file = join(home, 'vault.lock');
   const mine = join(home, `.vault.lock.${process.pid}.${randomBytes(4).toString('hex')}`);
+  // Created before the try, so a name another process took is never removed.
+  const fd = openSync(mine, 'wx', 0o600);
   try {
-    const fd = openSync(mine, 'wx', 0o600);
     try {
       writeFileSync(fd, `${JSON.stringify({ pid: process.pid, host: hostname() })}\n`);
       fsyncSync(fd);
@@ -378,8 +379,9 @@ function replace(file: string, path: string, text: string, read: Stat) {
     return !now || !same(stat(now), read);
   };
   const conflict = () => new ConflictError(`${path} changed while it was written; read it again`);
+  // Exclusive create at mode 0600, before the try, so a name another process took is never removed.
+  const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
-    const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     try {
       fchmodSync(fd, Number(read.mode & 0o7777n));
       writeFileSync(fd, text);
@@ -389,9 +391,9 @@ function replace(file: string, path: string, text: string, read: Stat) {
     }
     if (changed()) throw conflict();
     renameSync(temp, file);
-  } finally {
-    // Gone after the rename; left by a failed write.
+  } catch (error) {
     rmSync(temp, { force: true });
+    throw error;
   }
 }
 
@@ -485,8 +487,9 @@ const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).di
 function writeJournal(home: string, journal: Journal) {
   const file = journalFile(home);
   const temp = join(home, `.audit.pending.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
+  // Created before the try, so a name another process took is never removed.
+  const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
-    const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     try {
       writeFileSync(fd, `${JSON.stringify(journal)}\n`);
       fsyncSync(fd);
@@ -494,8 +497,9 @@ function writeJournal(home: string, journal: Journal) {
       closeSync(fd);
     }
     renameSync(temp, file);
-  } finally {
+  } catch (error) {
     rmSync(temp, { force: true });
+    throw error;
   }
   const folder = openSync(home, constants.O_RDONLY);
   try {

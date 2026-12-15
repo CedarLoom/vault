@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import {
   checkVaultPath, ensureVault, gitStatus, localDate, notePaths, packs, read, type Snapshot, startRepository,
 } from '@second-brain/core';
+import type { Config } from '@second-brain/schema';
 import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
 
 type Command = (args: string[]) => Promise<number>;
@@ -121,26 +122,34 @@ const templates = command('templates', 'usage: sb templates --dir <folder> [add 
     return undefined;
   }
   const config = configured();
-  const on = config.templates ?? [];
-  // Switching crm on records its consent date unless one is set; switching it off withdraws the consent.
-  const switched = (list: string[], crm?: 'on' | 'off') => (updateConfig((data) => {
-    data.templates = list;
-    if (crm === 'on') data.consent = { crm: localDate(), ...(data.consent as Record<string, unknown> | undefined) };
-    if (crm === 'off') delete data.consent;
+  // The switch checks and edits the config as updateConfig reads it, so a change another run made since `config` was
+  // read stays and counts.
+  const switched = (change: (data: Config, on: string[]) => void) => (updateConfig((data) => {
+    change(data as Config, (data as Config).templates ?? []);
   }).templates as string[]).join('\n');
   if (remove) {
-    if (!on.includes(second)) throw new Error(`template "${second}" is not on`);
-    return switched(on.filter((t) => t !== second), second === 'crm' ? 'off' : undefined);
+    return switched((data, on) => {
+      if (!on.includes(second)) throw new Error(`template "${second}" is not on`);
+      data.templates = on.filter((t) => t !== second);
+      // Switching crm off withdraws its consent.
+      if (second === 'crm') delete data.consent;
+    });
   }
   const all = packs(second);
-  if (action === undefined) return all.map((p) => `${p.id}\t${p.title}\t${on.includes(p.id) ? 'on' : 'off'}\t${p.summary}`).join('\n');
+  if (action === undefined) {
+    const on = config.templates ?? [];
+    return all.map((p) => `${p.id}\t${p.title}\t${on.includes(p.id) ? 'on' : 'off'}\t${p.summary}`).join('\n');
+  }
   if (!all.some((p) => p.id === id)) throw new Error(`template "${id}" has no pack file in ${second}`);
-  // A crm pack switched on before consent dates were kept takes today's date.
-  if (on.includes(id) && !(id === 'crm' && config.consent?.crm === undefined)) throw new Error(`template "${id}" is already on`);
-  // The where pack answers from the session pointers alone.
-  if (id === 'where' && config.sessions === 'off') throw new Error(`template "where" needs session pointers, and sessions is "off" in ${configFile()}`);
-  // The crm pack is switched on after the user's yes to its person rules: that yes is the consent people notes need.
-  return switched(on.includes(id) ? on : [...on, id], id === 'crm' ? 'on' : undefined);
+  return switched((data, on) => {
+    // A crm pack switched on before consent dates were kept takes today's date.
+    if (on.includes(id) && !(id === 'crm' && data.consent?.crm === undefined)) throw new Error(`template "${id}" is already on`);
+    // The where pack answers from the session pointers alone.
+    if (id === 'where' && data.sessions === 'off') throw new Error(`template "where" needs session pointers, and sessions is "off" in ${configFile()}`);
+    data.templates = on.includes(id) ? on : [...on, id];
+    // The crm pack is switched on after the user's yes to its person rules: that yes is the consent people notes need.
+    if (id === 'crm') data.consent = { crm: localDate(), ...data.consent };
+  });
 });
 
 export const setupCommands: [string, Command][] = [['ensure', ensure], ['init', init], ['offline', offline], ['templates', templates]];

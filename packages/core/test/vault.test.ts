@@ -19,7 +19,8 @@ test('on macOS the vault is refused under ~/Desktop and ~/Documents, also throug
   mkdirSync(join(home, 'Documents'));
   symlinkSync(join(home, 'Documents'), join(home, 'docs'));
   symlinkSync(join(home, 'Documents/missing'), join(home, 'dangling'));
-  for (const vault of ['~/Desktop/brain', '~/Documents', '~/documents/brain', '~/docs/brain', '~/dangling']) {
+  const data = `/System/Volumes/Data${home}`;
+  for (const vault of ['~/Desktop/brain', '~/Documents', '~/documents/brain', '~/docs/brain', '~/dangling', `${data}/Documents/brain`, `${data.toLowerCase()}/desktop`]) {
     expect(() => checkVaultPath(vault), vault).toThrow(/macOS privacy protection blocks scheduled jobs/);
   }
   expect(() => checkVaultPath('~/Documents/exports', 'exports folder')).toThrow('the exports folder may not be under ~/Documents');

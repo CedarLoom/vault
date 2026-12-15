@@ -65,8 +65,9 @@ export const configJson = (data: Record<string, unknown>) => `${JSON.stringify(d
 // Rewrites $SECOND_BRAIN_HOME/config.json with `change` applied to its keys as stored; the other keys keep their values.
 // `backup`, when given, names a file of the config folder that first takes the config's bytes, created only where no file is, with
 // the config's mode. The config is written through its real path, so a symlinked config stays a symlink, by a temporary
-// file of its mode and a rename, after a check that it did not change since it was read. The changed config must pass
-// the schema. Returns the keys as written.
+// file of its mode and a rename, after a check that it did not change since it was read. The config as read and as
+// changed must pass the schema. Returns the keys as written.
+// Known limit: config writes take no lock, so a write by another run between that check and the rename is lost.
 export function updateConfig(change: (data: Record<string, unknown>) => void, backup?: string) {
   const file = realpathSync(join(configHome(), 'config.json'));
   // One descriptor gives the stat and the bytes, so both describe the same file.
@@ -79,9 +80,14 @@ export function updateConfig(change: (data: Record<string, unknown>) => void, ba
     closeSync(fd);
   }
   const data = JSON.parse(raw);
+  // Checked as read and as changed: another run may have changed the config since the caller read it.
+  const check = () => {
+    const checked = Config.safeParse(data);
+    if (!checked.success) throw new Error(`${file}: ${issueText('', checked.error.issues[0])}`);
+  };
+  check();
   change(data);
-  const checked = Config.safeParse(data);
-  if (!checked.success) throw new Error(`${file}: ${issueText('', checked.error.issues[0])}`);
+  check();
   const mode = before.mode & 0o777;
   if (backup !== undefined) {
     try {
@@ -92,8 +98,14 @@ export function updateConfig(change: (data: Record<string, unknown>) => void, ba
     }
   }
   const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  let out;
   try {
-    writeFileSync(temp, configJson(data), { flag: 'wx', mode });
+    out = openSync(temp, 'wx', mode);
+    try {
+      writeFileSync(out, configJson(data));
+    } finally {
+      closeSync(out);
+    }
     const now = lstatSync(file);
     if (now.ino !== before.ino || now.size !== before.size || now.mtimeMs !== before.mtimeMs) {
       throw new Error(`${file} changed while it was written; run the command again`);
@@ -102,9 +114,9 @@ export function updateConfig(change: (data: Record<string, unknown>) => void, ba
   } catch (error) {
     // The config stayed as it was, so its backup goes: a backup left behind would refuse the next run.
     if (backup !== undefined) rmSync(join(configHome(), backup), { force: true });
+    // Only a temporary file this run made: a name another process took stays.
+    if (out !== undefined) rmSync(temp, { force: true });
     throw error;
-  } finally {
-    rmSync(temp, { force: true });
   }
   return data;
 }

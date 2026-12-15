@@ -167,6 +167,21 @@ test('doctor: prints the crontab line of the daily run with its config folder, a
   ]);
 });
 
+test('doctor: README shows the crontab line it prints for ~/second-brain and ~/.config/second-brain', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-records-'));
+  scratch.push(dir);
+  mkdirSync(join(dir, 'second-brain'));
+  mkdirSync(join(dir, '.config/second-brain'), { recursive: true });
+  writeFileSync(join(dir, '.config/second-brain/config.json'), JSON.stringify({ vault: '~/second-brain' }));
+  const line = '0 7 * * * cd "$HOME/second-brain" && PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" ' +
+    'SECOND_BRAIN_HOME="$HOME/.config/second-brain" claude -p "/second-brain:daily" --permission-mode acceptEdits ' +
+    '--add-dir "$HOME/.config/second-brain" --allowedTools "Bash(sb *)" Read >> /tmp/second-brain-daily.log 2>&1';
+  const result = spawnSync(process.execPath, [sb, 'doctor'], { env: { PATH: process.env.PATH, HOME: dir }, encoding: 'utf8' });
+  expect([result.stdout, result.stderr, result.status]).toEqual([`${line}\n`, '', 0]);
+  const readme = readFileSync(fileURLToPath(new URL('../../../README.md', import.meta.url)), 'utf8');
+  expect(readme).toContain(`\n\`\`\`text\n${line}\n\`\`\`\n`);
+});
+
 test('task tick: prints the preview and token as JSON, writes nothing; the token ticks the line once', () => {
   const dir = home();
   const open = '- [ ] Send the invoice [due:: 2026-12-20] (source: chat) ^t000001';

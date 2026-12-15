@@ -8,8 +8,8 @@
 // text. It inlines dashboard/page.js, the CedarLoom tokens and fonts of the plugin folder's brand/ and
 // dashboard/page.css, allowed by hash or as data, and loads Chart.js from the file of its installed npm package by
 // that file's URL: no network request.
-import { createHash } from 'node:crypto';
-import { appendFileSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { appendFileSync, closeSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { localDate, mdFiles, projectNotes as projectPaths } from './inbox.ts';
 import { labels } from './people.ts';
@@ -389,12 +389,19 @@ export function dashboard(home: string, config: DashboardConfig, dir: string, { 
   const html = page(data, dir);
   const out = join(real, 'dashboard.html');
   // A new file of mode 0600 and a rename, so the page is never readable by others, nor half-written.
-  const tmp = `${out}.${process.pid}.tmp`;
+  const tmp = `${out}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  let fd;
   try {
-    writeFileSync(tmp, html, { flag: 'wx', mode: 0o600 });
+    fd = openSync(tmp, 'wx', 0o600);
+    try {
+      writeFileSync(fd, html);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tmp, out);
   } catch (error) {
-    rmSync(tmp, { force: true });
+    // Only a temporary file this run made: a name another process took stays.
+    if (fd !== undefined) rmSync(tmp, { force: true });
     throw error;
   }
   appendFileSync(history, row, { mode: 0o600 });
