@@ -8,7 +8,7 @@ import {
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import {
-  ConflictError, type Item, normalized, noteKind, notePaths, parse, read, records, type Snapshot,
+  brain, ConflictError, type Item, normalized, noteKind, notePaths, parse, read, records, type Snapshot,
   unfenced, type VaultEvent,
 } from '@second-brain/core';
 import { SCHEMA, SCHEMA_VERSION, TABLES } from './schema.ts';
@@ -101,7 +101,7 @@ export function findIndexedItem(vault: string, id: string) {
   for (const note of notePaths(vault)) {
     const snapshot = readable(vault, note, skipped);
     if (!snapshot || found) continue;
-    const items = records(parse(snapshot.text), note);
+    const items = records(brain, parse(snapshot.text), note);
     for (const entry of identified(note, items, (block) => taken.has(block))) {
       if (entry.id === id) {
         const { line, record } = entry.item;
@@ -126,7 +126,7 @@ function readNote(snapshot: Snapshot): Read {
     lines: lines.slice(parsed.front?.lines.length ?? 0), mtime: mtime(snapshot),
     hash: sha('sha256', text),
   };
-  return { note, items: records(parsed, path) };
+  return { note, items: records(brain, parsed, path) };
 }
 
 // Whether notePaths lists the path: a Markdown file outside inbox/ and archive/, without a hidden part, a symbolic

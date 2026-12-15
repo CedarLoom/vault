@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { writeNotes } from '../src/gateway.ts';
-import { type Addition, append, read } from '../src/index.ts';
+import { type Addition, append, brain, read } from '../src/index.ts';
 
 // A scratch config folder without a config.json and a vault per test: never the real ones.
 let dir: string;
@@ -35,11 +35,11 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 test('people note without config: an append writes the line and no consent key, and keeps a consent key there', async () => {
   put('people/Sam Lee.md', '---\nrelation: peer\n---\n\n## Log\n');
-  const [added] = await append(home, read(vault, 'people/Sam Lee.md'), [line('Shipped the plan')], { client: 'cli' });
+  const [added] = await append(brain, home, read(vault, 'people/Sam Lee.md'), [line('Shipped the plan')], { client: 'cli' });
   expect(note('people/Sam Lee.md'))
     .toBe(`---\nrelation: peer\n---\n\n## Log\n- 2026-12-12 Shipped the plan (source: chat) ^${added.id}\n`);
   put('people/Sam Lee.md', '---\nrelation: peer\nconsent: 2026-01-01\n---\n\n## Log\n');
-  const [again] = await append(home, read(vault, 'people/Sam Lee.md'), [line('Met Riya')], { client: 'cli' });
+  const [again] = await append(brain, home, read(vault, 'people/Sam Lee.md'), [line('Met Riya')], { client: 'cli' });
   expect(note('people/Sam Lee.md'))
     .toBe(`---\nrelation: peer\nconsent: 2026-01-01\n---\n\n## Log\n- 2026-12-12 Met Riya (source: chat) ^${again.id}\n`);
   expect(readdirSync(home)).toEqual([]);
@@ -50,12 +50,12 @@ test('a vault whose people/ is a symbolic link takes no write, also not to the f
   symlinkSync('contacts', join(vault, 'people'));
   const linked = 'the people folder people/ of the vault is a symbolic link: make it a folder';
   const options = { client: 'cli' };
-  await expect(append(home, read(vault, 'contacts/Riya Patel.md'), [line('Shipped the plan')], options))
+  await expect(append(brain, home, read(vault, 'contacts/Riya Patel.md'), [line('Shipped the plan')], options))
     .rejects.toThrow(linked);
-  await expect(append(home, read(vault, 'people/team.md'), [line('Shipped the plan')], options)).rejects.toThrow(linked);
-  await expect(append(home, read(vault, project), [line('Shipped the plan')], { ...options, dryRun: true }))
+  await expect(append(brain, home, read(vault, 'people/team.md'), [line('Shipped the plan')], options)).rejects.toThrow(linked);
+  await expect(append(brain, home, read(vault, project), [line('Shipped the plan')], { ...options, dryRun: true }))
     .rejects.toThrow(linked);
-  await expect(writeNotes(home, vault, 'plan', [{ note: 'contacts/Ana Wu.md', kind: 'create', text: '# Ana Wu\n' }], options))
+  await expect(writeNotes(brain, home, vault, 'plan', [{ note: 'contacts/Ana Wu.md', kind: 'create', text: '# Ana Wu\n' }], options))
     .rejects.toThrow(linked);
   expect(note('contacts/Riya Patel.md')).toBe(riya);
   expect(note('contacts/team.md')).toBe('## Log\n');
@@ -70,7 +70,7 @@ test.each([
 ])('a vault whose people folder is %s takes no write', async (_, name, target) => {
   renameSync(join(vault, 'people'), join(vault, 'contacts'));
   symlinkSync(target, join(vault, name));
-  await expect(append(home, read(vault, project), [line('Shipped the plan')], { client: 'cli' }))
+  await expect(append(brain, home, read(vault, project), [line('Shipped the plan')], { client: 'cli' }))
     .rejects.toThrow(`the people folder ${name}/ of the vault is a symbolic link: make it a folder`);
   expect(note(project)).toBe(plain);
 });

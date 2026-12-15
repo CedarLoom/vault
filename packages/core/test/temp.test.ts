@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { append, read } from '../src/index.ts';
+import { append, brain, read } from '../src/index.ts';
 
 // Fixed random bytes, so the test knows each temporary file name a write picks.
 vi.mock('node:crypto', async (original) => ({ ...await original<typeof import('node:crypto')>(), randomBytes: (n: number) => Buffer.alloc(n) }));
@@ -23,7 +23,7 @@ test('a write whose temporary file name is taken fails and leaves the file there
     `vault/projects/.billing.md.${process.pid}.00000000.tmp`,
   ]) {
     writeFileSync(join(dir, taken), 'not this run\'s\n');
-    const write = append(join(dir, 'home'), read(join(dir, 'vault'), 'projects/billing.md'), [
+    const write = append(brain, join(dir, 'home'), read(join(dir, 'vault'), 'projects/billing.md'), [
       { kind: 'log', text: '- 2026-12-12 Sent the invoices (source: chat)' },
     ], { client: 'test' });
     await expect(write, taken).rejects.toThrow(/EEXIST/);

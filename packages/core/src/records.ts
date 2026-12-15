@@ -1,29 +1,22 @@
 // The line records of a note by docs/architecture/data-model.md §2: the list lines without indent under a record heading
 // and the meeting headings of a daily note, each with its line number and its record in the input shape of
-// packages/schema's LineRecord.
-import { type Kind, kinds } from './kinds.ts';
+// packages/schema's LineRecord. The kinds, their headings and line forms come from the schema the caller passes.
 import { type Line, parseLine } from './line.ts';
 import type { Note } from './note.ts';
+import { type LineForm, meetingOf, type Schema } from './schema.ts';
 
 // A record as read, for LineRecord of packages/schema. A key the line lacks stays out, so the schema names what is missing.
 export type Shape = {
-  kind: Kind; id?: string; source?: string; state?: string; date?: string; text?: string; time?: string; title?: string;
+  kind: string; id?: string; source?: string; state?: string; date?: string; text?: string; time?: string; title?: string;
   fields?: Record<string, string | string[]>;
 };
 // A record of a note: its kind, the `##` heading it stands under and its 1-based line number. `parts` holds the list
 // line as parseLine reads it, with the fields of a Dataview tick moved before the source; none for a meeting. `error`
 // says why the line lacks its kind's form; the record is then shaped as far as it goes.
-export type Item = { kind: Kind; heading: string; line: number; parts?: Line; record: Shape; error?: string };
+export type Item = { kind: string; heading: string; line: number; parts?: Line; record: Shape; error?: string };
 
-// The `##` headings whose list lines are records, by heading. A meeting is a heading, not a list line.
-const listKinds = new Map<string, Kind>(Object.entries(kinds).filter(([kind]) => kind !== 'meeting').map(([kind, { heading }]) =>
-  [heading, kind as Kind]));
 const states = new Map([[' ', 'open'], ['/', 'doing'], ['x', 'done'], ['X', 'done'], ['-', 'cancelled']]);
-// The fields a line may repeat: a list also with one value.
-const listFields = new Set(['criterion', 'seen']);
 const leadingDate = /^(\d{4}-\d{2}-\d{2})(?!\d)/;
-// `### HH:MM title`, with an optional block id, under `## Meetings`.
-const meetingTitle = /^(\d{2}:\d{2}) (.*?)(?: \^([A-Za-z0-9-]+))?$/;
 // A code fence marker, by the rules of `parse`.
 const fenceMarker = /^ {0,3}(`{3,}|~{3,})/;
 // The fields a tick or cancel in the Tasks plugin's Dataview format adds to a line, with their leading blanks.
@@ -121,11 +114,12 @@ function withSource(line: Line): Line {
   return { ...line, text: moved.text, source: moved.source, fields: moved.fields, author: moved.author };
 }
 
-function listItem(kind: Kind, heading: string, line: number, parts: Line): Item {
+// `listFields` are the fields a line may repeat: a list also with one value.
+function listItem(kind: string, form: LineForm, listFields: readonly string[], heading: string, line: number, parts: Line): Item {
   // No prototype: a field named `__proto__` is a key like any other.
   const fields: Record<string, string | string[]> = Object.create(null);
   for (const [key, values] of Object.entries(parts.fields)) {
-    fields[key] = listFields.has(key) || values.length > 1 ? values : values[0];
+    fields[key] = listFields.includes(key) || values.length > 1 ? values : values[0];
   }
   const text = parts.text.trim();
   const record: Shape = { kind, ...(parts.id !== undefined && { id: parts.id }), ...(parts.source !== undefined && { source: parts.source }) };
@@ -134,47 +128,52 @@ function listItem(kind: Kind, heading: string, line: number, parts: Line): Item 
     if (state !== undefined) record.state = state;
   }
   let error: string | undefined;
-  if (kind === 'task' || kind === 'commitment') {
+  if (form === 'checkbox') {
     if (parts.checkbox === undefined) error = `a line under ## ${heading} has no checkbox, such as - [ ]`;
     record.text = text;
-  } else if (kind === 'decision' || kind === 'log' || kind === 'achievement') {
+  } else if (form === 'dated' || form === 'optionally dated') {
     const date = leadingDate.exec(text)?.[1];
-    if (date === undefined && kind !== 'decision') error = `a line under ## ${heading} starts with no YYYY-MM-DD date`;
+    if (date === undefined && form === 'dated') error = `a line under ## ${heading} starts with no YYYY-MM-DD date`;
     if (date !== undefined) record.date = date;
     record.text = date === undefined ? text : text.slice(date.length).trim();
   } else if (outsideFields(text).trim() !== '') {
-    // A claim holds no text beside its fields.
+    // A line of fields, such as a claim, holds no text beside them.
     error = `a line under ## ${heading} holds text beside its fields`;
   }
   record.fields = fields;
   return { kind, heading, line, parts, record, ...(error !== undefined && { error }) };
 }
 
-// The records of a note in line order. `path` is the note's vault-relative path: the meetings of a daily note,
-// daily/<date>.md, take its date.
-export function records(note: Note, path: string): Item[] {
+// The records of a note in line order by the schema's kinds. `path` is the note's vault-relative path: the meetings of a
+// note in the meeting kind's folder, such as daily/<date>.md, take its date.
+export function records(schema: Schema, note: Note, path: string): Item[] {
   const items: Item[] = [];
-  const day = path.startsWith('daily/') ? leadingDate.exec(path.slice('daily/'.length))?.[1] : undefined;
+  const meeting = meetingOf(schema);
+  // The `##` headings whose list lines are records, by heading. A meeting is a heading, not a list line.
+  const listKinds = new Map(Object.entries(schema.kinds).flatMap(([kind, { heading, form }]) => form === undefined ? [] : [[heading, { kind, form }]]));
+  const day = meeting && path.startsWith(`${meeting.folder}/`) ? leadingDate.exec(path.slice(meeting.folder.length + 1))?.[1] : undefined;
   let line = (note.front?.lines.length ?? 0) + note.lines.length;
   let meetings = false;
   for (const section of note.sections) {
     const at = ++line;
     line += section.lines.length;
-    if (section.level <= 2) meetings = section.level === 2 && section.title === kinds.meeting.heading;
-    const meeting = day !== undefined && meetings && section.level === 3 ? meetingTitle.exec(section.title) : null;
-    if (meeting) {
-      const [, time, title, id] = meeting;
+    if (section.level <= 2) meetings = section.level === 2 && section.title === meeting?.heading;
+    const title = meeting && day !== undefined && meetings && section.level === meeting.level ? meeting.read.exec(section.title) : null;
+    if (meeting && title) {
+      const [, time, text, id] = title;
       items.push({
-        kind: 'meeting', heading: kinds.meeting.heading, line: at,
-        record: { kind: 'meeting', ...(id !== undefined && { id }), date: day, time, title },
+        kind: meeting.kind, heading: meeting.heading, line: at,
+        record: { kind: meeting.kind, ...(id !== undefined && { id }), date: day, time, title: text },
       });
       continue;
     }
-    const kind = section.level === 2 ? listKinds.get(section.title) : undefined;
-    if (kind === undefined) continue;
+    const list = section.level === 2 ? listKinds.get(section.title) : undefined;
+    if (list === undefined) continue;
     unfenced(section.lines).forEach((text, i) => {
       const parts = text === undefined ? undefined : parseLine(text);
-      if (parts !== undefined && parts.indent === '') items.push(listItem(kind, section.title, at + 1 + i, withSource(parts)));
+      if (parts !== undefined && parts.indent === '') {
+        items.push(listItem(list.kind, list.form, schema.listFields, section.title, at + 1 + i, withSource(parts)));
+      }
     });
   }
   return items;

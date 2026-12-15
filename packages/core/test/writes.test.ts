@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { moveFile, writeNotes } from '../src/gateway.ts';
+import { brain } from '../src/index.ts';
 
 // A scratch config folder and vault per test, and a git identity and config of their own: never the real ones.
 let dir: string;
@@ -56,12 +57,12 @@ test('view heading refused: a view writes only its fixed headings of a daily or 
     [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- [ ] A task (source: chat)'] }, /not of its form/],
     [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped'] }, /not of its form/],
   ];
-  for (const [write, message] of refused) await expect(writeNotes(home, vault, 'view', [write], options), write.view).rejects.toThrow(message);
+  for (const [write, message] of refused) await expect(writeNotes(brain, home, vault, 'view', [write], options), write.view).rejects.toThrow(message);
   expect(tree()).toEqual(before);
   expect(readdirSync(home)).toEqual([]);
 
-  await writeNotes(home, vault, 'view', [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: [[billing]])'] }], options);
-  await writeNotes(home, vault, 'view', [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: [[billing]])'] }], options);
+  await writeNotes(brain, home, vault, 'view', [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: [[billing]])'] }], options);
+  await writeNotes(brain, home, vault, 'view', [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: [[billing]])'] }], options);
   expect(readFileSync(at('daily/2026-12-14.md'), 'utf8')).toBe('# 2026-12-14\n\n## Weekly status\n\n- Shipped (source: [[billing]])\n');
 });
 
@@ -79,11 +80,11 @@ test('move outside archive refused: a move takes an inbox file to archive/<date>
     [{ from: 'inbox/skipped/x.txt', date: '2026-12-14' }, /not a file in inbox/],
     [{ from: 'inbox/a.txt', date: '../projects' }, /an archive date/],
   ];
-  for (const [move, message] of refused) await expect(moveFile(home, vault, move, options), JSON.stringify(move)).rejects.toThrow(message);
+  for (const [move, message] of refused) await expect(moveFile(brain, home, vault, move, options), JSON.stringify(move)).rejects.toThrow(message);
   expect(tree()).toEqual(before);
 
-  expect(await moveFile(home, vault, { from: 'inbox/a.txt', date: '2026-12-14' }, options)).toBe('archive/2026-12-14/a-1.txt');
-  expect(await moveFile(home, vault, { from: 'inbox/web/b.txt', date: '2026-12-14' }, options)).toBe('archive/2026-12-14/web-1/b.txt');
+  expect(await moveFile(brain, home, vault, { from: 'inbox/a.txt', date: '2026-12-14' }, options)).toBe('archive/2026-12-14/a-1.txt');
+  expect(await moveFile(brain, home, vault, { from: 'inbox/web/b.txt', date: '2026-12-14' }, options)).toBe('archive/2026-12-14/web-1/b.txt');
   expect(readFileSync(at('archive/2026-12-14/a.txt'), 'utf8')).toBe('older');
   expect(readdirSync(home)).toEqual([]);
 
@@ -92,14 +93,14 @@ test('move outside archive refused: a move takes an inbox file to archive/<date>
   rmSync(at('archive'), { recursive: true });
   mkdirSync(join(dir, 'elsewhere'));
   symlinkSync(join(dir, 'elsewhere'), at('archive'));
-  await expect(moveFile(home, vault, { from: 'inbox/web/b.txt', date: '2026-12-15' }, options)).rejects.toThrow(/not a folder inside the vault/);
+  await expect(moveFile(brain, home, vault, { from: 'inbox/web/b.txt', date: '2026-12-15' }, options)).rejects.toThrow(/not a folder inside the vault/);
   expect(readdirSync(join(dir, 'elsewhere'))).toEqual([]);
   expect(existsSync(at('inbox/web/b.txt'))).toBe(true);
 
   // Nor does one that links to another folder of the vault.
   rmSync(at('archive'));
   symlinkSync(at('projects'), at('archive'));
-  await expect(moveFile(home, vault, { from: 'inbox/web/b.txt', date: '2026-12-15' }, options)).rejects.toThrow(/not a folder inside the vault/);
+  await expect(moveFile(brain, home, vault, { from: 'inbox/web/b.txt', date: '2026-12-15' }, options)).rejects.toThrow(/not a folder inside the vault/);
   expect(readdirSync(at('projects'))).toEqual(['billing.md']);
   expect(existsSync(at('inbox/web/b.txt'))).toBe(true);
 });
@@ -108,11 +109,11 @@ test('home entry: Home.md gains only the project\'s heading and embed, in name o
   const text = '# Home\n\nMy text.\n\n## Tasks by project\n\n### [[projects/zeta|zeta]]\n\n![[projects/zeta#Tasks]]\n\n## Later\n\n- keep\n';
   writeFileSync(at('Home.md'), text);
   const home1 = { note: 'Home.md', kind: 'home', project: 'billing' } as const;
-  await writeNotes(home, vault, 'plan', [home1], options);
-  await writeNotes(home, vault, 'plan', [home1], options);
+  await writeNotes(brain, home, vault, 'plan', [home1], options);
+  await writeNotes(brain, home, vault, 'plan', [home1], options);
   expect(readFileSync(at('Home.md'), 'utf8')).toBe(text.replace('### [[projects/zeta|zeta]]', '### [[projects/billing|billing]]\n\n![[projects/billing#Tasks]]\n\n### [[projects/zeta|zeta]]'));
   // A name no link can carry stays out, and the batch says why.
-  const r = await writeNotes(home, vault, 'plan', [{ note: 'Home.md', kind: 'home', project: 'a#b' }], options);
+  const r = await writeNotes(brain, home, vault, 'plan', [{ note: 'Home.md', kind: 'home', project: 'a#b' }], options);
   expect(r.skipped).toEqual([expect.stringMatching(/^no Tasks embed of projects\/a#b\.md in Home\.md: a#b holds a character/)]);
 });
 
@@ -127,7 +128,7 @@ test('a plan of several notes is one commit with every block id in its subject, 
     { note: 'daily/2026-12-14.md', fresh: '# 2026-12-14\n', kind: 'meeting', heading: '### 09:30 Sync', lines: ['- Sam asked (source: mail)'] },
     { note: 'projects/web.md', fresh: '# web\n', kind: 'append', additions: [{ kind: 'decision', text: '- 2026-12-14 Ship it (source: mail)' }] },
   ];
-  const r = await writeNotes(home, vault, 'plan', writes, options);
+  const r = await writeNotes(brain, home, vault, 'plan', writes, options);
   expect(r.added.map(({ note }) => note)).toEqual(['projects/billing.md', 'daily/2026-12-14.md', 'projects/web.md']);
   const ids = r.added.map(({ id }) => id);
   expect(readFileSync(at('projects/billing.md'), 'utf8')).toBe(`# billing\n\n## Tasks\n\n- [ ] Old (source: chat)\n- [ ] Send it (source: mail) ^${ids[0]}\n`);
@@ -136,7 +137,7 @@ test('a plan of several notes is one commit with every block id in its subject, 
   expect(git('show', '--name-only', '--format=', 'HEAD').stdout.trim().split('\n').sort()).toEqual(['daily/2026-12-14.md', 'projects/billing.md', 'projects/web.md']);
   expect(git('status', '--porcelain').stdout).toBe('');
   // Again: every line is held, so nothing is written.
-  expect((await writeNotes(home, vault, 'plan', writes, options)).added).toEqual([]);
+  expect((await writeNotes(brain, home, vault, 'plan', writes, options)).added).toEqual([]);
   expect(git('log', '--format=%s').stdout.trim().split('\n')).toHaveLength(2);
 });
 
@@ -161,11 +162,11 @@ test('screen drops the line: a line or meeting that breaks a rule stays out, the
   ];
   // A dry run drops the same lines and records nothing.
   const before = tree();
-  const dry = await writeNotes(home, vault, 'plan', writes, { ...options, dryRun: true, drop: true });
+  const dry = await writeNotes(brain, home, vault, 'plan', writes, { ...options, dryRun: true, drop: true });
   expect(dry.added.map(({ note }) => note)).toEqual(['projects/billing.md', 'daily/2026-12-14.md']);
   expect(tree()).toEqual(before);
   expect(readdirSync(home)).toEqual([]);
-  const r = await writeNotes(home, vault, 'plan', writes, { ...options, drop: true, onEvent: (event) => events.push(event) });
+  const r = await writeNotes(brain, home, vault, 'plan', writes, { ...options, drop: true, onEvent: (event) => events.push(event) });
   const ids = r.added.map(({ id }) => id);
   expect(readFileSync(at('projects/billing.md'), 'utf8')).toBe(`# billing\n\n## Tasks\n\n- [ ] Send it (source: mail) ^${ids[0]}\n`);
   expect(readFileSync(at('daily/2026-12-14.md'), 'utf8')).toBe(`# 2026-12-14\n\n## Meetings\n\n### 10:00 Sync ^${ids[1]}\n\n- Fine (source: mail)\n\n` +
@@ -196,7 +197,7 @@ test('screen drops every line: a batch whose every line breaks a rule writes not
   expect(git('add', '-A').status).toBe(0);
   expect(git('commit', '-qm', 'start').status).toBe(0);
   const before = tree();
-  const r = await writeNotes(home, vault, 'plan', [
+  const r = await writeNotes(brain, home, vault, 'plan', [
     { note: 'projects/billing.md', kind: 'append', additions: [{ kind: 'task', text: '- [ ] Call acmecorp (source: mail)' }] },
     { note: 'projects/web.md', fresh: '# web\n', kind: 'append', additions: [{ kind: 'log', text: `- 2026-12-14 Token ${token} (source: mail)` }] },
   ], { ...options, drop: true });
@@ -211,7 +212,7 @@ test('screen drops every line: a batch whose every line breaks a rule writes not
 
 test('screen drops a new note: a note the batch creates whose first line breaks a rule is not created, and the others are written', async () => {
   writeFileSync(at('rules.md'), clients);
-  const r = await writeNotes(home, vault, 'plan', [
+  const r = await writeNotes(brain, home, vault, 'plan', [
     { note: 'projects/acmecorp.md', fresh: '# acmecorp\n', kind: 'append', additions: [{ kind: 'log', text: '- 2026-12-14 Kickoff (source: mail)' }] },
     { note: 'projects/web.md', fresh: '# web\n', kind: 'append', additions: [{ kind: 'log', text: '- 2026-12-14 Shipped (source: mail)' }] },
   ], { ...options, drop: true });

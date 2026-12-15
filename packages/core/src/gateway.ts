@@ -4,9 +4,10 @@
 // repository, whose log is the record of the batches; an append emits one event per line, a supersede one. A batch
 // whose new text breaks a rule of the screen (screen.ts) writes nothing: its refusal gets a `rule.blocked` event that
 // names the rule, never the text or the note. startRepository starts the vault's git repository under the vault lock.
-// writeNotes writes several notes in one batch and one commit: record lines, meetings, new notes, the views of kinds.ts
-// and the Home.md entry of a new project. moveFile moves one inbox file to the archive under the lock and with no
+// writeNotes writes several notes in one batch and one commit: record lines, meetings, new notes, the views of the
+// schema and the Home.md entry of a new project. moveFile moves one inbox file to the archive under the lock and with no
 // commit, as raw material stays out of git; commitMoves records a run's moves in one empty commit that names no file.
+// The record kinds, views and the guard of a batch come from the schema the caller passes (schema.ts).
 import { randomBytes, randomInt } from 'node:crypto';
 import {
   accessSync, type BigIntStats, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, linkSync,
@@ -17,21 +18,21 @@ import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { commit, first, prepare } from './git.ts';
-import { type Kind, kinds, type View, views } from './kinds.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
+import { checkSchema, meetingOf, type Schema } from './schema.ts';
 import { breaking, rules } from './screen.ts';
 import { addLines, fenced, homeEntry, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
 
 // A new line without its block id: a list line with its `(source: ...)`, or for a meeting its `### HH:MM title` line.
-export type Addition = { kind: Kind; text: string };
+export type Addition = { kind: string; text: string };
 // A line as written: its block id without the caret, its 1-based line number in the note and its text with the id.
 export type Added = { id: string; line: number; text: string };
 // The events of data-model.md §9: one for each line a batch adds, emitted after the batch's commit, or one for a batch
 // the screen refuses.
 export type VaultEvent =
-  | { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string }
+  | { type: 'item.added'; id: string; kind: string; note: string; client: string; at: string }
   | { type: 'decision.superseded'; id: string; by: string; note: string; client: string; at: string }
   | { type: 'person.forgotten'; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
@@ -168,16 +169,18 @@ export function read(vault: string, path: string): Snapshot {
 }
 
 // Each addition is one line that the note's structure keeps where it lands: a top-level `- ` list line with a source and
-// no block id that opens no code block, or for a meeting a heading below the `## Meetings` level. An ordered marker
-// such as `2.` cannot interrupt a paragraph, so the line would join the user's text above it.
-function validate({ kind, text }: Addition) {
-  if (!Object.hasOwn(kinds, kind)) throw new Error(`unknown kind: ${kind}`);
+// no block id that opens no code block, or for the meeting kind a heading below the level of its heading, such as
+// `## Meetings`. An ordered marker such as `2.` cannot interrupt a paragraph, so the line would join the user's text
+// above it.
+function validate(schema: Schema, { kind, text }: Addition) {
+  if (!Object.hasOwn(schema.kinds, kind)) throw new Error(`unknown kind: ${kind}`);
   if (/[\r\n]/.test(text)) throw new Error(`a ${kind} line holds a line break: ${JSON.stringify(text)}`);
   // A lone surrogate would reach the note as U+FFFD, unlike the text append returns.
   if (!text.isWellFormed()) throw new Error(`a ${kind} line holds a lone surrogate: ${JSON.stringify(text)}`);
-  if (kind === 'meeting') {
-    if (!/^#{3,6} [^\r\n]*[^\s#]$/.test(text) || / \^[A-Za-z0-9-]+$/.test(text)) {
-      throw new Error(`a meeting line is a ### heading without a block id: ${text}`);
+  const { meeting } = schema.kinds[kind];
+  if (meeting) {
+    if (!new RegExp(`^#{${meeting.level},6} [^\\r\\n]*[^\\s#]$`).test(text) || / \^[A-Za-z0-9-]+$/.test(text)) {
+      throw new Error(`a ${kind} line is a ${'#'.repeat(meeting.level)} heading without a block id: ${text}`);
     }
     return;
   }
@@ -314,13 +317,13 @@ function newId(prefix: string, ids: Set<string>) {
 }
 
 // The note's text with the additions under their headings, and each added line with its id and line number.
-function insert(text: string, path: string, additions: Addition[]) {
+function insert(schema: Schema, text: string, path: string, additions: Addition[]) {
   let lines: string[] = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const eol = /\r?\n/.exec(text)?.[0] ?? '\n';
   const ids = noteIds(text);
   const added: { id: string; at: number; text: string }[] = [];
   for (const { kind, text: body } of additions) {
-    const { prefix, heading } = kinds[kind];
+    const { prefix, heading, meeting } = schema.kinds[kind];
     const id = newId(prefix, ids);
     const note = parse(lines.join(''));
     if (note.front && 'error' in note.front) throw new Error(`${path}: its front matter is broken: ${note.front.error}`);
@@ -342,12 +345,12 @@ function insert(text: string, path: string, additions: Addition[]) {
       const section = sections[index];
       // A list line goes after the section's own lines, before its subsections; a meeting after its subsections.
       let end = section.start + 1 + section.lines.length;
-      if (kind === 'meeting') end = sections.find((s) => s.start > section.start && s.level <= 2)?.start ?? lines.length;
+      if (meeting) end = sections.find((s) => s.start > section.start && s.level <= 2)?.start ?? lines.length;
       pos = end;
       while (pos > section.start + 1 && blank(lines[pos - 1])) pos--;
       // Under a heading with only blank lines, after its first blank line.
       if (pos === section.start + 1 && pos < end) pos++;
-      block = [...(kind === 'meeting' && pos > section.start + 1 && !blank(lines[pos - 1]) ? [eol] : []), line + eol];
+      block = [...(meeting && pos > section.start + 1 && !blank(lines[pos - 1]) ? [eol] : []), line + eol];
     }
     // A code block that never closes runs past every heading, so a line after the last heading would be code.
     if (note.fence && sections.every((section) => section.start < pos)) {
@@ -449,17 +452,6 @@ function current(file: string, snapshot: Snapshot, write: boolean) {
 // known before git is asked. A note the step deletes has an empty `text`.
 type Step = { path: string; text: string; added: Added[]; put: () => void; keep?: true };
 
-// A people folder behind a symbolic link: forget's scan of the vault (notePaths) skips a linked folder while
-// personNotes reads through it, so a forget would miss mentions. The vault takes no write. Its name in any case, as a
-// volume that ignores case finds it.
-function peopleFolder(root: string) {
-  for (const name of readdirSync(root)) {
-    if (name.toLowerCase() === 'people' && lstatSync(join(root, name)).isSymbolicLink()) {
-      throw new Error(`the people folder ${name}/ of the vault is a symbolic link: make it a folder`);
-    }
-  }
-}
-
 // The record of a batch of these steps by `client`, for its commit subject.
 function recordOf(op: Op, client: string, steps: Step[]): Batch {
   if (op === 'view' || op === 'move' || op === 'forget') return { client, op };
@@ -477,22 +469,24 @@ function recordOf(op: Op, client: string, steps: Step[]): Batch {
 // it in (git.ts). After the lock, `onEvent` gets the events `eventsOf` gives; its error propagates, inside the error
 // below when there is one. Throws RuleError, and writes nothing to the vault, when a line breaks a rule of the screen
 // (refuse); ConflictError, and writes nothing, when a note changed after it was read or, for a create, exists;
-// LockError when the lock stays held for `wait` ms; an error, and writes nothing, when the vault's people folder is a
-// symbolic link; an error that names the note when its commit failed, after its events. A dry run runs the checks of
-// the lines and the notes without the lock and returns the steps' lines. It checks no write access (lock, a read-only
-// note) and writes no note, folder, commit or event; a batch the screen refuses throws its RuleError without them. With
-// `drop`, a line the screen finds is left out instead: `drop` takes the found texts with their rules, removes their
-// lines and says how many it removed and whether any write is left; the texts are read and screened again until the
-// screen finds none. Each rule that left a line out gets a `rule.blocked` event (blocked), not in a dry run; a batch
-// with no write left writes nothing. A found text whose line `drop` cannot remove refuses the batch.
+// LockError when the lock stays held for `wait` ms; an error, and writes nothing, when the schema is not valid
+// (checkSchema) or its guard throws, before the screen or under the lock; an error that names the note when its commit
+// failed, after its events. A dry run runs the checks of the lines and the notes without the lock and returns the
+// steps' lines. It checks no write access (lock, a read-only note) and writes no note, folder, commit or event; a batch
+// the screen refuses throws its RuleError without them. With `drop`, a line the screen finds is left out instead:
+// `drop` takes the found texts with their rules, removes their lines and says how many it removed and whether any write
+// is left; the texts are read and screened again until the screen finds none. Each rule that left a line out gets a
+// `rule.blocked` event (blocked), not in a dry run; a batch with no write left writes nothing. A found text whose line
+// `drop` cannot remove refuses the batch.
 async function batch(
-  home: string, vault: string, note: string, op: Op, texts: (root: string) => string[],
+  schema: Schema, home: string, vault: string, note: string, op: Op, texts: (root: string) => string[],
   { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS, onEvent, dryRun }: Options,
   validate: () => void, steps: (write: boolean) => Step[], eventsOf: (added: Added[], at: string) => VaultEvent[],
   drop?: (found: Map<string, string>) => { removed: number; left: boolean },
 ) {
+  checkSchema(schema);
   const root = outsideVault(home, vault);
-  peopleFolder(root);
+  schema.guard(root);
   // Before the validation, whose errors quote the text.
   const left = new Set<string>();
   let found;
@@ -525,8 +519,8 @@ async function batch(
   const release = await lock(home, wait);
   let result;
   try {
-    // Again under the lock: a link made while the batch waited for it.
-    peopleFolder(root);
+    // Again under the lock: a change, such as a link, made while the batch waited for it.
+    schema.guard(root);
     const list = steps(true);
     if (list.length === 0) return [];
     // Before the write, so an error of git writes nothing.
@@ -596,20 +590,20 @@ const checkClient = (client: string) => {
 // `item.added` event per line follows the batch. Throws RuleError, and writes nothing to the vault, when a line breaks
 // a rule of the screen; an error, and writes nothing, for a note the lines cannot go into. The rest is the batch's
 // (batch).
-export async function append(home: string, snapshot: Snapshot, additions: Addition[], options: Options) {
+export async function append(schema: Schema, home: string, snapshot: Snapshot, additions: Addition[], options: Options) {
   checkClient(options.client);
   // Copies: a later change to the caller's objects, such as by a listener, changes neither the lines nor the events.
   const given = additions.map(({ kind, text }): Addition => ({ kind, text }));
   const note = snapshot.path;
   if (given.length === 0) return [];
   const file = locate(snapshot.vault, note);
-  return batch(home, snapshot.vault, note, 'append',
+  return batch(schema, home, snapshot.vault, note, 'append',
     () => given.map((item) => item.text),
     options,
-    () => given.forEach(validate),
+    () => given.forEach((item) => validate(schema, item)),
     (write) => {
       const now = current(file, snapshot, write);
-      const { text, added } = insert(now.text, note, given);
+      const { text, added } = insert(schema, now.text, note, given);
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
       return [{ path, text, added, put: () => replace(file, note, text, now.stat) }];
     },
@@ -660,35 +654,38 @@ function putNew(folder: string, missing: string[], file: string, bytes: string, 
 const breaksSection = (line: string) =>
   /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line) || /^ {0,3}(`{3,}|~{3,})/.test(line) || /^ {0,3}([-=*_])(?:[ \t]*\1)*[ \t]*$/.test(line);
 
-// A supersede of one decision line: its block id, 1-based line number and text before and after, each with its line
-// ending; and the new decision line. `check` throws for a supersede that is no longer the one computed before the lock.
+// A supersede of one line of the record kind `kind`, such as a decision: its block id, 1-based line number and text
+// before and after, each with its line ending; and the new line. `check` throws for a supersede that is no longer the
+// one computed before the lock.
 export type Supersede = {
-  id: string; line: number; before: string; after: string; text: string; check: () => void;
+  kind: string; id: string; line: number; before: string; after: string; text: string; check: () => void;
 };
 
 // Replaces the line `line` of the snapshot's note, which must be `before` and hold ` ^<id>`, by `after`, and adds the
-// new decision line under the note's first `## Decisions` with a new block id: every other byte of the note stays. It
-// returns the old line, then the new one, each with its line number after the write. Under the lock, `check` runs
-// before git's checks, so what is written is what was checked. One `decision.superseded` event follows the batch. The
-// screen reads the old line after the edit and the new line. The rest is the batch's (batch); a dry run runs `check`
-// and writes nothing.
-export async function supersede(home: string, snapshot: Snapshot, change: Supersede, options: Options) {
+// new line under the note's first heading of its kind, such as `## Decisions`, with a new block id: every other byte of
+// the note stays. It returns the old line, then the new one, each with its line number after the write. Under the lock,
+// `check` runs before git's checks, so what is written is what was checked. One `decision.superseded` event follows the
+// batch. The screen reads the old line after the edit and the new line. The rest is the batch's (batch); a dry run runs
+// `check` and writes nothing.
+export async function supersede(schema: Schema, home: string, snapshot: Snapshot, change: Supersede, options: Options) {
   checkClient(options.client);
   const note = snapshot.path;
   const file = locate(snapshot.vault, note);
-  const { id, line, before, after, text, check } = change;
+  const { kind, id, line, before, after, text, check } = change;
   const edited = after.replace(/\r?\n$/, '');
-  const item: Addition = { kind: 'decision', text };
-  const added = await batch(home, snapshot.vault, note, 'supersede',
+  const item: Addition = { kind, text };
+  const added = await batch(schema, home, snapshot.vault, note, 'supersede',
     () => [edited, text],
     options,
     () => {
-      if (!/^d[0-9a-z]{6}$/.test(id)) throw new Error(`a supersede takes a decision's block id, such as d1a2b3c: ${id}`);
+      if (!Object.hasOwn(schema.kinds, kind)) throw new Error(`unknown kind: ${kind}`);
+      const { prefix } = schema.kinds[kind];
+      if (!new RegExp(`^${prefix}[0-9a-z]{${ID_LENGTH}}$`).test(id)) throw new Error(`a supersede takes a ${kind}'s block id, such as ${prefix}1a2b3c: ${id}`);
       const ends = (row: string) => row.endsWith(` ^${id}${row.slice(row.trimEnd().length)}`);
       if (!ends(before) || !ends(after.replace(/\r?\n$/, '')) || /[\r\n]/.test(edited) || !edited.isWellFormed()) {
         throw new Error(`a supersede changes one line that holds ^${id}`);
       }
-      validate(item);
+      validate(schema, item);
     },
     (write) => {
       const now = current(file, snapshot, write);
@@ -696,7 +693,7 @@ export async function supersede(home: string, snapshot: Snapshot, change: Supers
       if (lines[line - 1] !== before) throw new ConflictError(`${note}:${line} is not the line to supersede; read it again`);
       check();
       const changed = [...lines.slice(0, line - 1), after, ...lines.slice(line)].join('');
-      const { text: final, added: [next] } = insert(changed, note, [item]);
+      const { text: final, added: [next] } = insert(schema, changed, note, [item]);
       // The old line's number after the new line above it, when insert put it there.
       const old = { id, line: next.line <= line ? line + 1 : line, text: edited };
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
@@ -717,10 +714,10 @@ function remove(file: string, path: string, read: Stat) {
 // Forgets a person: deletes the person note of the snapshot, in one batch and one commit whose subject and
 // `person.forgotten` event name no person or path. A note that changed after its snapshot refuses the forget
 // (ConflictError) and writes nothing. The rest is the batch's (batch).
-export async function forget(home: string, vault: string, snapshot: Snapshot, options: Options) {
+export async function forget(schema: Schema, home: string, vault: string, snapshot: Snapshot, options: Options) {
   checkClient(options.client);
   const file = locate(vault, snapshot.path);
-  return batch(home, vault, 'the forget', 'forget', () => [], options, () => {},
+  return batch(schema, home, vault, 'the forget', 'forget', () => [], options, () => {},
     (write) => {
       const now = current(file, snapshot, write);
       const path = relative(realpathSync(vault), file).split(sep).join('/');
@@ -731,10 +728,11 @@ export async function forget(home: string, vault: string, snapshot: Snapshot, op
 
 // One write of a batch of several notes (writeNotes). `fresh` is the text a missing note starts as.
 // - append: record lines, each under its kind's heading with a new block id; a line the section holds is skipped.
-// - meeting: a `### HH:MM title` meeting of a daily note with a new block id, unless the note has it, and its outcome
-//   lines under it, each with its source and without an id; a line the meeting holds is skipped.
+// - meeting: a record of the schema's meeting kind, such as a `### HH:MM title` meeting of a daily note, with a new block
+//   id, unless the note has it, and its outcome lines under it, each with its source and without an id; a line the
+//   meeting holds is skipped.
 // - create: a new note of the text; a note that starts with the text stays as it is, one with other text is refused.
-// - view: lines of a view of kinds.ts (`views`), without block ids (viewText). `screen`, when given, names the lines of
+// - view: lines of a view of the schema, without block ids (viewText). `screen`, when given, names the lines of
 //   the view the screen reads, such as the daily review's lines from the plan, and leaves out those it copies from
 //   notes the screen passed or names from rules.md; each must be one of its lines.
 // - home: the Tasks embed of a project in Home.md (sections.ts); a missing Home.md stays missing, and one that cannot
@@ -743,43 +741,31 @@ export type NoteWrite = { note: string; fresh?: string } & (
   | { kind: 'append'; additions: Addition[] }
   | { kind: 'meeting'; heading: string; lines: string[] }
   | { kind: 'create'; text: string }
-  | { kind: 'view'; view: View; lines: string[]; screen?: string[] }
+  | { kind: 'view'; view: string; lines: string[]; screen?: string[] }
   | { kind: 'home'; project: string }
 );
 // The guard of a batch: `check`, under the lock, throws for a change that is no longer the one computed before it.
 export type Guard = { check: () => void };
 
-// The most lines of the weekly status, the five-minute limit of templates/core.md for the whole section.
-const WEEKLY_MAX = 20;
-const viewLine = /^- (?!\[.\]).*\(source: .+\)$/;
-// The lines a view takes: a review's block of `###` headings, list lines and the health record; the Health block's list
-// lines and record; and list lines that name their source for the weekly status and `Working with`.
-const viewLines: Record<View, RegExp> = {
-  Review: /^(|### [^\s#].*|- .*|<!-- health \{.*\} -->)$/,
-  Health: /^(- .*|<!-- health \{.*\} -->)$/,
-  'Weekly status': viewLine,
-  'Working with': viewLine,
-};
-
-// The note's text with the view's lines. The review goes at the note's end, after a blank line, as `## Review` with its
-// block; the Health lines under `### Health` of the first `## Review`; the weekly status and `Working with` lines under
-// their heading, once each, the weekly status within WEEKLY_MAX lines unless the user grew it, and "- None" only to
-// start it.
-function viewText(note: string, text: string, view: View, lines: string[]) {
-  if (view === 'Review') {
+// The note's text with the lines of the view by its placement (schema.ts): at the note's end, after a blank line, as a
+// section of its heading; or under its heading path, once each, within `max` lines unless the user grew it, and `empty`
+// only to start it.
+function viewText(schema: Schema, note: string, text: string, view: string, lines: string[]) {
+  const { place } = schema.views[view];
+  if ('at' in place) {
     if (fenced(rowsOf(text))) throw new Error(`${note} ends inside a code fence that never closes; close it and run again`);
-    return `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}\n## Review\n\n${lines.join('\n')}\n`;
+    return `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}\n## ${view}\n\n${lines.join('\n')}\n`;
   }
-  if (view === 'Health') return addLines(note, text, ['## Review', '### Health'], lines);
-  if (view === 'Working with') return addLines(note, text, ['## Working with'], lines);
-  const held = sectionRows(text, ['## Weekly status']);
-  if (held === undefined) return addLines(note, text, ['## Weekly status'], lines.length > 0 ? lines : ['- None']);
+  const { under, empty, max } = place;
+  const held = sectionRows(text, under);
+  if (held === undefined) return addLines(note, text, under, lines.length === 0 && empty !== undefined ? [empty] : lines);
   const items = held.filter((row) => row.startsWith('- '));
   const count = items.length + unheld(items, lines).length;
-  if (count > WEEKLY_MAX && count > items.length) {
-    throw new Error(`${note} would hold ${count} weekly status lines: at most ${WEEKLY_MAX}, so it reads in five minutes`);
+  if (max !== undefined && count > max.lines && count > items.length) {
+    throw new Error(`${note} would hold ${count} ${view.toLowerCase()} lines: at most ${max.lines}, ${max.why}`);
   }
-  return lines.length > 0 ? addLines(note, text, ['## Weekly status'], lines) : text;
+  // A section that holds every line stays as it is: addLines adds none.
+  return addLines(note, text, under, lines);
 }
 
 // The new lines of a write that the screen reads.
@@ -794,41 +780,46 @@ export function textsOf(write: NoteWrite) {
 }
 
 // Checks a write by its shape, before the lock.
-function checkWrite(write: NoteWrite) {
+function checkWrite(schema: Schema, write: NoteWrite) {
   const { note } = write;
   if (write.fresh !== undefined) wellFormed(`the new text of ${note}`, write.fresh);
-  const daily = /^daily\/(\d{4}-\d{2}-\d{2})\.md$/.exec(note);
   switch (write.kind) {
     case 'append':
       for (const item of write.additions) {
-        if (item.kind === 'meeting') throw new Error('a meeting goes in as a meeting write');
-        validate(item);
+        if (Object.hasOwn(schema.kinds, item.kind) && schema.kinds[item.kind].meeting) throw new Error(`a ${item.kind} goes in as a meeting write`);
+        validate(schema, item);
       }
       return;
-    case 'meeting':
-      if (!daily || !isDate(daily[1])) throw new Error(`a meeting goes into a daily note, daily/<YYYY-MM-DD>.md: ${note}`);
-      if (!/^### \d\d:\d\d \S/.test(write.heading)) throw new Error(`a meeting heading is ### HH:MM title: ${write.heading}`);
-      validate({ kind: 'meeting', text: write.heading });
+    case 'meeting': {
+      const meeting = meetingOf(schema);
+      if (!meeting) throw new Error(`a meeting write takes a meeting kind, and the schema has none: ${note}`);
+      const { kind, folder, level } = meeting;
+      const dated = note.startsWith(`${folder}/`) ? /^(\d{4}-\d{2}-\d{2})\.md$/.exec(note.slice(folder.length + 1)) : null;
+      if (!dated || !isDate(dated[1])) throw new Error(`a ${kind} goes into a ${folder} note, ${folder}/<YYYY-MM-DD>.md: ${note}`);
+      const hashes = `${'#'.repeat(level)} `;
+      if (!write.heading.startsWith(hashes) || !meeting.title.test(write.heading.slice(hashes.length))) {
+        throw new Error(`a ${kind} heading is ${hashes}${meeting.form}: ${write.heading}`);
+      }
+      validate(schema, { kind, text: write.heading });
       for (const line of write.lines) {
         const parts = parseLine(line);
         if (/[\r\n]/.test(line) || !line.isWellFormed() || breaksSection(line) || !parts || parts.indent !== '' ||
           parts.marker !== '-' || parts.end !== '' || parts.id !== undefined || parts.author !== 'agent') {
-          throw new Error(`a meeting line is a top-level - list line with a (source: ...) and without a block id: ${line}`);
+          throw new Error(`a ${kind} line is a top-level - list line with a (source: ...) and without a block id: ${line}`);
         }
       }
       return;
+    }
     case 'create':
       wellFormed(note, write.text);
       return;
     case 'view': {
-      if (!Object.hasOwn(views, write.view)) throw new Error(`no view under the heading ${write.view}`);
-      const target = views[write.view];
-      const where = target === 'daily' ? daily !== null && isDate(daily[1]) : /^people\/(?:[^/]+\/)?[^/]+\.md$/.test(note);
-      if (!where) {
-        throw new Error(`the view ${write.view} goes into ${target === 'daily' ? 'a daily note, daily/<YYYY-MM-DD>.md' : 'a people note'}: ${note}`);
-      }
+      if (!Object.hasOwn(schema.views, write.view)) throw new Error(`no view under the heading ${write.view}`);
+      const { notes, line: form } = schema.views[write.view];
+      const at = notes.path.exec(note);
+      if (at === null || (notes.date && !isDate(at[1]))) throw new Error(`the view ${write.view} goes into ${notes.label}: ${note}`);
       for (const line of write.lines) {
-        if (/[\r\n]/.test(line) || !line.isWellFormed() || breaksSection(line) || !viewLines[write.view].test(line)) {
+        if (/[\r\n]/.test(line) || !line.isWellFormed() || breaksSection(line) || !form.test(line)) {
           throw new Error(`a line of the view ${write.view} is not of its form: ${JSON.stringify(line)}`);
         }
       }
@@ -848,7 +839,7 @@ function checkWrite(write: NoteWrite) {
 // instead of refusing (drop below). Returns the added lines with their notes, the notes it changed, and why a Home.md
 // entry or a line stayed out. The rest is the batch's.
 export async function writeNotes(
-  home: string, vault: string, op: 'view' | Multi, given: NoteWrite[], options: Options & { drop?: boolean },
+  schema: Schema, home: string, vault: string, op: 'view' | Multi, given: NoteWrite[], options: Options & { drop?: boolean },
 ) {
   checkClient(options.client);
   // A copy: a later change to the caller's objects changes nothing of the batch. It holds the writes as given, less the
@@ -859,7 +850,7 @@ export async function writeNotes(
   if (!isMulti(op) && (notes.length > 1 || writes.some((write) => write.kind !== op))) throw new Error(`a ${op} batch makes ${op} writes to one note`);
   for (const note of notes) noteParts(vault, note);
   const dropped: string[] = [];
-  const kindOf = new Map<string, Kind>();
+  const kindOf = new Map<string, string>();
   const skipped: string[] = [];
   const changed: string[] = [];
   const out: (Added & { note: string })[] = [];
@@ -922,22 +913,24 @@ export async function writeNotes(
           if (now && !now.text.startsWith(entry.text)) throw new ConflictError(`${note} exists with other text`);
         } else if (entry.kind === 'append') {
           for (const item of entry.additions) {
-            if (unheld(sectionRows(text, [`## ${kinds[item.kind].heading}`]) ?? [], [item.text]).length === 0) continue;
-            const result = insert(text, note, [item]);
+            if (unheld(sectionRows(text, [`## ${schema.kinds[item.kind].heading}`]) ?? [], [item.text]).length === 0) continue;
+            const result = insert(schema, text, note, [item]);
             text = result.text;
             ids.push(result.added[0].id);
             kindOf.set(result.added[0].id, item.kind);
           }
         } else if (entry.kind === 'meeting') {
-          if (sectionRows(text, ['## Meetings', entry.heading]) === undefined) {
-            const result = insert(text, note, [{ kind: 'meeting', text: entry.heading }]);
+          // checkWrite refused a meeting write against a schema without a meeting kind.
+          const { kind, heading } = meetingOf(schema)!;
+          if (sectionRows(text, [`## ${heading}`, entry.heading]) === undefined) {
+            const result = insert(schema, text, note, [{ kind, text: entry.heading }]);
             text = result.text;
             ids.push(result.added[0].id);
-            kindOf.set(result.added[0].id, 'meeting');
+            kindOf.set(result.added[0].id, kind);
           }
-          text = addLines(note, text, ['## Meetings', entry.heading], entry.lines);
+          text = addLines(note, text, [`## ${heading}`, entry.heading], entry.lines);
         } else if (entry.kind === 'view') {
-          text = viewText(note, text, entry.view, entry.lines);
+          text = viewText(schema, note, text, entry.view, entry.lines);
         } else {
           try {
             text = homeEntry(text, entry.project);
@@ -1035,7 +1028,7 @@ export async function writeNotes(
     writes.push(...rest);
     return { removed, left: writes.length > 0 };
   };
-  await batch(home, vault, notes.length === 1 ? notes[0] : `the ${op}`, op, texts, options, () => writes.forEach(checkWrite), steps,
+  await batch(schema, home, vault, notes.length === 1 ? notes[0] : `the ${op}`, op, texts, options, () => writes.forEach((write) => checkWrite(schema, write)), steps,
     (added, at) => added.map(({ id }): VaultEvent => ({
       type: 'item.added', id, kind: kindOf.get(id)!, note: out.find((entry) => entry.id === id)!.note, client: options.client, at,
     })), options.drop ? drop : undefined);
@@ -1063,11 +1056,11 @@ export type Move = { from: string; date: string };
 // a missing one is made. The batch, op `move`, has no commit, as raw material stays out of git: the caller records its
 // run's moves with commitMoves. It reads no text, so the screen does not apply, and it emits no event. `guard` checks the
 // move under the lock before the move. The rest is the batch's.
-export async function moveFile(home: string, vault: string, move: Move, options: Options & { guard?: Guard }) {
+export async function moveFile(schema: Schema, home: string, vault: string, move: Move, options: Options & { guard?: Guard }) {
   checkClient(options.client);
   const { from, date } = move;
   let dest = '';
-  await batch(home, vault, from, 'move', () => [], options, () => {
+  await batch(schema, home, vault, from, 'move', () => [], options, () => {
     if (inboxFolder(from) === undefined) throw new Error(`${from} is not a file in inbox/ or one of its folders`);
     if (!isDate(date)) throw new Error(`an archive date is YYYY-MM-DD: ${date}`);
   }, () => {

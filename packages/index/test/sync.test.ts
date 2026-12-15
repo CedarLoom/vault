@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { append, read as readNote } from '@second-brain/core';
+import { append, brain, read as readNote } from '@second-brain/core';
 import { afterEach, expect, test } from 'vitest';
 import { apply, rebuild, sync } from '../src/index.ts';
 
@@ -286,7 +286,7 @@ test('event sync: a gateway write shows in the index through its event, without 
   rebuild(source, home);
   // A change that only a rescan would find.
   writeFileSync(join(source, 'projects/cart.md'), '## Tasks\n\n- [ ] Rename the cart (source: chat) ^t2abc\n');
-  const added = await append(home, readNote(source, 'projects/shop.md'),
+  const added = await append(brain, home, readNote(source, 'projects/shop.md'),
     [{ kind: 'task', text: '- [ ] Print labels (source: chat 2026-12-13)' }],
     { client: 'cli', onEvent: (event) => apply(source, home, event) });
   expect(added).toHaveLength(1);
@@ -304,7 +304,7 @@ test('event sync: a batch the rules screen refuses leaves the index unchanged', 
   });
   const home = folder();
   rebuild(source, home);
-  const error = await append(home, readNote(source, 'projects/shop.md'),
+  const error = await append(brain, home, readNote(source, 'projects/shop.md'),
     [{ kind: 'task', text: '- [ ] Ask about the salary (source: chat)' }],
     { client: 'cli', onEvent: (event) => apply(source, home, event) }).then(() => undefined, (error: Error) => error);
   expect(error?.message).toBe('refused by the rule "Pay" in rules.md');
@@ -324,7 +324,7 @@ async function eventThrough(path: string) {
   symlinkSync(join(source, 'projects'), join(source, 'link'));
   const home = folder();
   rebuild(source, home);
-  const added = await append(home, readNote(source, path), [{ kind: 'task', text: '- [ ] Print labels (source: chat)' }],
+  const added = await append(brain, home, readNote(source, path), [{ kind: 'task', text: '- [ ] Print labels (source: chat)' }],
     { client: 'cli', onEvent: (event) => apply(source, home, event) });
   expect(rows(read(home), 'SELECT id, note FROM items ORDER BY line')).toEqual([
     { id: 't1abc', note: 'projects/shop.md' }, { id: added[0].id, note: 'projects/shop.md' },

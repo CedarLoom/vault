@@ -2,6 +2,7 @@
 // daily run wrote and the lines under each meeting heading. Reads only, each note as the gateway reads one: a link, a
 // path outside the vault or a note that is no valid UTF-8 is not read but listed, so the rest of the brief still prints.
 import { read } from './gateway.ts';
+import { brain } from './kinds.ts';
 import { reviews } from './health.ts';
 import { parse } from './note.ts';
 import { records, unfenced } from './records.ts';
@@ -40,7 +41,7 @@ export function day(vault: string, date: string): Day {
   const run = runs[at];
   const meetings = notes.flatMap(({ note, text }) => {
     const parsed = parse(text);
-    const found = new Map(records(parsed, note).filter((item) => item.kind === 'meeting').map((item) => [item.line, item]));
+    const found = new Map(records(brain, parsed, note).filter((item) => item.kind === 'meeting').map((item) => [item.line, item]));
     const out: Day['meetings'] = [];
     let current: Day['meetings'][number] | undefined;
     let line = (parsed.front?.lines.length ?? 0) + parsed.lines.length;

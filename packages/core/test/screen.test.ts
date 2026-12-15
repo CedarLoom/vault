@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { writeNotes } from '../src/gateway.ts';
-import { type Addition, append, read, RuleError, type VaultEvent } from '../src/index.ts';
+import { type Addition, append, brain, read, RuleError, type VaultEvent } from '../src/index.ts';
 
 // A scratch config folder and vault per test: never the real ones.
 let dir: string;
@@ -34,7 +34,7 @@ const note = () => readFileSync(join(vault, path), 'utf8');
 const tail = 'Zq7Xw3Kp9Rt2Vm5Ny8Lb4Hc6Jd1Fg0SaE'.repeat(2);
 
 async function refused(additions: Addition[], onEvent?: (event: VaultEvent) => void) {
-  const error = await append(home, read(vault, path), additions, { client: 'cli', onEvent }).then(
+  const error = await append(brain, home, read(vault, path), additions, { client: 'cli', onEvent }).then(
     () => undefined, (error: unknown) => error,
   );
   expect(error).toBeInstanceOf(RuleError);
@@ -46,7 +46,7 @@ test('a skip line term refuses the whole batch with the rule heading and leaves 
   expect(error.rule).toBe('Pay');
   expect(error.message).toBe('refused by the rule "Pay" in rules.md');
   expect(note()).toBe(plain);
-  const [added] = await append(home, read(vault, path), [clean], { client: 'cli' });
+  const [added] = await append(brain, home, read(vault, path), [clean], { client: 'cli' });
   expect(note()).toBe(`${plain}${added.text}\n`);
 });
 
@@ -90,7 +90,7 @@ test('blocked writes nothing: a refused append and a screen drop each emit one r
   expect(events).toEqual([{ type: 'rule.blocked', rule: 'Payroll channel', client: 'cli', at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) }]);
   expect(readdirSync(home)).toEqual(before);
   events.length = 0;
-  const result = await writeNotes(home, vault, 'plan', [{ note: path, kind: 'append', additions: [line('Salary band')] }], {
+  const result = await writeNotes(brain, home, vault, 'plan', [{ note: path, kind: 'append', additions: [line('Salary band')] }], {
     client: 'cli', drop: true, onEvent: (event) => events.push(event),
   });
   expect(result.skipped).toEqual(['a line for projects/billing.md was left out by the rule "Pay"']);

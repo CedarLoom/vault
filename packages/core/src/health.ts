@@ -7,6 +7,7 @@ import { basename, join } from 'node:path';
 import { type Front, frontMatter, unquote } from './front.ts';
 import { commitMoves, moveFile, type Options } from './gateway.ts';
 import { inboxFiles, localDate } from './inbox.ts';
+import { brain } from './kinds.ts';
 import { bare, levels } from './sections.ts';
 import { coreFields, packs } from './templates.ts';
 import { DUE, isDate, uncomment } from './values.ts';
@@ -513,7 +514,7 @@ export async function healthStep(home: string, vault: string, config: HealthConf
   let moves = 0;
   for (const f of r.findings.filter((x) => x.fix === 'auto')) {
     try {
-      done.push(`- Done ${f.id}: moved ${q(f.path)} to ${q(await moveFile(home, vault, { from: f.path, date }, options))}`);
+      done.push(`- Done ${f.id}: moved ${q(f.path)} to ${q(await moveFile(brain, home, vault, { from: f.path, date }, options))}`);
       moves++;
       counts[f.check]--;
     } catch (error) {

@@ -1,5 +1,5 @@
-// The names of the person notes in people/, as forget.ts compares them.
-import { readFileSync } from 'node:fs';
+// The names of the person notes in people/, as forget.ts compares them, and the people folder check of every batch.
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
@@ -44,4 +44,15 @@ export function personNotes(root: string) {
     const names = [name, ...aliases].map(key).filter((each) => each.trim() !== '');
     return { path, names };
   });
+}
+
+// A people folder behind a symbolic link: forget's scan of the vault (notePaths) skips a linked folder while
+// personNotes reads through it, so a forget would miss mentions. The vault takes no write. Its name in any case, as a
+// volume that ignores case finds it. Second-brain's schema guard (kinds.ts).
+export function peopleFolder(root: string) {
+  for (const name of readdirSync(root)) {
+    if (name.toLowerCase() === 'people' && lstatSync(join(root, name)).isSymbolicLink()) {
+      throw new Error(`the people folder ${name}/ of the vault is a symbolic link: make it a folder`);
+    }
+  }
 }

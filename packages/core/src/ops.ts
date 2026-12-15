@@ -7,7 +7,7 @@ import { Achievement, Decision, IsoDate } from '@second-brain/schema';
 import {
   type Added, append, ConflictError, type Options, outsideVault, read, type Snapshot, supersede,
 } from './gateway.ts';
-import { type Kind, kinds } from './kinds.ts';
+import { brain, type Kind } from './kinds.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
@@ -41,7 +41,7 @@ const schemas = { decision: Decision, achievement: Achievement } as const;
 type ListKind = keyof typeof schemas;
 // The fields that hold a block id or goal id, which the line writes with its caret and reads back without.
 const blockRefs = new Set(['supersedes', 'goal']);
-const article = (kind: Kind) => `${kind === 'achievement' ? 'an' : 'a'} ${kind}`;
+const article = (kind: string) => `${kind === 'achievement' ? 'an' : 'a'} ${kind}`;
 
 // Throws when the record as read back breaks its kind's schema. The error names the part that fails and can quote the
 // name of a field the text holds, so it comes after the screen.
@@ -70,7 +70,7 @@ function shape(kind: 'achievement' | 'decision', date: string, text: string, sou
   const given = fields.flatMap(([key, value]) => (value === undefined ? [] : [value].flat().map((one) => [key, one])));
   const body = `${text}${given.map(([key, value]) => ` [${key}:: ${blockRefs.has(key) ? '^' : ''}${value}]`).join('')}`;
   const line = `- ${date} ${body} (source: ${source})`;
-  const read = (text: string) => records(parse(`## ${kinds[kind].heading}\n${text}\n`), 'note.md');
+  const read = (text: string) => records(brain, parse(`## ${brain.kinds[kind].heading}\n${text}\n`), 'note.md');
   const verify = () => {
     const items = read(line);
     if (items.length === 1) check(kind, items[0].record);
@@ -103,8 +103,8 @@ async function add(home: string, snapshot: Snapshot, kind: Kind, { line, verify 
   const top = rawFolder(root, note);
   if (top) throw new ShapeError(`${article(kind)} goes into a note, not into ${top}/: ${note}`);
   const addition = [{ kind, text: line }];
-  if (screen(rules(root), [line])) return { note, ...(await append(home, snapshot, addition, options))[0] };
-  const found = records(parse(snapshot.text), note).find(verify());
+  if (screen(rules(root), [line])) return { note, ...(await append(brain, home, snapshot, addition, options))[0] };
+  const found = records(brain, parse(snapshot.text), note).find(verify());
   if (found) {
     // The twin as the note holds it now: append refuses a changed note the same way.
     const now = read(snapshot.vault, note);
@@ -117,7 +117,7 @@ async function add(home: string, snapshot: Snapshot, kind: Kind, { line, verify 
       text: snapshot.text.split(/\r?\n/)[found.line - 1],
     };
   }
-  const [added] = await append(home, snapshot, addition, options);
+  const [added] = await append(brain, home, snapshot, addition, options);
   // The line as append would write it, without its block id.
   const text = added.text.slice(0, -` ^${added.id}`.length);
   return options.dryRun ? { note, dryRun: true, line: added.line, text } : { note, ...added };
@@ -153,7 +153,7 @@ export function findItem(vault: string, id: string) {
       continue;
     }
     const lines = snapshot.text.split(/\r?\n/);
-    for (const item of records(parse(snapshot.text), note)) {
+    for (const item of records(brain, parse(snapshot.text), note)) {
       if (item.record.id === id) found.push({ snapshot, item, text: lines[item.line - 1] });
     }
   }
@@ -165,7 +165,7 @@ export function findItem(vault: string, id: string) {
 // that the agent wrote, with its `(source: ...)`. Throws ShapeError for any other. Its snapshot, record, line with its
 // line ending, parsed parts, `<note>:<line>` and the vault's real path.
 function editable(vault: string, id: string, op: string, kind: 'decision') {
-  const prefix = kinds[kind].prefix;
+  const prefix = brain.kinds[kind].prefix;
   if (!new RegExp(`^${prefix}[0-9a-z]{6}$`).test(id)) {
     throw new ShapeError(`a ${op} takes the block id of ${article(kind)} the core wrote, such as ${prefix}1a2b3c: ${id}`);
   }
@@ -243,8 +243,8 @@ export async function previewSupersede(
 ): Promise<SupersedePreview> {
   outsideVault(home, vault);
   const { snapshot, line, before, after, draft, change } = supersedeOf(vault, id, input);
-  const [, next] = await supersede(home, snapshot, {
-    id, line, before, after, text: draft.line,
+  const [, next] = await supersede(brain, home, snapshot, {
+    kind: 'decision', id, line, before, after, text: draft.line,
     check: () => {
       if (supersedeOf(vault, id, input).change !== change) {
         throw new ConflictError(`${snapshot.path}:${line} changed while it was read; preview it again`);
@@ -266,8 +266,8 @@ export async function supersedeDecision(
 ): Promise<SupersedeResult> {
   outsideVault(home, vault);
   const { snapshot, line, before, after, draft, change } = supersedeOf(vault, id, input);
-  const [old, next] = await supersede(home, snapshot, {
-    id, line, before, after, text: draft.line,
+  const [old, next] = await supersede(brain, home, snapshot, {
+    kind: 'decision', id, line, before, after, text: draft.line,
     check: () => {
       if (supersedeOf(vault, id, input).change !== change) {
         throw new ConflictError(`${snapshot.path}:${line} or its new line changed after it was read; run it again`);

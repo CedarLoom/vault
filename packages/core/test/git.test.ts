@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { commitMoves, moveFile, type NoteWrite, writeNotes } from '../src/gateway.ts';
 import {
-  type Addition, append, read, startRepository, supersedeDecision, type VaultEvent,
+  type Addition, append, brain, read, startRepository, supersedeDecision, type VaultEvent,
 } from '../src/index.ts';
 
 // A test sets `fault.renameSync` to stand in for the gateway's, `real` being node's.
@@ -75,7 +75,7 @@ function repository() {
 }
 async function write(client = 'cli') {
   const events: VaultEvent[] = [];
-  const [added] = await append(home, read(vault, path), [log], { client, onEvent: (event) => events.push(event) });
+  const [added] = await append(brain, home, read(vault, path), [log], { client, onEvent: (event) => events.push(event) });
   return { id: added.id, events };
 }
 
@@ -94,8 +94,8 @@ test('one batch gives one commit naming the client, the op and the id, one item.
 // A2: every batch's commit subject starts with `<client>: <op>`, so the vault's git log records it.
 test('commit names the op: an append and a plan, and the config folder stays empty', async () => {
   repository();
-  const [line] = await append(home, read(vault, path), [log], { client: 'test' });
-  await writeNotes(home, vault, 'plan', [{ note: path, kind: 'append', additions: [{ kind: 'log', text: '- 2026-12-13 Paid (source: chat)' }] }], { client: 'test' });
+  const [line] = await append(brain, home, read(vault, path), [log], { client: 'test' });
+  await writeNotes(brain, home, vault, 'plan', [{ note: path, kind: 'append', additions: [{ kind: 'log', text: '- 2026-12-13 Paid (source: chat)' }] }], { client: 'test' });
   const [plan, appended] = subjects();
   expect(appended).toBe(`test: append ${line.id} to projects/billing.md`);
   expect(plan).toMatch(/^test: plan l[0-9a-z]{6} in projects\/billing\.md$/);
@@ -111,7 +111,7 @@ test('move commits: a run\'s archive moves get one empty commit with their count
   git(vault, 'add', 'staged.md');
   const options = { client: 'test' };
   const head = git(vault, 'rev-parse', 'HEAD');
-  for (const from of ['inbox/a.txt', 'inbox/web/b.txt']) await moveFile(home, vault, { from, date: '2026-12-15' }, options);
+  for (const from of ['inbox/a.txt', 'inbox/web/b.txt']) await moveFile(brain, home, vault, { from, date: '2026-12-15' }, options);
   // The moves themselves make no commit.
   expect(git(vault, 'rev-parse', 'HEAD')).toBe(head);
   await commitMoves(home, vault, 2, '2026-12-15', options);
@@ -133,7 +133,7 @@ test('a note whose name has decomposed accents gets its commit', async () => {
   const name = 'projects/Jose\u0301.md';
   writeFileSync(join(vault, name), plain);
   repository();
-  const [added] = await append(home, read(vault, name), [log], { client: 'cli' });
+  const [added] = await append(brain, home, read(vault, name), [log], { client: 'cli' });
   expect(git(vault, 'log', '-1', '--format=%s')).toMatch(new RegExp(`^cli: append ${added.id} to projects/Jos`));
   expect(git(vault, 'status', '--porcelain')).toBe('');
 });
@@ -276,12 +276,12 @@ test('commit leaves out an ignored note of a batch of two: the commit and its su
   git(vault, 'add', '.gitignore');
   git(vault, 'commit', '-q', '-m', 'ignore');
   const writes: NoteWrite[] = ['projects/jane-doe.md', path].map((at) => ({ note: at, kind: 'append', additions: [log] }));
-  await writeNotes(home, vault, 'plan', writes, { client: 'cli' });
+  await writeNotes(brain, home, vault, 'plan', writes, { client: 'cli' });
   expect(git(vault, 'show', '--name-only', '--format=%s', 'HEAD').trim().split('\n')).toEqual([expect.stringMatching(/^cli: plan .* projects\/billing\.md$/), '', path]);
   expect(git(vault, 'log', '--format=%s')).not.toContain('jane-doe');
   // Only the ignored note: no commit.
   const head = git(vault, 'rev-parse', 'HEAD').trim();
-  await writeNotes(home, vault, 'plan', [{ note: 'projects/jane-doe.md', kind: 'append', additions: [{ kind: 'log', text: '- 2026-12-13 Paid (source: chat)' }] }], { client: 'cli' });
+  await writeNotes(brain, home, vault, 'plan', [{ note: 'projects/jane-doe.md', kind: 'append', additions: [{ kind: 'log', text: '- 2026-12-13 Paid (source: chat)' }] }], { client: 'cli' });
   expect(readFileSync(join(vault, 'projects/jane-doe.md'), 'utf8')).toContain('- 2026-12-13 Paid (source: chat) ^l');
   expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(head);
 });
@@ -297,7 +297,7 @@ test('commit leaves out a note in a nested repository, and neither repository ch
   git(vault, '-c', 'advice.addEmbeddedRepo=false', 'add', 'sub');
   git(vault, 'commit', '-q', '-m', 'add sub');
   const head = git(vault, 'rev-parse', 'HEAD').trim();
-  const [entry] = await append(home, read(vault, 'sub/n.md'), [log], { client: 'cli' });
+  const [entry] = await append(brain, home, read(vault, 'sub/n.md'), [log], { client: 'cli' });
   expect(readFileSync(join(sub, 'n.md'), 'utf8')).toContain(` ^${entry.id}\n`);
   expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(head);
 });
@@ -306,7 +306,7 @@ test('a failed commit keeps the write and names the written ids', async () => {
   const start = repository();
   writeFileSync(join(vault, '.git', 'index.lock'), '');
   const events: VaultEvent[] = [];
-  const error = await append(home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) })
+  const error = await append(brain, home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) })
     .catch((error: Error) => error);
   expect((error as Error).message).toMatch(/^projects\/billing\.md: l[0-9a-z]{6} were written but not committed: git add failed in .*index\.lock/s);
   const id = (error as Error).message.split(' ')[1];
@@ -318,7 +318,7 @@ test('a failed commit keeps the write and names the written ids', async () => {
 test('a listener that throws null still gets the written ids and the commit failure to the caller', async () => {
   repository();
   writeFileSync(join(vault, '.git', 'index.lock'), '');
-  const error = await append(home, read(vault, path), [log], {
+  const error = await append(brain, home, read(vault, path), [log], {
     client: 'cli',
     onEvent: () => {
       throw null;
@@ -374,7 +374,7 @@ test('a listener that changes the additions still gets one event per line with i
   const task: Addition = { kind: 'task', text: '- [ ] Send the reminders (source: chat)' };
   const additions = [log, task];
   const kinds: string[] = [];
-  const added = await append(home, read(vault, path), additions, {
+  const added = await append(brain, home, read(vault, path), additions, {
     client: 'cli',
     onEvent: (event) => {
       kinds.push(event.kind);
@@ -401,13 +401,13 @@ test('a failed note write leaves the note, the repository and the config folder 
 test('a config folder inside the vault is refused before any write', async () => {
   const inside = join(vault, 'config');
   mkdirSync(inside);
-  await expect(append(inside, read(vault, path), [log], { client: 'cli' })).rejects.toThrow(/lies inside the vault/);
+  await expect(append(brain, inside, read(vault, path), [log], { client: 'cli' })).rejects.toThrow(/lies inside the vault/);
   expect(readFileSync(note, 'utf8')).toBe(plain);
   expect(readdirSync(inside)).toEqual([]);
 });
 
 test.each(['', 'CLI', '-cli', 'cli\nx', 'a'.repeat(65)])('refuses the client %j', async (client) => {
-  await expect(append(home, read(vault, path), [log], { client })).rejects.toThrow(/a client is a name/);
+  await expect(append(brain, home, read(vault, path), [log], { client })).rejects.toThrow(/a client is a name/);
   expect(readFileSync(note, 'utf8')).toBe(plain);
   expect(readdirSync(home)).toEqual([]);
 });
@@ -450,7 +450,7 @@ test('git timeout: a git call before the write that runs too long writes nothing
   git(vault, 'config', 'filter.slow.clean', 'sleep 3; cat');
   writeFileSync(join(vault, '.gitattributes'), `${path} filter=slow\n`);
   writeFileSync(note, `${plain}- user line\n`);
-  await expect(append(home, read(vault, path), [log], { client: 'cli', gitTimeout: 200 }))
+  await expect(append(brain, home, read(vault, path), [log], { client: 'cli', gitTimeout: 200 }))
     .rejects.toThrow(/git add timed out after 0\.2 s in \//);
   expect(readFileSync(note, 'utf8')).toBe(`${plain}- user line\n`);
   expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
@@ -466,7 +466,7 @@ test('git timeout: a commit after the write that runs too long keeps the line, s
   writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor a; do [ "$a" = commit ] && exec sleep 3; done\nexec ${real} "$@"\n`);
   chmodSync(join(bin, 'git'), 0o755);
   vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
-  const error = await append(home, read(vault, path), [log], { client: 'cli', gitTimeout: 200 }).catch((error: Error) => error);
+  const error = await append(brain, home, read(vault, path), [log], { client: 'cli', gitTimeout: 200 }).catch((error: Error) => error);
   expect((error as Error).message)
     .toMatch(/^projects\/billing\.md: l[0-9a-z]{6} were written but not committed: git commit timed out after 0\.2 s in \//);
   expect(readFileSync(note, 'utf8')).toBe(added((error as Error).message.split(' ')[1]));
