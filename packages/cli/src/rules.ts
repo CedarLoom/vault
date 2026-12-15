@@ -1,6 +1,6 @@
 // The rules commands of `sb`, by the rules of the vault's rules.md:
-//   sb rules screen   moves each inbox file a rule forbids to inbox/skipped/ and logs it in skipped.log; for a Skip line
-//                     rule, files a copy without the forbidden lines in the original's place. Prints each log line.
+//   sb rules screen   moves each inbox file a rule forbids to inbox/skipped/ and logs it in skipped.log; prints each
+//                     log line.
 //   sb rules audit    prints each note that may break a rule, with the rule's heading, and each note line that may hold
 //                     a secret, with its line number and the secret's kind, tab-separated; changes nothing
 // A file or note that failed goes to stderr as `sb rules: <message>` and the others go on: exit 1 for a file not

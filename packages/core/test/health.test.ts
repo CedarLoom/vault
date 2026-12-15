@@ -275,7 +275,7 @@ test('a run after a recorded one in the same week runs only the daily checks, an
   const r = quiet.health();
   assert.equal(r.cadence, 'daily');
   assert.deepEqual(r.findings, []);
-  assert.deepEqual(Object.keys(r.counts), ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown', 'links', 'line-pattern']);
+  assert.deepEqual(Object.keys(r.counts), ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown', 'links']);
   assert.deepEqual(r.notChecked, ['weekly checks (on the first run of the week)', 'monthly checks (on the first run of the month)', 'people in owe, wait and people (crm pack off)']);
 
   const strict = scratch({ thresholds: { inboxDays: 1 } });
@@ -305,38 +305,6 @@ test('two open tasks with one ref are the same task, a ref tells tasks of one te
     ['task-twice', 'projects/billing.md', 'Call Sam projects/web-shop.md'],
     ['task-twice', 'projects/billing.md', 'Correct the totals on invoices (ref bill-12) projects/web-shop.md'],
   ]);
-});
-
-test('a Lines rule reports each line of a matching note that does not fit its pattern, by number and never by text', () => {
-  const s = scratch();
-  s.write('rules.md', [
-    '# Rules', '', '## Your rules', '', '### Pointers only', 'Only ids go into ticket notes.', 'Lines: projects/**/tickets.md - [A-Z]+-\\d+', '',
-    '### Broken', 'Lines: people/*.md (', '',
-    '### Escape', 'Lines: research/*.md [A-Z]+)|(.*', '',
-    '### Rule', 'Lines: poc/*.md - .*', '',
-  ].join('\n'));
-  // A --- rule at the top is no front matter, so the text between the rules is checked.
-  s.write('poc/rule.md', '---\nsecret text\n---\n- ok\n');
-  mkdirSync(s.at('projects/web-shop'));
-  s.write('projects/web-shop/tickets.md', ['---', 'date: 2020-01-01', '---', '- SHOP-1  ', '', '- SHOP-2 the client wants a refund', '- shop-3', '- SHOP-4'].join('\n'));
-  s.write('projects/tickets.md', '- secret text\n');
-  s.write('research/tickets.md', '- secret text\n');
-  const before = snapshot(s.home);
-  const r = s.health();
-  assert.deepEqual(snapshot(s.home), before);
-  assert.deepEqual(strip(r).filter(([c]) => c === 'line-pattern'), [
-    ['line-pattern', 'poc/rule.md', 'line 1, rule Rule'],
-    ['line-pattern', 'poc/rule.md', 'line 2, rule Rule'],
-    ['line-pattern', 'poc/rule.md', 'line 3, rule Rule'],
-    ['line-pattern', 'projects/tickets.md', 'line 1, rule Pointers only'],
-    ['line-pattern', 'projects/web-shop/tickets.md', 'line 6, rule Pointers only'],
-    ['line-pattern', 'projects/web-shop/tickets.md', 'line 7, rule Pointers only'],
-  ]);
-  assert.deepEqual(r.unreadable, [
-    'rules.md (the Lines pattern of rule "Broken" is no regular expression)',
-    'rules.md (the Lines pattern of rule "Escape" is no regular expression)',
-  ]);
-  assert.doesNotMatch(JSON.stringify(r), /secret|refund|shop-3/);
 });
 
 test('a folder project note gets a question to add its project key, and duplicate names across folders are reported', () => {

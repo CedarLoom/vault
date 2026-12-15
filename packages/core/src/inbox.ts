@@ -61,7 +61,7 @@ type Like = { mode: number; atime: Date; mtime: Date };
 
 // Writes the data to a file that must be new, with the mode and times of `like` when given; a write that fails halfway
 // leaves no short file.
-export function writeNew(dest: string, data: string | Buffer, like?: Like | Stats) {
+function writeNew(dest: string, data: string | Buffer, like?: Like) {
   const fd = openSync(dest, 'wx', like ? like.mode & 0o777 : 0o666);
   try {
     writeFileSync(fd, data);

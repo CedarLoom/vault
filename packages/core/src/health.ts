@@ -2,18 +2,17 @@
 // (daily.ts) runs it, makes the fixes that need no yes and writes `### Health` (healthStep); the user answers a
 // question there with `sb answer` and reverses its change with `sb undo`, each behind a preview and `--yes`.
 import { createHash } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { type Front, type FrontChange, frontMatter, unquote } from './front.ts';
 import { commitMoves, ConflictError, type Guard, moveFile, type NoteWrite, type Options, outsideVault, writeNotes } from './gateway.ts';
 import { inboxFiles, localDate } from './inbox.ts';
-import { rules as readRules, type Rule } from './screen.ts';
 import { bare, levels } from './sections.ts';
 import { coreFields, packs } from './templates.ts';
 import { DUE, isDate, uncomment } from './values.ts';
 
 const THRESHOLDS = { inboxDays: 7, staleProjectDays: 90, undatedTaskDays: 90, overdueTaskDays: 30, quietPersonDays: 180, noteLines: 1000 };
-const DAILY = ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown', 'links', 'line-pattern'];
+const DAILY = ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown', 'links'];
 const WEEKLY = ['link-unresolved', 'orphan', 'project-stale', 'task-undated', 'task-overdue', 'task-twice', 'note-long'];
 const MONTHLY = ['person-quiet'];
 // The files the daily run reads in inbox/ and its folders; other dot files (.DS_Store) are not the user's.
@@ -45,9 +44,6 @@ export type Report = {
 type Note = { path: string; folder: string; name: string; text: string; rows: string[]; fm: Front | { ok: false } | null; mtime: number };
 
 const errorText = (error: unknown) => (error as NodeJS.ErrnoException).code ?? (error as Error).message;
-// A glob over vault paths: * and ? within one folder, ** across folders.
-const globs: Record<string, string> = { '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' };
-const globRe = (glob: string) => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\/|\*\*|\*|\?/g, (m) => globs[m])}$`);
 const findingId = (check: string, path: string, detail: string) => `H-${createHash('sha256').update(`${check}\0${path}\0${detail}`).digest('hex').slice(0, 8)}`;
 // The days are capped at 100,000 (about 270 years), so a huge threshold means never instead of an invalid date.
 const minus = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) - Math.min(days, 1e5) * 864e5).toISOString().slice(0, 10);
@@ -273,7 +269,7 @@ function addAliases(note: Note, names: string[]): Change[] {
 
 // The check of the vault by the plugin's templates folder `templates`. config holds thresholds and templates; options:
 // date (YYYY-MM-DD, today by default), all (run every check, whatever the cadence) and filed (the inbox paths this run
-// filed and archived, whose names a source line may mean). The rules' `Lines:` entries come from rules.md.
+// filed and archived, whose names a source line may mean).
 export function check(vault: string, config: HealthConfig, templates: string, { date = localDate(), all = false, filed = [] as string[] } = {}): Report {
   const t = { ...THRESHOLDS, ...config.thresholds };
   const on = new Set(config.templates);
@@ -471,37 +467,6 @@ export function check(vault: string, config: HealthConfig, templates: string, { 
     }
   }
   counts.links = unresolved;
-
-  // The notes a rule's `Lines: <glob> <pattern>` names: each line after the front matter that is not blank must match
-  // the pattern as a whole, trailing whitespace aside. A finding names the line by its number and the rule, never the
-  // line's text.
-  let rules: Rule[] = [];
-  try {
-    if (existsSync(join(vault, 'rules.md'))) rules = readRules(vault);
-  } catch (error) {
-    unreadable.push(`rules.md (${errorText(error)})`);
-  }
-  for (const { heading, lines } of rules) {
-    for (const { glob, pattern } of lines) {
-      let re;
-      try {
-        // Compiled alone first, so a pattern such as `a)|(.*` cannot close the anchoring group and match any line.
-        new RegExp(pattern);
-        re = new RegExp(`^(?:${pattern})$`);
-      } catch {
-        unreadable.push(`rules.md (the Lines pattern of rule "${heading}" is no regular expression)`);
-        continue;
-      }
-      const globbed = globRe(glob);
-      for (const n of notes.filter((x) => globbed.test(x.path))) {
-        const from = n.fm?.ok ? n.fm.end + 1 : 0;
-        for (const [k, r] of n.rows.entries()) {
-          const text = r.trimEnd();
-          if (k >= from && text && !re.test(text)) find('line-pattern', n.path, `line ${k + 1}, rule ${heading}`);
-        }
-      }
-    }
-  }
 
   // The day a note without dated lines began: its front matter date, else the day it last changed.
   const since = (n: Note) => {

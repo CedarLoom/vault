@@ -464,10 +464,11 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
   }
   if (fenced(rowsOf(day))) throw new Error(`${name} ends inside a code fence that never closes; close it and run again`);
   const exists = (note: string) => lstatSync(join(vault, note), { throwIfNoEntry: false })?.isFile() ?? false;
-  // A Skip: term marks a whole message (rules.ts): a file whose lines, or the first line of a note it creates, hold one
-  // goes to inbox/skipped/ whole in every format, and so does a duplicate of it; a Skip line: term or a likely secret
-  // leaves out only its line (the batch's drop). The plan goes on without them, and without a conflict on a note only
-  // they write.
+  // A Skip: term, written either way (rules.ts), marks a whole message: a file whose planned lines, or the first line
+  // of a note it creates, hold one goes to inbox/skipped/ whole in every format, and so does a duplicate of it. The
+  // batch's drop leaves out a likely secret, and a term in a weekly, review or conflict line, in a note path or a
+  // Home.md entry, or only after the roles-mode rewrite. The plan goes on without them, and without a conflict on a
+  // note only they write.
   // shortcut: matches the lines as given, so a term only the roles-mode rewrite makes stays a line drop; screen the
   // rewritten lines if that matters.
   const marked = new Map<Entry, string>();

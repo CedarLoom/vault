@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
@@ -214,55 +214,20 @@ test('audit names the note, line and kind of each likely secret, never the secre
   }
 });
 
-test('a Skip line rule files a .txt or .md copy without the matching lines and skips other matching files whole', () => {
-  {
-    const at = (p: string) => join(vault, p);
-    // The Skip line rules come first, so a Skip term must win by its kind, not by its place.
-    writeFileSync(at('rules.md'), '# Rules\n\n## No salaries\nSkip line: salary\n\n## No acme\nSkip line: ACME-merger\nSkip line: #board\n\n## No payroll\nSkip: #payroll\n');
-    const exported = '﻿Header\r\nThe Salary list\r\nlunch plan\r\nacme-merger call\nfrom #board\nlast line';
-    writeFileSync(at('inbox/export.txt'), exported);
-    chmodSync(at('inbox/export.txt'), 0o660);
-    utimesSync(at('inbox/export.txt'), 1700000000, 1700000000);
-    mkdirSync(at('inbox/skipped'));
-    writeFileSync(at('inbox/skipped/export.txt'), 'older\n');
-    writeFileSync(at('inbox/both.md'), 'salary\nfrom #payroll\n');
-    writeFileSync(at('inbox/salary-notes.txt'), 'nothing\n');
-    mkdirSync(at('inbox/web-shop'));
-    writeFileSync(at('inbox/web-shop/mail.eml'), 'Subject: salary\n\nhello\n');
-    writeFileSync(at('inbox/session.json'), '{\n  "session_id": "s1",\n  "transcript_path": "/t.jsonl",\n  "project": "acme-merger"\n}\n');
-    writeFileSync(at('inbox/blob.txt'), Buffer.from([0xff, 0xfe, 0x0a, ...Buffer.from('salary\nrest\n')]));
-    writeFileSync(at('inbox/plan.txt'), 'the plan\n');
-    writeFileSync(at('research/r.md'), 'the salary talk\n');
-
-    const r = run('screen');
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stderr, '');
-    assert.match(r.stdout, /^(\d{4}-\d{2}-\d{2}\t[^\n]+\n){6}$/);
-    assert.deepEqual(r.stdout.split('\n').filter(Boolean).map((l) => l.split('\t').slice(1).join('\t')).sort(), [
-      'blob.txt\tNo salaries',
-      'both.md\tNo payroll',
-      'export-1.txt\tNo salaries\tdropped lines: 3',
-      'mail.eml\tNo salaries',
-      'salary-notes.txt\tNo salaries',
-      'session.json\tNo acme',
-    ]);
-    const log = readFileSync(at('skipped.log'), 'utf8');
-    assert.equal(log, r.stdout);
-    for (const text of ['Salary list', 'acme-merger call', '#board', 'lunch']) assert.ok(!log.includes(text), text);
-
-    assert.equal(readFileSync(at('inbox/export.txt'), 'utf8'), '﻿Header\r\nlunch plan\r\nlast line');
-    const copy = statSync(at('inbox/export.txt'));
-    assert.equal(copy.mode & 0o777, 0o660);
-    assert.equal(copy.mtimeMs, 1700000000000);
-    assert.equal(readFileSync(at('inbox/skipped/export-1.txt'), 'utf8'), exported);
-    assert.deepEqual(readdirSync(at('inbox/skipped')).sort(), ['blob.txt', 'both.md', 'export-1.txt', 'export.txt', 'mail.eml', 'salary-notes.txt', 'session.json']);
-    assert.ok(existsSync(at('inbox/plan.txt')));
-    assert.deepEqual(readdirSync(at('inbox/web-shop')), []);
-
-    // The copy holds no term, so the next screen leaves it.
-    assert.equal(run('screen').stdout, '');
-    assert.equal(run('audit').stdout, 'research/r.md\tNo salaries\n');
-  }
+test('skip line reads as skip: a Skip line: term in a file\'s content skips the file whole, and a write that holds it is refused', () => {
+  const at = (p: string) => join(vault, p);
+  writeFileSync(at('rules.md'), '# Rules\n\n## No salaries\nskip line: salary\n');
+  writeFileSync(at('inbox/notes.txt'), 'lunch plan\nThe Salary list\n');
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 14, 12));
+  const r = run('screen');
+  vi.useRealTimers();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '2026-12-14\tnotes.txt\tNo salaries\n');
+  assert.equal(readFileSync(at('skipped.log'), 'utf8'), '2026-12-14\tnotes.txt\tNo salaries\n');
+  assert.equal(readFileSync(at('inbox/skipped/notes.txt'), 'utf8'), 'lunch plan\nThe Salary list\n');
+  assert.ok(!existsSync(at('inbox/notes.txt')));
+  assert.deepEqual(screen(rules(vault), ['- 2026-12-06 Talked salary']), { rule: 'No salaries', reason: 'refused by the rule "No salaries" in rules.md' });
 });
 
 test('a term matches text in another Unicode form: a bare term before a combining accent, and a composed term in decomposed text', () => {
@@ -274,9 +239,9 @@ test('a term matches text in another Unicode form: a bare term before a combinin
   const r = run('screen');
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.stdout.split('\n').filter(Boolean).map((l) => l.split('\t').slice(1).join('\t')).sort(), [
-    'm.txt\tNo Muller', 'n.md\tNo Jose\tdropped lines: 1',
+    'm.txt\tNo Muller', 'n.md\tNo Jose',
   ].sort());
-  assert.equal(readFileSync(at('inbox/n.md'), 'utf8'), 'keep\n');
+  assert.deepEqual(readdirSync(at('inbox/skipped')).sort(), ['m.txt', 'n.md']);
   assert.deepEqual(screen(rules(vault), ['met José today']), { rule: 'No Jose', reason: 'refused by the rule "No Jose" in rules.md' });
   assert.equal(screen(rules(vault), ['met Joseph today'])?.rule, 'No Jose');
   assert.equal(screen(rules(vault), ['met Müller'])?.rule, 'No Muller');
