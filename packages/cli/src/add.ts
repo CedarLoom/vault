@@ -4,15 +4,17 @@
 // holds; with --json the core's result as JSON: `id`, `note`, `line` and `text`, plus `skipped` for a twin. An option
 // other than --seen and --criterion is given once. Exit 0 when the line was written or its twin is in the note, 1 when
 // the core refuses it by its shape or a rule, 2 on a bad call or another error. After an error such as a failed commit
-// the line can stand in the note: a second run finds it as the twin. `sb task tick` is tick.ts's. `sb derived add` below
-// writes a derived note.
+// the line can stand in the note: a second run finds it as the twin. `sb task tick` is tick.ts's, `sb decision supersede`
+// supersede.ts's. `sb derived add` below writes a derived note.
 import { parseArgs } from 'node:util';
 import {
   addAchievement, addCommitment, addDecision, addDerived, addLog, addMeeting, addTask, ConflictError, type Options, read,
   type Result, RuleError, ShapeError, type Snapshot,
 } from '@second-brain/core';
+import { joinDashValues } from './args.ts';
 import { configHome, configuredVault } from './config.ts';
 import { source } from './import.ts';
+import { supersedeCommand } from './supersede.ts';
 import { tickCommand } from './tick.ts';
 
 // The writer the commits, audit lines and events name.
@@ -71,27 +73,16 @@ function usage(kind: string) {
     return required.includes(name) ? flag : `[${flag}]`;
   });
   const tick = kind === 'task' ? '\n       sb task tick <id> [--date <YYYY-MM-DD>] | sb task tick <id> --token <token>' : '';
-  return `usage: sb ${kind} add --note <path> ${flags.join(' ')} [--json]${tick}`;
-}
-
-// parseArgs reads a value that starts with `-` after its option, as in `--text -1`, as a missing value: join such a value
-// to its string option, as `--text=-1`. A value that starts with `--` stays an option, so a missing value and an unknown
-// option stay errors; `--text=--x` passes it.
-function joinDashValues(args: string[], strings: Set<string>) {
-  const joined: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const [arg, next] = [args[i], args[i + 1]];
-    if (arg === '--') return [...joined, ...args.slice(i)];
-    if (strings.has(arg) && next?.startsWith('-') && !next.startsWith('--')) joined.push(`${arg}=${args[++i]}`);
-    else joined.push(arg);
-  }
-  return joined;
+  const supersede = kind === 'decision' ?
+    '\n       sb decision supersede <id> --date <date> --text <text> --source <source> [--ref <ref>] [--token <token>]' : '';
+  return `usage: sb ${kind} add --note <path> ${flags.join(' ')} [--json]${tick}${supersede}`;
 }
 
 // The command of a group, as `sb` registers it.
 function command(kind: string) {
   return async (args: string[]): Promise<number> => {
     if (kind === 'task' && args[0] === 'tick') return tickCommand(args.slice(1));
+    if (kind === 'decision' && args[0] === 'supersede') return supersedeCommand(args.slice(1));
     const group = groups[kind];
     let values;
     try {

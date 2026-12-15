@@ -5,8 +5,8 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import {
-  addAchievement, addCommitment, addDecision, addLog, addMeeting, addTask, ConflictError, previewTick, read, RuleError,
-  ShapeError, tickTask, TokenError, type VaultEvent,
+  addAchievement, addCommitment, addDecision, addLog, addMeeting, addTask, ConflictError, previewSupersede, previewTick, read,
+  RuleError, ShapeError, supersedeDecision, tickTask, TokenError, type VaultEvent,
 } from '../src/index.ts';
 import { bindOf, issue } from '../src/token.ts';
 
@@ -499,4 +499,226 @@ test('tick checks the id again under the vault lock: a note that took the id whi
     .rejects.toThrow('^t000001 stands on more than one line');
   expect(note()).toBe(tasks);
   expect(tokens()).toHaveLength(1);
+});
+
+// A note with two accepted decisions of the agent, a superseded one and the user's own, with Windows line endings on one
+// line to show that a supersede keeps every other byte.
+const decisions = '# Billing\n\n## Decisions\n\n- 2026-12-01 Keep the old checkout [status:: accepted] (source: chat) ^d000001\r\n' +
+  '- 2026-12-02 Use Stripe [status:: accepted] [ref:: JIRA-1] (source: chat) ^d000002\n' +
+  '- 2026-11-01 Old way [status:: superseded] (source: chat) ^d000003\n- 2026-12-03 My own decision [status:: accepted] ^d000004\n\n## Log\n';
+const kept1 = '- 2026-12-01 Keep the old checkout [status:: superseded] (source: chat) ^d000001';
+const next = { date: '2026-12-14', text: 'Move to the new checkout', source: 'chat 2026-12-14', ref: 'JIRA-7' };
+const nextLine = '- 2026-12-14 Move to the new checkout [status:: accepted] [supersedes:: ^d000001] [ref:: JIRA-7] (source: chat 2026-12-14)';
+const superseded = (newId: string) => decisions.replace(/- 2026-12-01 Keep[^\r]*/, kept1)
+  .replace('^d000004\n', `^d000004\n${nextLine} ^${newId}\n`);
+
+test('supersede with token: the preview shows both lines; the old line\'s status changes, the new line follows with supersedes', async () => {
+  writeFileSync(join(vault, path), decisions);
+  const preview = await previewSupersede(home, vault, 'd000001', next, { client: 'test' });
+  expect(preview).toEqual({
+    id: 'd000001', note: path, line: 5, token: expect.stringMatching(/^[0-9a-f]{32}$/),
+    before: '- 2026-12-01 Keep the old checkout [status:: accepted] (source: chat) ^d000001', after: kept1,
+    new: { line: 9, text: nextLine },
+  });
+  // A preview writes nothing to the vault and no audit line; a dry run checks the token and keeps it.
+  expect(note()).toBe(decisions);
+  expect(readdirSync(home)).toEqual(['tokens']);
+  expect(await supersedeDecision(home, vault, 'd000001', preview.token, next, { client: 'test', dryRun: true })).toEqual({
+    note: path, dryRun: true, line: 9, text: nextLine, supersedes: { id: 'd000001', line: 5, text: kept1 },
+  });
+  expect(note()).toBe(decisions);
+  expect(readdirSync(home)).toEqual(['tokens']);
+  expect(tokens()).toHaveLength(1);
+  const result = await supersedeDecision(home, vault, 'd000001', preview.token, next, { client: 'test' });
+  const d = id(result.text);
+  expect(d).toMatch(/^d[0-9a-z]{6}$/);
+  expect(result).toEqual({ note: path, id: d, line: 9, text: `${nextLine} ^${d}`, supersedes: { id: 'd000001', line: 5, text: kept1 } });
+  expect(note()).toBe(superseded(d));
+  const entry = JSON.parse(audit());
+  expect(entry).toEqual({ at: entry.at, client: 'test', op: 'supersede', ids: ['d000001', d], commit: null, uncommitted: 'no-repository' });
+  expect(tokens()).toEqual([]);
+});
+
+test('supersede without token: a missing, wrong, used or foreign token is refused and the note stays as it was', async () => {
+  writeFileSync(join(vault, path), decisions);
+  const first = await previewSupersede(home, vault, 'd000001', next, { client: 'test' });
+  const second = await previewSupersede(home, vault, 'd000002', next, { client: 'test' });
+  const events: VaultEvent[] = [];
+  const options = { client: 'test', onEvent: (event: VaultEvent) => events.push(event) };
+  for (const token of ['', 'no-token', '0'.repeat(32)]) {
+    await expect(supersedeDecision(home, vault, 'd000001', token, next, options)).rejects.toThrow(TokenError);
+  }
+  // The token of another line, and the same token with another new line: refused, the token kept.
+  await expect(supersedeDecision(home, vault, 'd000002', first.token, next, options)).rejects.toThrow('not for a supersede of ^d000002');
+  await expect(supersedeDecision(home, vault, 'd000001', first.token, { ...next, text: 'Something else' }, options))
+    .rejects.toThrow('changed after the preview');
+  // An edit anywhere else in the note refuses it: the token binds the note the preview read, so the new line lands where
+  // the preview put it.
+  writeFileSync(join(vault, path), `${decisions}\n- 2026-12-05 Started (source: chat)\n`);
+  await expect(supersedeDecision(home, vault, 'd000001', first.token, next, options)).rejects.toThrow('changed after the preview');
+  writeFileSync(join(vault, path), decisions);
+  // A copy of the vault refuses it.
+  const copy = join(dir, 'copy');
+  cpSync(vault, copy, { recursive: true });
+  await expect(supersedeDecision(home, copy, 'd000001', first.token, next, options)).rejects.toThrow('changed after the preview');
+  // A line that changed after its preview: refused and kept.
+  const edited = decisions.replace('Use Stripe', 'Use Stripe now');
+  writeFileSync(join(vault, path), edited);
+  await expect(supersedeDecision(home, vault, 'd000002', second.token, next, options)).rejects.toThrow('changed after the preview');
+  expect(note()).toBe(edited);
+  expect(events).toEqual([]);
+  expect(readdirSync(home)).toEqual(['tokens']);
+  expect(tokens()).toHaveLength(2);
+  // Once: a used token is refused, also after the user puts the line back as the preview showed it.
+  writeFileSync(join(vault, path), decisions);
+  await supersedeDecision(home, vault, 'd000001', first.token, next, options);
+  const after = note();
+  await expect(supersedeDecision(home, vault, 'd000001', first.token, next, options)).rejects.toThrow('unknown or was used');
+  writeFileSync(join(vault, path), decisions);
+  await expect(supersedeDecision(home, vault, 'd000001', first.token, next, options)).rejects.toThrow(TokenError);
+  expect(note()).toBe(decisions);
+  expect(after).not.toBe(decisions);
+});
+
+test('superseded event: the batch emits exactly one decision.superseded and no item.added', async () => {
+  writeFileSync(join(vault, path), decisions);
+  const { token } = await previewSupersede(home, vault, 'd000001', next, { client: 'test' });
+  const events: VaultEvent[] = [];
+  const result = await supersedeDecision(home, vault, 'd000001', token, next, { client: 'test', onEvent: (event) => events.push(event) });
+  expect(events).toEqual([{ type: 'decision.superseded', id: 'd000001', by: id(result.text), note: path, client: 'test', at: events[0].at }]);
+});
+
+test('supersede preview refuses a line that is no accepted decision of the agent, an unknown or repeated id, and an unreadable note', async () => {
+  writeFileSync(join(vault, path), decisions.replace('## Log\n', '## Tasks\n\n- [ ] A task (source: chat) ^d000005\n\n## Log\n'));
+  writeFileSync(join(vault, 'projects/shop.md'), '## Decisions\n\n- 2026-12-01 Copy [status:: accepted] (source: chat) ^d000006\n' +
+    '- 2026-12-01 Plain (source: chat) ^d000007\n');
+  writeFileSync(join(vault, 'projects/copy.md'), '## Decisions\n\n- 2026-12-01 Copy [status:: accepted] (source: chat) ^d000006\n');
+  for (const [d, message] of [
+    ['d000003', 'is no accepted decision the core can supersede: its status is not accepted once'],
+    ['d000007', 'is no accepted decision'], ['d000004', 'is the user\'s line'], ['d000009', 'no line holds ^d000009'],
+    ['d000006', 'stands on more than one line'], ['d000005', 'is a task, not a decision'], ['t000001', 'such as d1a2b3c'],
+  ]) {
+    await expect(previewSupersede(home, vault, d, next, { client: 'test' })).rejects.toThrow(message);
+  }
+  await expect(previewSupersede(home, vault, 'd000001', { ...next, date: '2026-02-30' }, { client: 'test' })).rejects.toThrow('a date YYYY-MM-DD');
+  await expect(previewSupersede(home, vault, 'd000001', { ...next, date: '2026-11-30' }, { client: 'test' }))
+    .rejects.toThrow('the new decision\'s date 2026-11-30 is before 2026-12-01');
+  // A new line that would read back otherwise is refused by its shape.
+  await expect(previewSupersede(home, vault, 'd000001', { ...next, text: 'Move [status:: accepted]' }, { client: 'test' })).rejects.toThrow(ShapeError);
+  writeFileSync(join(vault, 'projects/broken.md'), Buffer.from([0xff, 0x0a]));
+  await expect(previewSupersede(home, vault, 'd000001', next, { client: 'test' })).rejects.toThrow('no supersede while a note cannot be read');
+  expect(readdirSync(home)).toEqual([]);
+});
+
+test('supersede takes a decision without a date, which has no date to keep the new one after', async () => {
+  writeFileSync(join(vault, path), '## Decisions\n\n- Keep the old checkout [status:: accepted] (source: chat) ^d000001\n');
+  const { token } = await previewSupersede(home, vault, 'd000001', next, { client: 'test' });
+  const result = await supersedeDecision(home, vault, 'd000001', token, next, { client: 'test' });
+  expect(note()).toBe(`## Decisions\n\n- Keep the old checkout [status:: superseded] (source: chat) ^d000001\n${nextLine} ^${id(result.text)}\n`);
+});
+
+test('supersede refusals: a people note without crm consent at preview writes no audit line; at apply each refusal gets one', async () => {
+  mkdirSync(join(vault, 'people'));
+  const team = '## Decisions\n\n- 2026-12-01 Weekly sync [status:: accepted] (source: chat) ^d000010\n';
+  writeFileSync(join(vault, 'people/team.md'), team);
+  await expect(previewSupersede(home, vault, 'd000010', next, { client: 'test' })).rejects.toThrow(RuleError);
+  expect(readdirSync(home)).toEqual([]);
+  // With consent the preview passes; consent revoked before the apply refuses it with an audit line and keeps the token.
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, templates: ['crm'], consent: { crm: '2026-12-01' } }));
+  const person = await previewSupersede(home, vault, 'd000010', next, { client: 'test' });
+  writeFileSync(join(vault, path), decisions);
+  const pay = await previewSupersede(home, vault, 'd000001', { ...next, text: 'Pay the salary early' }, { client: 'test' });
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault }));
+  writeFileSync(join(vault, 'rules.md'), '## Your rules\n\n### Pay\n\nSkip line: salary\n');
+  const events: VaultEvent[] = [];
+  const onEvent = (event: VaultEvent) => events.push(event);
+  await expect(supersedeDecision(home, vault, 'd000010', person.token, next, { client: 'test', onEvent })).rejects.toThrow(RuleError);
+  await expect(supersedeDecision(home, vault, 'd000001', pay.token, { ...next, text: 'Pay the salary early' }, { client: 'test', onEvent }))
+    .rejects.toThrow(RuleError);
+  expect(readFileSync(join(vault, 'people/team.md'), 'utf8')).toBe(team);
+  expect(note()).toBe(decisions);
+  expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['people: no crm consent', 'Pay']);
+  expect(audit().trim().split('\n').map((line) => ({ ...JSON.parse(line), at: 'at' }))).toEqual([
+    { at: 'at', client: 'test', op: 'supersede', blocked: 'people: no crm consent' },
+    { at: 'at', client: 'test', op: 'supersede', blocked: 'Pay' },
+  ]);
+  expect(tokens()).toHaveLength(2);
+});
+
+test('supersede in a people note with consent adds its consent key, and the line numbers count it', async () => {
+  mkdirSync(join(vault, 'people'));
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, templates: ['crm'], consent: { crm: '2026-12-01' } }));
+  writeFileSync(join(vault, 'people/team.md'), '## Decisions\n\n- 2026-12-01 Weekly sync [status:: accepted] (source: chat) ^d000010\n');
+  const preview = await previewSupersede(home, vault, 'd000010', next, { client: 'test' });
+  expect([preview.line, preview.new.line]).toEqual([3, 7]);
+  const result = await supersedeDecision(home, vault, 'd000010', preview.token, next, { client: 'test' });
+  const newLine = nextLine.replace('^d000001', '^d000010');
+  expect(result).toEqual({
+    note: 'people/team.md', id: id(result.text), line: 7, text: `${newLine} ^${id(result.text)}`,
+    supersedes: { id: 'd000010', line: 6, text: '- 2026-12-01 Weekly sync [status:: superseded] (source: chat) ^d000010' },
+  });
+  expect(readFileSync(join(vault, 'people/team.md'), 'utf8')).toBe('---\nconsent: 2026-12-01\n---\n## Decisions\n\n' +
+    `- 2026-12-01 Weekly sync [status:: superseded] (source: chat) ^d000010\n${newLine} ^${id(result.text)}\n`);
+});
+
+test('supersede in roles mode: the preview shows the line as written; a people note that changes it refuses the apply', async () => {
+  mkdirSync(join(vault, 'people'));
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, people: 'roles' }));
+  writeFileSync(join(vault, 'people/Riya Patel.md'), '---\nrelation: manager\n---\n');
+  writeFileSync(join(vault, path), decisions);
+  const input = { ...next, text: 'Ask Riya Patel to approve the checkout' };
+  const preview = await previewSupersede(home, vault, 'd000001', input, { client: 'test' });
+  expect(preview.new.text).toBe(nextLine.replace('Move to the new checkout', 'Ask management to approve the checkout'));
+  // Another relation gives another label: the token is refused and kept.
+  writeFileSync(join(vault, 'people/Riya Patel.md'), '---\nrelation: peer\n---\n');
+  await expect(supersedeDecision(home, vault, 'd000001', preview.token, input, { client: 'test' })).rejects.toThrow('changed after the preview');
+  // A person of the new text without a group label: the refusal gets its audit line and event, the token stays.
+  writeFileSync(join(vault, 'people/Riya Patel.md'), '---\nrelation: manager\n---\n');
+  const again = await previewSupersede(home, vault, 'd000001', { ...input, text: 'Ask Riya Patel and Sam Lee' }, { client: 'test' });
+  writeFileSync(join(vault, 'people/Sam Lee.md'), '# Sam Lee\n');
+  const events: VaultEvent[] = [];
+  await expect(supersedeDecision(home, vault, 'd000001', again.token, { ...input, text: 'Ask Riya Patel and Sam Lee' },
+    { client: 'test', onEvent: (event) => events.push(event) })).rejects.toMatchObject({ rule: 'people: no group label' });
+  expect(note()).toBe(decisions);
+  expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['people: no group label']);
+  expect(JSON.parse(audit())).toEqual({ at: expect.any(String), client: 'test', op: 'supersede', blocked: 'people: no group label' });
+  expect(tokens()).toHaveLength(2);
+});
+
+test('supersede puts the new line under the first ## Decisions and gives each line its number after the write', async () => {
+  const text = '## Decisions\n\n- 2026-11-01 First [status:: accepted] (source: chat) ^d000011\n\n## Decisions\n\n' +
+    '- 2026-12-01 Second [status:: accepted] (source: chat) ^d000012\n';
+  writeFileSync(join(vault, path), text);
+  const preview = await previewSupersede(home, vault, 'd000012', next, { client: 'test' });
+  expect([preview.line, preview.new.line]).toEqual([7, 4]);
+  const result = await supersedeDecision(home, vault, 'd000012', preview.token, next, { client: 'test' });
+  expect([result.line, result.supersedes.line]).toEqual([4, 8]);
+  const rows = note().split('\n');
+  expect(rows[3]).toBe(result.text);
+  expect(rows[7]).toBe(result.supersedes.text);
+});
+
+test('supersede checks the id again under the vault lock: a note that took the id while it waited refuses it', async () => {
+  writeFileSync(join(vault, path), decisions);
+  const preview = await previewSupersede(home, vault, 'd000001', next, { client: 'test' });
+  const lock = join(home, 'vault.lock');
+  writeFileSync(lock, `${JSON.stringify({ pid: process.pid, host: hostname() })}\n`);
+  setTimeout(() => {
+    writeFileSync(join(vault, 'projects/copy.md'), '## Decisions\n\n- 2026-12-01 Copy [status:: accepted] (source: chat) ^d000001\n');
+    unlinkSync(lock);
+  }, 200);
+  await expect(supersedeDecision(home, vault, 'd000001', preview.token, next, { client: 'test', wait: 5000 }))
+    .rejects.toThrow('^d000001 stands on more than one line');
+  expect(note()).toBe(decisions);
+  expect(tokens()).toHaveLength(1);
+});
+
+test('supersede refuses a vault that is the tokens folder of the config folder, and writes no grant into it', async () => {
+  const inside = join(home, 'tokens');
+  mkdirSync(join(inside, 'projects'), { recursive: true, mode: 0o755 });
+  writeFileSync(join(inside, path), decisions);
+  await expect(previewSupersede(home, inside, 'd000001', next, { client: 'test' })).rejects.toThrow('is the tokens folder of the config folder');
+  await expect(supersedeDecision(home, inside, 'd000001', '0'.repeat(32), next, { client: 'test' })).rejects.toThrow('is the tokens folder');
+  expect(readdirSync(inside)).toEqual(['projects']);
+  expect(readFileSync(join(inside, path), 'utf8')).toBe(decisions);
 });

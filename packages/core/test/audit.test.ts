@@ -7,7 +7,7 @@ import {
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { type Addition, append, previewTick, read, tickTask, type VaultEvent } from '../src/index.ts';
+import { type Addition, append, previewSupersede, previewTick, read, supersedeDecision, tickTask, type VaultEvent } from '../src/index.ts';
 
 // A test sets `fault.writeSync` or `fault.renameSync` to stand in for the gateway's, `real` being node's, and
 // `fault.openSync` to run before each openSync.
@@ -661,5 +661,62 @@ test('journal: a pending tick takes its commit by the subject, also when the log
   expect(auditLines().slice(0, 2).map((line) => JSON.parse(line))).toEqual([
     earlier, { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'tick', ids: ['t000001'], commit: sha },
   ]);
+  expect(existsSync(journal())).toBe(false);
+});
+
+// A decision the core wrote, and a supersede of it on 2026-12-14.
+const decision = '- 2026-12-01 Keep the old checkout [status:: accepted] (source: chat) ^d000001\n';
+const keptDecision = '- 2026-12-01 Keep the old checkout [status:: superseded] (source: chat) ^d000001\n';
+const successor = { date: '2026-12-14', text: 'Move to the new checkout', source: 'chat' };
+async function supersedeIt() {
+  const { token } = await previewSupersede(home, vault, 'd000001', successor, { client: 'cli' });
+  return supersedeDecision(home, vault, 'd000001', token, successor, { client: 'cli' });
+}
+const pendingSupersede = (extra: object) =>
+  ({ pending: { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'supersede', ids: ['d000001', 'd000009'], ...extra } });
+
+test('supersede: one audit line with the old id and the new one, one commit that changes only the note, and no token left', async () => {
+  writeFileSync(note, `${plain}\n## Decisions\n\n${decision}`);
+  const start = repository();
+  const result = await supersedeIt();
+  const head = git(vault, 'rev-parse', 'HEAD').trim();
+  expect(JSON.parse(auditLines()[0])).toEqual({ at: expect.any(String), client: 'cli', op: 'supersede', ids: ['d000001', result.id], commit: head });
+  expect(git(vault, 'rev-parse', 'HEAD^').trim()).toBe(start);
+  expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cli: supersede d000001 by ${result.id} in projects/billing.md\n`);
+  expect(git(vault, 'show', 'HEAD:projects/billing.md')).toBe(`${plain}\n## Decisions\n\n${keptDecision}${result.text}\n`);
+  expect(git(vault, 'status', '--porcelain')).toBe('');
+  expect(readdirSync(join(home, 'tokens'))).toEqual([]);
+});
+
+test('journal: a pending supersede whose bytes the note holds is logged without a commit', async () => {
+  const text = `${plain}\n## Decisions\n\n${keptDecision}- 2026-12-14 Move [status:: accepted] [supersedes:: ^d000001] (source: chat) ^d000009\n${decision.replace(/d000001/g, 'd000002')}`;
+  writeFileSync(note, text);
+  const hash = createHash('sha256').update(`${path}\0${text}`).digest('hex');
+  writeFileSync(journal(), JSON.stringify(pendingSupersede({ head: null, uncommitted: 'no-repository', written: hash })));
+  await write();
+  expect(JSON.parse(auditLines()[0])).toEqual({
+    at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'supersede', ids: ['d000001', 'd000009'], commit: null, uncommitted: 'no-repository',
+  });
+  expect(JSON.parse(auditLines()[1])).toMatchObject({ op: 'append' });
+  expect(existsSync(journal())).toBe(false);
+});
+
+test('journal: a pending supersede whose write is unknown refuses the next write and stays', async () => {
+  writeFileSync(note, `${plain}\n## Decisions\n\n${decision}`);
+  writeFileSync(journal(), JSON.stringify(pendingSupersede({ head: null, uncommitted: 'no-repository', written: '0'.repeat(64) })));
+  await expect(supersedeIt()).rejects.toThrow('note write is unknown');
+  expect(readFileSync(note, 'utf8')).toBe(`${plain}\n## Decisions\n\n${decision}`);
+  expect(existsSync(journal())).toBe(true);
+});
+
+test('journal: a pending supersede takes its commit by its subject', async () => {
+  writeFileSync(note, `${plain}\n## Decisions\n\n${decision}`);
+  const start = repository();
+  writeFileSync(note, `${plain}\n## Decisions\n\n${keptDecision}`);
+  git(vault, 'commit', '-q', '-am', 'cli: supersede d000001 by d000009 in projects/billing.md');
+  const sha = git(vault, 'rev-parse', 'HEAD').trim();
+  writeFileSync(journal(), JSON.stringify(pendingSupersede({ head: start, written: '0'.repeat(64) })));
+  await write();
+  expect(JSON.parse(auditLines()[0])).toEqual({ at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'supersede', ids: ['d000001', 'd000009'], commit: sha });
   expect(existsSync(journal())).toBe(false);
 });

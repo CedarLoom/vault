@@ -196,3 +196,40 @@ test('task tick: prints the preview and token as JSON, writes nothing; the token
   expect([closed.stdout, closed.stderr, closed.status]).toEqual(['', 'sb task tick: projects/shop.md:5 is no open task: done\n', 1]);
   expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Tasks\n\n${done}\n`);
 });
+
+test('decision supersede: prints the preview and token as JSON, writes nothing; the token supersedes the line once', () => {
+  const dir = home();
+  const old = '- 2026-12-01 Keep the old checkout [status:: accepted] (source: chat) ^d000001';
+  const kept = '- 2026-12-01 Keep the old checkout [status:: superseded] (source: chat) ^d000001';
+  const line = '- 2026-12-14 Move to the new checkout [status:: accepted] [supersedes:: ^d000001] (source: chat)';
+  writeFileSync(join(dir, 'vault', 'projects', 'shop.md'), `# Shop\n\n## Decisions\n\n${old}\n`);
+  const input = ['--date', '2026-12-14', '--text', 'Move to the new checkout', '--source', 'chat'];
+  const preview = run(dir, ['decision', 'supersede', '^d000001', ...input]);
+  expect([preview.stderr, preview.status]).toEqual(['', 0]);
+  const printed = JSON.parse(preview.stdout);
+  expect(printed).toEqual({
+    id: 'd000001', note: 'projects/shop.md', line: 5, before: old, after: kept, new: { line: 6, text: line }, token: printed.token,
+  });
+  expect(printed.token).toMatch(/^[0-9a-f]{32}$/);
+  expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Decisions\n\n${old}\n`);
+
+  // A bad call: no id, two ids, no text, an option given twice.
+  for (const args of [[...input], ['d000001', 'd000002', ...input], ['d000001', '--date', '2026-12-14', '--source', 'chat'],
+    ['d000001', ...input, '--source', 'mail']]) {
+    expect(run(dir, ['decision', 'supersede', ...args]).status).toBe(2);
+  }
+  const applied = run(dir, ['decision', 'supersede', 'd000001', ...input, '--token', printed.token]);
+  const d = JSON.parse(applied.stdout || '{}').id;
+  expect(d).toMatch(/^d[0-9a-z]{6}$/);
+  expect([applied.stdout, applied.stderr, applied.status]).toEqual([
+    `${JSON.stringify({ note: 'projects/shop.md', id: d, line: 6, text: `${line} ^${d}`, supersedes: { id: 'd000001', line: 5, text: kept } })}\n`, '', 0,
+  ]);
+  expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Decisions\n\n${kept}\n${line} ^${d}\n`);
+  const again = run(dir, ['decision', 'supersede', 'd000001', ...input, '--token', printed.token]);
+  expect([again.stdout, again.stderr, again.status]).toEqual([
+    '', 'sb decision supersede: refused: the token is unknown or was used; preview the change again\n', 1,
+  ]);  // A text that starts with a dash is a value, as in `sb decision add`.
+  const dash = run(dir, ['decision', 'supersede', d, '--date', '2026-12-15', '--text', '-20% budget', '--source', 'chat']);
+  expect([dash.stderr, dash.status]).toEqual(['', 0]);
+  expect(JSON.parse(dash.stdout).new.text).toBe(`- 2026-12-15 -20% budget [status:: accepted] [supersedes:: ^${d}] (source: chat)`);
+});

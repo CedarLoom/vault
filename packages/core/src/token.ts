@@ -2,7 +2,8 @@
 // shows, and the edit takes it once. A token is 128 random bits as 32 hex digits. Its grant lies in the config folder as
 // `tokens/<sha256 of the token>.json`, readable only by the user: the op, the line's block id or the Health finding's
 // id, the date the edit writes and `bind`, a hash of the vault's real path and the change (for a tick the note path,
-// line number and line before and after the edit; for a health answer or its undo the changes), never their text.
+// line number and line before and after the edit; for a supersede those and the new line as given and as written; for
+// a health answer or its undo the changes), never their text.
 // The token guides an agent to show the user the change first; it is no boundary against the agent, which reads it.
 import { createHash, randomBytes } from 'node:crypto';
 import {
@@ -18,8 +19,8 @@ export class TokenError extends Error {
 
 // What a token allows: the op, the block id of its line or the Health id, the date the edit writes and the hash of the
 // change shown.
-export type Grant = { op: 'tick' | 'answer' | 'undo'; id: string; date: string; bind: string };
-const ops: unknown[] = ['tick', 'answer', 'undo'];
+export type Grant = { op: 'tick' | 'supersede' | 'answer' | 'undo'; id: string; date: string; bind: string };
+const ops: unknown[] = ['tick', 'supersede', 'answer', 'undo'];
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;

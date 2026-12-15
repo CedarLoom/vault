@@ -1,12 +1,13 @@
 // The write gateway: appends agent lines to a vault note under the vault lock, refuses a note that changed after the
 // caller read it, and gives each new line a block id. Every other line of the note stays byte for byte; a people note
 // also gets the `consent` key in its front matter when it has none (people.ts). It also creates a note at a path no
-// file holds (create), fills an empty section of a note (fill), ticks one task line in place (tick), and gives the
-// agent lines of a note's records that have none a block id in place, for `sb migrate vault` (addIds). Each batch
-// commits to the vault's git repository and appends one audit line in the config folder; an append emits one event
-// per line, a tick one. A batch whose new text breaks a rule of the screen (screen.ts), or that the people policy
-// (people.ts) refuses, writes nothing to the vault: its
-// refusal gets an audit line and a `rule.blocked` event that name the rule, never the text or the note.
+// file holds (create), fills an empty section of a note (fill), ticks one task line in place (tick), supersedes one
+// decision line in place and adds its successor (supersede), and gives the agent lines of a note's records that have
+// none a block id in place, for `sb migrate vault` (addIds). Each batch commits to the vault's git repository and
+// appends one audit line in the config folder; an append emits one event per line, a tick or a supersede one. A batch
+// whose new text breaks a rule of the screen (screen.ts), or that the people policy (people.ts) refuses, writes nothing
+// to the vault: its refusal gets an audit line and a `rule.blocked` event that name the rule, never the text or the
+// note.
 // startRepository starts the vault's git repository under the vault lock. writeNotes writes several notes in one batch
 // and one commit: record lines, meetings, new notes, the views of kinds.ts, front matter changes and the Home.md entry
 // of a new project. moveFile moves one inbox file to the archive, or back, under the lock with an audit line and no
@@ -41,14 +42,15 @@ export type Added = { id: string; line: number; text: string };
 export type VaultEvent =
   | { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string }
   | { type: 'item.state_changed'; id: string; from: string; to: string; note: string; client: string; at: string }
+  | { type: 'decision.superseded'; id: string; by: string; note: string; client: string; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
 // The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit, the audit line and the events.
 // `dryRun` runs every check of the batch and returns its lines without writing anything (append, addIds).
 export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean };
-// The kinds of batch: lines added under their headings, a new note, an empty section filled, a task line ticked,
-// block ids added to lines in place, a view written, a front matter change, an inbox file moved, or a batch of several
-// notes: a daily plan, a health answer or its undo.
-type Op = 'append' | 'create' | 'fill' | 'tick' | 'ids' | 'view' | 'front' | 'move' | Multi;
+// The kinds of batch: lines added under their headings, a new note, an empty section filled, a task line ticked, a
+// decision line superseded by a new one, block ids added to lines in place, a view written, a front matter change, an
+// inbox file moved, or a batch of several notes: a daily plan, a health answer or its undo.
+type Op = 'append' | 'create' | 'fill' | 'tick' | 'supersede' | 'ids' | 'view' | 'front' | 'move' | Multi;
 type Multi = 'plan' | 'answer' | 'undo';
 const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'answer' || op === 'undo';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
@@ -435,10 +437,11 @@ function writeAudit(fd: number, size: number, text: string) {
   }
 }
 
-// The audit record of a batch: its client, op, the ids of an append, a tick, an ids batch or a batch of several notes,
+// The audit record of a batch: its client, op, the ids of an append, a tick, a supersede (the old line's, then the new
+// one's), an ids batch or a batch of several notes,
 // for a move the hash of both its paths, and its commit, never a note's text or path, as a path can name a person.
 type Batch = { at: string; client: string } & (
-  | { op: 'append' | 'tick' | 'ids'; ids: string[] }
+  | { op: 'append' | 'tick' | 'supersede' | 'ids'; ids: string[] }
   | { op: 'create' | 'fill' | 'view' | 'front' }
   | { op: Multi; ids: string[] }
   | { op: 'move'; moved: string }
@@ -452,9 +455,9 @@ type BlockedRecord = { at: string; client: string; op: Op; blocked: string };
 // The audit journal `audit.pending` in the config folder holds the record of the batch in flight. Pending: written
 // before the note write, with the branch head the commit builds on, or why the batch gets no commit; a create or fill
 // adds `written`, the SHA-256 of the note's path in the vault, a NUL and its bytes after the write: the only sign of its
-// write without new block ids, bound to its path without naming it. A tick, a view and a front matter change hold it
-// too; a batch of several notes holds one per note with the block ids it adds there, and a move the hash of its target
-// path and a NUL. Complete: the whole record, written when its audit line failed.
+// write without new block ids, bound to its path without naming it. A tick, a supersede, a view and a front matter
+// change hold it too; a batch of several notes holds one per note with the block ids it adds there, and a move the hash
+// of its target path and a NUL. Complete: the whole record, written when its audit line failed.
 type Written = { hash: string; ids: string[] };
 type Pending = Batch & { head: string | null; uncommitted?: Uncommitted; written?: string | Written[] };
 type Journal = { pending: Pending } | { record: AuditRecord };
@@ -463,6 +466,7 @@ const journalFile = (home: string) => join(home, 'audit.pending');
 // The start of the commit subject of a batch; the note's path follows it.
 const subject = (batch: Batch) => batch.op === 'append' ? `${batch.client}: add ${batch.ids.join(' ')} to ` :
   batch.op === 'tick' ? `${batch.client}: tick ${batch.ids[0]} in ` :
+  batch.op === 'supersede' ? `${batch.client}: supersede ${batch.ids[0]} by ${batch.ids[1]} in ` :
   batch.op === 'ids' ? `${batch.client}: id ${batch.ids.join(' ')} in ` :
   isMulti(batch.op) && 'ids' in batch ? `${batch.client}: ${batch.op}${batch.ids.length > 0 ? ` ${batch.ids.join(' ')}` : ''} in ` :
   `${batch.client}: ${batch.op} `;
@@ -502,6 +506,7 @@ const isBatch = (value: Record<string, unknown>) =>
   typeof value.at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value.at) && typeof value.client === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value.client) &&
   (withIds(value.op) ? isIds(value.ids) :
     value.op === 'tick' ? isIds(value.ids) && value.ids.length === 1 && value.ids[0].startsWith('t') :
+    value.op === 'supersede' ? isIds(value.ids) && value.ids.length === 2 && value.ids.every((id) => id.startsWith('d')) :
     isMulti(value.op) ? Array.isArray(value.ids) && (value.ids.length === 0 || isIds(value.ids)) :
     value.op === 'move' ? value.ids === undefined && isHash(value.moved) :
     plainOps.includes(value.op) && value.ids === undefined) &&
@@ -510,13 +515,15 @@ const isBatch = (value: Record<string, unknown>) =>
 // The known fields of a batch, so nothing else reaches the log.
 const batchOf = (value: Record<string, unknown>): Batch => {
   const { at, client } = value as { at: string; client: string };
-  if (withIds(value.op) || value.op === 'tick') return { at, client, op: value.op as 'append' | 'tick' | 'ids', ids: value.ids as string[] };
+  if (withIds(value.op) || value.op === 'tick' || value.op === 'supersede') {
+    return { at, client, op: value.op as 'append' | 'tick' | 'supersede' | 'ids', ids: value.ids as string[] };
+  }
   if (isMulti(value.op)) return { at, client, op: value.op, ids: value.ids as string[] };
   if (value.op === 'move') return { at, client, op: 'move', moved: value.moved as string };
   return { at, client, op: value.op as 'create' | 'fill' | 'view' | 'front' };
 };
-// A pending create, fill, tick, view, front or move holds the hash of its write, a batch of several notes one per
-// note; an append or ids batch holds none.
+// A pending create, fill, tick, supersede, view, front or move holds the hash of its write, a batch of several
+// notes one per note; an append or ids batch holds none.
 const isWritten = (value: Record<string, unknown>) =>
   withIds(value.op) ? value.written === undefined :
   isMulti(value.op) ? Array.isArray(value.written) && value.written.length > 0 &&
@@ -1231,6 +1238,75 @@ export async function tick(home: string, snapshot: Snapshot, change: Tick, optio
       }];
     },
     (_, at) => [{ type: 'item.state_changed', id, from, to: 'done', note, client: options.client, at }]);
+  return added;
+}
+
+// A supersede of one decision line: its block id, 1-based line number and text before and after, each with its line
+// ending; the new decision line as given and as the people policy writes it, which its preview showed. `check` throws
+// for a token that no longer allows it; `redeem` uses the token up.
+export type Supersede = {
+  id: string; line: number; before: string; after: string; text: string; written: string; check: () => void;
+  redeem: () => void;
+};
+
+// Replaces the line `line` of the snapshot's note, which must be `before` and hold ` ^<id>`, by `after`, and adds the
+// new decision line under the note's first `## Decisions` with a new block id: every other byte of the note stays,
+// apart from the `consent` key a people note gets. It returns the old line, then the new one, each with its line
+// number after the write. Under the lock, `check` runs before the journal and `redeem` right before the note write, so
+// a token supersedes at most once; a write that fails after it leaves the note as it was and the token used. One
+// `decision.superseded` event follows the batch. The new line follows the people policy as an append's does, and the
+// screen reads the old line after the edit and the new line as given and as written. Throws ConflictError, and writes
+// nothing, when the policy writes the new line otherwise than `written`. The rest is the batch's (batch); a dry run runs
+// `check` and writes nothing.
+export async function supersede(home: string, snapshot: Snapshot, change: Supersede, options: Options) {
+  checkClient(options.client);
+  const note = snapshot.path;
+  const file = locate(snapshot.vault, note);
+  const { id, line, before, after, text, written, check, redeem } = change;
+  const edited = after.replace(/\r?\n$/, '');
+  let item: Addition = { kind: 'decision', text };
+  let consent: string | undefined;
+  const added = await batch(home, snapshot.vault, note, 'supersede',
+    (root) => {
+      const ruled = governed(home, root, policyPaths(root, note, file, realpathSync.native(file)), [text]);
+      if ('rule' in ruled) return ruled;
+      item = { kind: 'decision', text: ruled.written[0] };
+      consent = ruled.consent;
+      // The new line as given too, so a rule on a name holds in roles mode.
+      return [edited, text, ...(ruled.written[0] === text ? [] : [ruled.written[0]])];
+    },
+    options,
+    () => {
+      if (!/^d[0-9a-z]{6}$/.test(id)) throw new Error(`a supersede takes a decision's block id, such as d1a2b3c: ${id}`);
+      const ends = (row: string) => row.endsWith(` ^${id}${row.slice(row.trimEnd().length)}`);
+      if (!ends(before) || !ends(after.replace(/\r?\n$/, '')) || /[\r\n]/.test(edited) || !edited.isWellFormed()) {
+        throw new Error(`a supersede changes one line that holds ^${id}`);
+      }
+      if (item.text !== written) throw new ConflictError('the people notes changed after the preview; preview it again');
+      validate(item);
+    },
+    (write) => {
+      const now = current(file, snapshot, write);
+      const lines: string[] = now.text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+      if (lines[line - 1] !== before) throw new ConflictError(`${note}:${line} is not the line to supersede; read it again`);
+      check();
+      const changed = [...lines.slice(0, line - 1), after, ...lines.slice(line)].join('');
+      const consented = consent === undefined ? changed : withConsent(changed, note, consent);
+      const count = (t: string) => (t.match(/[^\n]*\n|[^\n]+$/g) ?? []).length;
+      const { text: final, added: [next] } = insert(consented, note, [item]);
+      // The old line's number after the consent key and the new line above it, when insert put it there.
+      const moved = line + count(consented) - count(changed);
+      const old = { id, line: next.line <= moved ? moved + 1 : moved, text: edited };
+      const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
+      return [{
+        path, before: now.text, text: final, added: [old, next],
+        put: () => {
+          redeem();
+          replace(file, note, final, now.stat);
+        },
+      }];
+    },
+    (pair, at) => [{ type: 'decision.superseded', id, by: pair[1].id, note, client: options.client, at }]);
   return added;
 }
 

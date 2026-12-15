@@ -16,8 +16,8 @@ export { type FrontMatter, type Note, type Section, parse, serialize } from './n
 export {
   type AchievementInput, addAchievement, addCommitment, addDecision, addDerived, addLog, addMeeting, addTask,
   type CommitmentInput, criteriaNames, type CriteriaItem, type DecisionInput, type DerivedInput, findItem, type Found,
-  type LogInput, type MeetingInput, previewTick, type Result, type ReviewCriteria, setReviewCriteria, ShapeError,
-  type TaskInput, type TickPreview, tickTask,
+  type LogInput, type MeetingInput, previewSupersede, previewTick, type Result, type ReviewCriteria, setReviewCriteria,
+  ShapeError, type SupersedePreview, supersedeDecision, type SupersedeResult, type TaskInput, type TickPreview, tickTask,
 } from './ops.ts';
 export { noteKind, notePaths } from './paths.ts';
 export { policy } from './people.ts';
