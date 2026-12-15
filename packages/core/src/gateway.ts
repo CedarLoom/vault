@@ -12,11 +12,10 @@
 // and one commit: record lines, meetings, new notes, the views of kinds.ts, front matter changes and the Home.md entry
 // of a new project. moveFile moves one inbox file to the archive, or back, under the lock with an audit line and no
 // commit, as raw material stays out of git.
-import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import {
   accessSync, type BigIntStats, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync,
-  futimesSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync,
+  linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync,
   rmdirSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { hostname } from 'node:os';
@@ -56,7 +55,7 @@ type Op = 'append' | 'create' | 'fill' | 'tick' | 'supersede' | 'ids' | 'view' |
 type Multi = 'plan' | 'answer' | 'undo';
 const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'answer' || op === 'undo';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
-type Stat = { dev: bigint; ino: bigint; mode: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint; birthtimeNs: bigint };
+type Stat = { dev: bigint; ino: bigint; mode: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 // A note as read: `path` is relative to `vault`, with `/` between its parts.
 export type Snapshot = { vault: string; path: string; text: string; stat: Stat };
 
@@ -84,10 +83,10 @@ const ID_LENGTH = 6;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const stat = (s: BigIntStats): Stat =>
-  ({ dev: s.dev, ino: s.ino, mode: s.mode, size: s.size, mtimeNs: s.mtimeNs, ctimeNs: s.ctimeNs, birthtimeNs: s.birthtimeNs });
+  ({ dev: s.dev, ino: s.ino, mode: s.mode, size: s.size, mtimeNs: s.mtimeNs, ctimeNs: s.ctimeNs });
 const same = (a: Stat, b: Stat) =>
   a.dev === b.dev && a.ino === b.ino && a.mode === b.mode && a.size === b.size && a.mtimeNs === b.mtimeNs &&
-  a.ctimeNs === b.ctimeNs && a.birthtimeNs === b.birthtimeNs;
+  a.ctimeNs === b.ctimeNs;
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
 // A note's paths for the people policy (people.ts): as its caller gave it, through the real folders as git stores it,
@@ -369,11 +368,9 @@ function insert(text: string, path: string, additions: Addition[]) {
   return { text: lines.join(''), added: added.map(({ id, at, text }): Added => ({ id, line: at + 1, text })) };
 }
 
-// Replaces the note by a temporary file of its metadata and a rename, after a last check that it is still the note read.
+// Replaces the note by a temporary file of its mode and a rename, after a last check that it is still the note read.
 // Known limit: a save by an editor or a sync client between that check and the rename is lost, as no editor honors
 // the lock.
-// shortcut: Linux has no syscall to set birth time on a new inode, so a replace there loses it; extended attributes
-// and ACLs stay on macOS (`/bin/cp -Pp`) and on Linux with GNU `cp --preserve=all` where the volume supports them.
 function replace(file: string, path: string, text: string, read: Stat) {
   const temp = join(dirname(file), `.${basename(file)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
   const changed = () => {
@@ -382,41 +379,10 @@ function replace(file: string, path: string, text: string, read: Stat) {
   };
   const conflict = () => new ConflictError(`${path} changed while it was written; read it again`);
   try {
-    // Exclusive create at mode 0600, kept open so the write uses this exact inode after metadata is copied onto it.
     const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     try {
-      const cp = process.platform === 'darwin'
-        ? ['/bin/cp', ['-Pp', '--', file, temp]] as const
-        : process.platform === 'linux'
-          ? ['cp', ['-P', '--preserve=all', '--', file, temp]] as const
-          : undefined;
-      if (cp) {
-        const copied = spawnSync(cp[0], cp[1], { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
-        if (copied.error || copied.status !== 0) {
-          if (changed()) throw conflict();
-          throw copied.error ?? new Error(`cp failed for ${path}: ${copied.stderr.trim()}`);
-        }
-      }
-      // Check before truncating or writing so a widened or replaced source never receives private plaintext in `temp`.
-      const opened = fstatSync(fd, { bigint: true });
-      if (changed()) throw conflict();
-      if (!opened.isFile() || opened.nlink !== 1n || (cp && (opened.mode & 0o777n) !== (read.mode & 0o777n))) {
-        throw new Error(`${temp} is not a regular file with one link and the mode of ${path}`);
-      }
-      ftruncateSync(fd, 0);
-      if (!cp) fchmodSync(fd, Number(read.mode & 0o7777n));
-      // On macOS, setting mtime earlier than birth time lowers birth time to match; the write then moves mtime to now.
-      if (process.platform === 'darwin' && read.birthtimeNs > 0n) {
-        const birth = Number(read.birthtimeNs) / 1e9;
-        futimesSync(fd, birth, birth);
-        writeFileSync(fd, text);
-        if (text.length === 0) {
-          const now = Math.max(Date.now() / 1000, birth);
-          futimesSync(fd, now, now);
-        }
-      } else {
-        writeFileSync(fd, text);
-      }
+      fchmodSync(fd, Number(read.mode & 0o7777n));
+      writeFileSync(fd, text);
       fsyncSync(fd);
     } finally {
       closeSync(fd);

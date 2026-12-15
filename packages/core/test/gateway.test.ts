@@ -212,52 +212,11 @@ test.each([
   expect(() => read(vault, bad)).toThrow(error);
 });
 
-test('replace keeps file metadata across writes', async () => {
+test('a replace keeps the mode of the note, also when it empties the note', async () => {
   chmodSync(note, 0o640);
-  if (process.platform === 'darwin') {
-    const past = new Date('2020-01-02T03:04:05.000Z');
-    // Lower birth time via utimes, then rewrite so mtime is current while birth time stays in 2020.
-    utimesSync(note, past, past);
-    writeFileSync(note, plain);
-    expect(spawnSync('xattr', ['-w', 'com.second-brain.test', 'tag-value', note]).status).toBe(0);
-    expect(spawnSync('chmod', ['+a', 'everyone allow read', note]).status).toBe(0);
-    await append(home, read(vault, path), [log], { client: 'test' });
-    const afterAppend = statSync(note, { bigint: true });
-    expect(Number(afterAppend.mode & 0o777n)).toBe(0o640);
-    expect(afterAppend.birthtimeMs).toBe(BigInt(past.getTime()));
-    expect(afterAppend.mtimeMs).toBeGreaterThan(BigInt(past.getTime()));
-    expect(spawnSync('xattr', ['-p', 'com.second-brain.test', note], { encoding: 'utf8' }).stdout.trim()).toBe('tag-value');
-    expect(spawnSync('ls', ['-le', note], { encoding: 'utf8' }).stdout).toContain('everyone allow read');
-
-    // An empty replace keeps the 2020 birth time and still advances mtime past 2020.
-    await forget(home, vault, {
-      notes: [{ note: path, snapshot: read(vault, path), text: '', notes: 1, mentions: 1 }], texts: [],
-    }, { client: 'test' });
-    expect(read(vault, path).text).toBe('');
-    const afterEmpty = statSync(note, { bigint: true });
-    expect(Number(afterEmpty.mode & 0o777n)).toBe(0o640);
-    expect(afterEmpty.birthtimeMs).toBe(BigInt(past.getTime()));
-    expect(afterEmpty.mtimeMs).toBeGreaterThan(BigInt(past.getTime()));
-    expect(spawnSync('xattr', ['-p', 'com.second-brain.test', note], { encoding: 'utf8' }).stdout.trim()).toBe('tag-value');
-    expect(spawnSync('ls', ['-le', note], { encoding: 'utf8' }).stdout).toContain('everyone allow read');
-    return;
-  }
-
-  let hasXattr = false;
-  let hasAcl = false;
-  const aclUid = process.getuid?.() === 0 ? 1 : 0;
-  if (process.platform === 'linux') {
-    hasXattr = spawnSync('python3', ['-c', 'import os, sys; os.setxattr(sys.argv[1], "user.second_brain", b"tag-value")', note]).status === 0;
-    hasAcl = spawnSync('setfacl', ['-m', `u:${aclUid}:r--`, note]).status === 0;
-  }
   await append(home, read(vault, path), [log], { client: 'test' });
-  expect(statSync(note).mode & 0o777).toBe(0o640);
-  if (hasXattr) {
-    const got = spawnSync('python3', ['-c', 'import os, sys; print(os.getxattr(sys.argv[1], "user.second_brain").decode())', note], { encoding: 'utf8' });
-    expect([got.status, got.stdout.trim()]).toEqual([0, 'tag-value']);
-  }
-  if (hasAcl) {
-    const acl = spawnSync('getfacl', ['-n', '-p', note], { encoding: 'utf8' });
-    expect([acl.status, acl.stdout]).toEqual([0, expect.stringContaining(`user:${aclUid}:r--`)]);
-  }
+  expect(statSync(note).mode & 0o7777).toBe(0o640);
+  await forget(home, vault, { notes: [{ note: path, snapshot: read(vault, path), text: '', notes: 1, mentions: 1 }], texts: [] }, { client: 'test' });
+  expect(read(vault, path).text).toBe('');
+  expect(statSync(note).mode & 0o7777).toBe(0o640);
 });
