@@ -88,6 +88,19 @@ test('employer rules view: lines land under ## Employer rules or its subsection,
   expect(audit().map(({ op }) => op)).toEqual(['view', 'view', 'view', 'view']);
 
   await expect(employer(['- Salary data stays in HR.'], 'May not store')).rejects.toThrow('refused by the rule "Pay" in rules.md');
+  // Without ## Employer rules, the section goes just above ## Your rules, or at the note's end without either.
+  writeFileSync(at('rules.md'), '# Rules\n\nIntro.\n## Your rules\n\n### Pay\nSkip line: salary\n');
+  await employer(['- x']);
+  expect(readFileSync(at('rules.md'), 'utf8')).toBe('# Rules\n\nIntro.\n\n## Employer rules\n\n- x\n\n## Your rules\n\n### Pay\nSkip line: salary\n');
+  writeFileSync(at('rules.md'), '## Your rules\nSkip: pay\n');
+  await employer(['- x']);
+  expect(readFileSync(at('rules.md'), 'utf8')).toBe('## Employer rules\n\n- x\n\n## Your rules\nSkip: pay\n');
+  writeFileSync(at('rules.md'), '# Rules\n\n## Your rules\n');
+  await employer(['- x']);
+  expect(readFileSync(at('rules.md'), 'utf8')).toBe('# Rules\n\n## Employer rules\n\n- x\n\n## Your rules\n');
+  writeFileSync(at('rules.md'), '# Rules\n\n## No notes from #payroll\nSkip: #payroll\n');
+  await employer(['- y'], 'Sources');
+  expect(readFileSync(at('rules.md'), 'utf8')).toBe('# Rules\n\n## No notes from #payroll\nSkip: #payroll\n\n## Employer rules\n\n### Sources\n\n- y\n');
   writeFileSync(at('goals.md'), '---\ntags: [work]\n---\n# Goals\n\nIntro.\n');
   const criteria = (lines: string[]) =>
     writeNotes(home, vault, 'view', [{ note: 'goals.md', kind: 'view', view: 'Review criteria', lines, under: 'Levels' }], options);
@@ -111,7 +124,6 @@ test('employer rules view refused: a rule line, a heading or block id, another n
     [rulesMd, { note: 'goals.md', kind: 'view', view: 'Employer rules', lines: ['- x'] }, /goes into rules.md/],
     [rulesMd, { note: 'rules.md', kind: 'view', view: 'Employer rules', lines: ['- x'], under: 'Skip' }, /no subsection "Skip"/],
     [rulesMd, { note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: chat)'], under: 'May store' }, /no subsection/],
-    ['# Rules\n\n## Your rules\n', { note: 'rules.md', kind: 'view', view: 'Employer rules', lines: ['- x'] }, /has no ## Employer rules/],
     ['# Rules\n\n## Your rules\n\n## Employer rules\n', { note: 'rules.md', kind: 'view', view: 'Employer rules', lines: ['- x'] }, /## Your rules above/],
     ...['## Employer rules\n\n ## Your rules\n', '## Employer rules\n\n##\n', '## Employer rules\n\n    ```\n## Your rules\n    ```\n',
       '## Employer rules\n\nYour rules\n----------\n', '## Employer rules ##\n\n## Your rules\n'].map((text): [string, Parameters<typeof writeNotes>[3][number], RegExp] =>

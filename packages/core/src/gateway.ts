@@ -1369,9 +1369,9 @@ function plainHeadings(text: string, view: View) {
 // block; the Health lines under `### Health` of the first `## Review`; the weekly status and `Working with` lines under
 // their heading, once each, the weekly status within WEEKLY_MAX lines unless the user grew it, and "- None" only to
 // start it. The employer rules and review criteria go under their heading, or its `### <under>`, each line once, as
-// written; rules.md must hold `## Employer rules` above any `## Your rules`, as a new vault has it: at the note's end,
-// a `Skip:` line the user adds below would count under it. A note whose headings sections.ts reads otherwise than
-// the user sees them is refused.
+// written. A rules.md without `## Employer rules` gets it just above `## Your rules`, where a new vault has it, so the
+// user's rules stay below it, or at its end without either; one with `## Your rules` above `## Employer rules` is
+// refused. A note whose headings sections.ts reads otherwise than the user sees them is refused.
 function viewText(note: string, text: string, view: View, lines: string[], under?: string) {
   if (view === 'Employer rules' || view === 'Review criteria') {
     if (!plainHeadings(text, view)) {
@@ -1379,13 +1379,16 @@ function viewText(note: string, text: string, view: View, lines: string[], under
     }
     // A byte order mark would hide a heading on the first row from sections.ts: it stays in front of the result.
     const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
-    const body = text.slice(bom.length);
+    let body = text.slice(bom.length);
     if (view === 'Employer rules') {
       const rows = rowsOf(body);
       const level = levels(rows);
       const at = (heading: string) => rows.findIndex((r, k) => level[k] === 2 && bare(r) === heading);
-      if (at('## Employer rules') < 0) throw new Error(`${note} has no ## Employer rules section: add it above ## Your rules and run again`);
-      if (at('## Your rules') >= 0 && at('## Your rules') < at('## Employer rules')) {
+      const yours = at('## Your rules');
+      if (at('## Employer rules') < 0 && yours >= 0) {
+        rows.splice(yours, 0, ...(yours > 0 && rows[yours - 1].trim() !== '' ? [''] : []), '## Employer rules');
+        body = `${rows.join('\n')}\n`;
+      } else if (yours >= 0 && yours < at('## Employer rules')) {
         throw new Error(`${note} has ## Your rules above ## Employer rules: move ## Employer rules above it and run again`);
       }
     }
