@@ -15,13 +15,13 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
 import { basename, join } from 'node:path';
-import { type Addition, ConflictError, inboxFolder, moveFile, type NoteWrite, type Options, outsideVault, writeNotes } from './gateway.ts';
+import { type Addition, ConflictError, inboxFolder, moveFile, type NoteWrite, type Options, outsideVault, textsOf, writeNotes } from './gateway.ts';
 import { CONFLICT, type HealthConfig, healthStep, INGEST } from './health.ts';
 import { inboxFiles, isGeneral, mdFiles, mergedAway, named, projectNotes, projectShaped } from './inbox.ts';
 import type { Kind } from './kinds.ts';
 import { labels } from './people.ts';
-import { audit } from './rules.ts';
-import { rules as readRules } from './screen.ts';
+import { audit, skip } from './rules.ts';
+import { holds, rules as readRules } from './screen.ts';
 import { fenced, levels, rowsOf, sectionRows } from './sections.ts';
 import { packs } from './templates.ts';
 import { DUE, isDate } from './values.ts';
@@ -438,7 +438,8 @@ function review(home: string, vault: string, date: string, active: { id: string;
 
 // `sb daily apply`: checks the plan whole, then writes its lines, each new project note's Tasks embed in Home.md and the
 // weekly status as one batch (op `plan`), moves each planned file to archive/<date>/ (a file of inbox/<folder>/ to
-// archive/<date>/<folder>/), duplicates last, runs the Health step and writes the review to daily/<date>.md. Yields each
+// archive/<date>/<folder>/), duplicates last, or a file a Skip: term marks to inbox/skipped/, runs the Health step and
+// writes the review to daily/<date>.md. Yields each
 // line to print as its step is done, and the Error of a part left out, such as a Home.md entry, while the run goes on.
 // A run that stops after the batch leaves the files it did not move in inbox/; their lines are held, so a rerun adds
 // none twice.
@@ -446,7 +447,7 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
   outsideVault(home, vault);
   const all = packs(templates);
   const active = (config.templates ?? []).flatMap((id) => all.filter((p) => p.id === id));
-  const plan = checkPlan(home, vault, raw, active.map((p) => p.id), config.people);
+  const checked = checkPlan(home, vault, raw, active.map((p) => p.id), config.people);
   const name = `daily/${date}.md`;
   // The review is appended at the end, where a code fence that never closes would hide its Health block from later runs.
   let day = '';
@@ -456,6 +457,49 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
     if (code(error) !== 'ENOENT') throw error;
   }
   if (fenced(rowsOf(day))) throw new Error(`${name} ends inside a code fence that never closes; close it and run again`);
+  const exists = (note: string) => lstatSync(join(vault, note), { throwIfNoEntry: false })?.isFile() ?? false;
+  // A Skip: term marks a whole message (rules.ts): a file whose lines, or the first line of a note it creates, hold one
+  // goes to inbox/skipped/ whole in every format, and so does a duplicate of it; a Skip line: term or a likely secret
+  // leaves out only its line (the batch's drop). The plan goes on without them, and without a conflict on a note only
+  // they write.
+  // shortcut: matches the lines as given, so a term only the roles-mode rewrite makes stays a line drop; screen the
+  // rewritten lines if that matters.
+  const marked = new Map<Entry, string>();
+  const ruleSet = readRules(vault);
+  for (const f of checked.files.filter((x) => !x.duplicate)) {
+    const texts = f.writes.flatMap((w) => [...textsOf(w), ...(w.fresh !== undefined && !exists(w.note) ? [w.fresh.replace(/\n$/, '')] : [])]);
+    const rule = ruleSet.find((r) => r.terms.some((term) => texts.some((text) => holds(text, term))));
+    if (rule) marked.set(f, rule.heading);
+  }
+  for (const f of checked.files.filter((x) => x.duplicate)) {
+    const twin = [...marked].find(([other]) => f.hash !== null && other.hash === f.hash);
+    if (twin) marked.set(f, twin[1]);
+  }
+  const files = checked.files.filter((f) => !marked.has(f));
+  const kept = (note: string) => exists(note) || files.some((f) => f.writes.some((w) => w.note === note));
+  // A weekly, visibility or review line whose source is a note only skipped files would create came from them too.
+  const lost = new Map<string, string>();
+  for (const [f, rule] of marked) for (const w of f.writes) if (!kept(w.note)) lost.set(w.note, rule);
+  // In any case, as Obsidian resolves a link.
+  const ruleOf = (line: string) => [...lost].find(([note]) => {
+    const [text, path] = [line.toLowerCase(), note.toLowerCase()];
+    const stem = path.slice(0, -'.md'.length);
+    return text.includes(path) || [stem, stem.replace(/^projects\//, ''), basename(stem)].some((t) => ['|', ']]', '#'].some((end) => text.includes(`[[${t}${end}`)));
+  })?.[1];
+  const left: string[] = [];
+  const keep = (lines: string[]) => lines.filter((line) => {
+    const rule = ruleOf(line);
+    if (rule !== undefined) left.push(rule);
+    return rule === undefined;
+  });
+  const weeklyLines = checked.weekly && keep(checked.weekly);
+  const plan = {
+    ...checked, files, conflicts: checked.conflicts.filter(([note]) => kept(note)), visibility: keep(checked.visibility),
+    review: Object.fromEntries(Object.entries(checked.review).map(([id, lines]) => [id, keep(lines)])),
+    // A status left with no line is not written, rather than one that says none.
+    weekly: weeklyLines && (weeklyLines.length > 0 || checked.weekly?.length === 0) ? weeklyLines : null,
+  };
+  for (const rule of left) yield new Error(`a line for ${name} was left out by the rule ${JSON.stringify(rule)}`);
   const writes = plan.files.flatMap((f) => f.writes);
   // A project note the plan creates gets its Tasks embed in Home.md.
   const created = [...new Set(writes.filter((w) => w.note.startsWith('projects/') && !lstatSync(join(vault, w.note), { throwIfNoEntry: false })).map((w) => w.note))];
@@ -471,7 +515,17 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
   const dayText = plan.weekly && lstatSync(join(vault, name), { throwIfNoEntry: false }) ? readFileSync(join(vault, name), 'utf8') : '';
   if (sectionRows(dayText, ['## Weekly status'])?.some((row) => row.startsWith('- '))) yield `weekly status in ${name}`;
   const archived: string[] = [];
-  for (const f of [...plan.files.filter((x) => !x.duplicate), ...plan.files.filter((x) => x.duplicate)]) {
+  for (const f of [...checked.files.filter((x) => !x.duplicate), ...checked.files.filter((x) => x.duplicate)]) {
+    const rule = marked.get(f);
+    if (rule !== undefined) {
+      try {
+        skip(vault, join(vault, 'inbox', f.file), rule);
+        yield `skipped ${f.file} by the rule ${JSON.stringify(rule)}`;
+      } catch (error) {
+        yield error as Error;
+      }
+      continue;
+    }
     // Under the lock, the file must still hold the content the plan was checked with; a changed one stays in inbox/.
     let changed = false;
     const guard = {

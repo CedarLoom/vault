@@ -470,7 +470,7 @@ test('in roles mode a plan files into the note of a group label and refuses a pe
 
 test('daily run skips a line: a filed line that breaks a rule stays out, the rest is filed, and stderr names the note and rule', () => {
   const { at, apply, readNote } = scratch();
-  writeFileSync(at('rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n');
+  writeFileSync(at('rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip line: acmecorp\n');
   writeFileSync(at('inbox/a.txt'), 'a');
   const r = apply({ files: [{ file: 'a.txt', source: 'file a.txt 2026-12-06', add: [{ note: 'projects/billing.md', heading: 'Log', lines: ['- 2026-12-06 Called acmecorp', '- 2026-12-06 Sent the invoice'] }] }] });
   assert.equal(r.status, 0, r.stderr);
@@ -478,6 +478,23 @@ test('daily run skips a line: a filed line that breaks a rule stays out, the res
   assert.match(r.stdout, /^added a\.txt to projects\/billing\.md\n/);
   assert.match(readNote('projects/billing.md'), /^# billing\n\n## Log\n\n- 2026-12-06 Sent the invoice \(source: file a\.txt 2026-12-06\)\n$/);
   assert.ok(!existsSync(at('inbox/a.txt')));
+});
+
+test('daily run skips a file: a Skip: term in a line of a .msg moves it to inbox/skipped/ whole and files the rest', () => {
+  const { vault, at, apply, readNote } = scratch();
+  writeFileSync(at('rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n');
+  writeFileSync(at('inbox/a.msg'), Buffer.from('Deal notes', 'utf16le'));
+  writeFileSync(at('inbox/b.txt'), 'b');
+  const r = apply({ files: [
+    { file: 'a.msg', source: 'file a.msg 2026-12-06', add: [{ note: 'projects/billing.md', heading: 'Log', lines: ['- 2026-12-06 Called acmecorp', '- 2026-12-06 Agreed the price'] }] },
+    { file: 'b.txt', source: 'file b.txt 2026-12-06', add: [{ note: 'projects/billing.md', heading: 'Log', lines: ['- 2026-12-06 Sent the invoice'] }] },
+  ] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  assert.match(r.stdout, /^added b\.txt to projects\/billing\.md\nskipped a\.msg by the rule "Clients"\narchived b\.txt to archive\/\d{4}-\d{2}-\d{2}\/b\.txt\n/);
+  assert.match(readNote('projects/billing.md'), /^# billing\n\n## Log\n\n- 2026-12-06 Sent the invoice \(source: file b\.txt 2026-12-06\)\n$/);
+  assert.deepEqual(readdirSync(join(vault, 'inbox/skipped')), ['a.msg']);
+  assert.match(readFileSync(join(vault, 'skipped.log'), 'utf8'), /^\d{4}-\d{2}-\d{2}\ta\.msg\tClients\n$/);
 });
 
 test('an empty weekly status says none', () => {

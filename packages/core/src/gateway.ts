@@ -1552,7 +1552,7 @@ function viewText(note: string, text: string, view: View, lines: string[], under
 }
 
 // The new lines of a write that the screen reads.
-function textsOf(write: NoteWrite) {
+export function textsOf(write: NoteWrite) {
   switch (write.kind) {
     case 'append': return write.additions.map((item) => item.text);
     case 'meeting': return [write.heading, ...write.lines];

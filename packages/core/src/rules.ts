@@ -2,7 +2,8 @@
 // write screen (screen.ts). Each rule sits under its own heading; a line `Skip: <text>` in a rule names text that marks
 // a file the rule forbids (case-insensitive, in the file's name or content; an inbox file's name includes its folder,
 // such as web-shop/notes.txt). A line `Skip line: <text>` names text that marks the lines a rule forbids: the inbox
-// screen files a .txt or .md file without them and skips any other file, or one with the text in its name, whole.
+// screen files a .txt or .md file without them and skips any other file, or one with the text in its name, whole. The
+// daily run skips a file whole too when the lines its plan files from it hold a Skip term (daily.ts applyPlan).
 import { isUtf8 } from 'node:buffer';
 import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -15,8 +16,8 @@ type Terms = 'terms' | 'lineTerms';
 // The first rule with a term of the given kinds in the name or content. The name is the file's name, or for an inbox
 // file its path in inbox/, so a rule also matches the project folder it sits in.
 // shortcut: reads files as UTF-8, so only plain-text content matches; in .msg (UTF-16), .docx, .pdf and other binary
-// formats only the name does, and the daily run's agent judges the content by the rules it has in context. Decode per
-// format if that matters.
+// formats only the name does; the daily run then matches the lines its plan files from them. Decode per format if
+// that matters.
 function ruleFor(rules: Rule[], name: string, content: string, kinds: Terms[] = ['terms', 'lineTerms']) {
   const text = `${name}\n${content}`;
   return rules.find((rule) => kinds.some((kind) => rule[kind].some((term) => holds(text, term))));
