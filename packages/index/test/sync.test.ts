@@ -91,7 +91,6 @@ test.each([
   ['second-brain/ask/vault', { daily: 1, goals: 1, person: 1, project: 1, rules: 1 },
     { achievement: 1, commitment: 3, decision: 2, log: 4, task: 2 }],
   ['second-brain/daily/vault', { goals: 1, person: 1, project: 1, rules: 1 }, { decision: 1, log: 3, task: 1 }],
-  ['second-brain/employer/vault', { goals: 1, person: 1, rules: 1 }, {}],
   ['second-brain/ingest/vault', { project: 2 }, { task: 2 }],
   ['log-vault/vault', { daily: 2, project: 1 }, { achievement: 4 }],
 ])('rebuild counts the notes and items per kind of golden %s', (path, notes, items) => {

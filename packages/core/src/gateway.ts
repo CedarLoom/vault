@@ -26,7 +26,7 @@ import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { records } from './records.ts';
 import { breaking, rules } from './screen.ts';
-import { addLines, bare, fenced, homeEntry, levels, rowsOf, sectionRows, unheld } from './sections.ts';
+import { addLines, fenced, homeEntry, levels, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
 
 // A new line without its block id: a list line with its `(source: ...)`, or for a meeting its `### HH:MM title` line.
@@ -997,10 +997,8 @@ const viewLines: Record<View, RegExp> = {
   Health: /^(- .*|<!-- health \{.*\} -->)$/,
   'Weekly status': viewLine,
   'Working with': viewLine,
-  // A line of text, never a heading, which would start a rule of the screen (screen.ts), nor a line of a rule's terms;
-  // no code fence and no comment anywhere in it, which would hide the lines after it, and no block id, which only the
-  // core gives.
-  'Employer rules': /^(?! {0,3}#)(?!\s*(?:skip(?: line)?|lines)\s*:)(?!\s*(?:`{3,}|~{3,}))(?!.*(?:<!--|%%))(?=.*\S)(?!.* \^[A-Za-z0-9-]+\s*$).*$/i,
+  // A line of text, never a heading; no code fence and no comment anywhere in it, which would hide the lines after it,
+  // and no block id, which only the core gives.
   'Review criteria': /^(?! {0,3}#)(?!\s*(?:`{3,}|~{3,}))(?!.*(?:<!--|%%))(?=.*\S)(?!.* \^[A-Za-z0-9-]+\s*$).*$/,
 };
 
@@ -1022,32 +1020,17 @@ function plainHeadings(text: string, view: View) {
 // The note's text with the view's lines. The review goes at the note's end, after a blank line, as `## Review` with its
 // block; the Health lines under `### Health` of the first `## Review`; the weekly status and `Working with` lines under
 // their heading, once each, the weekly status within WEEKLY_MAX lines unless the user grew it, and "- None" only to
-// start it. The employer rules and review criteria go under their heading, or its `### <under>`, each line once, as
-// written. A rules.md without `## Employer rules` gets it just above `## Your rules`, where a new vault has it, so the
-// user's rules stay below it, or at its end without either; one with `## Your rules` above `## Employer rules` is
-// refused. A note whose headings sections.ts reads otherwise than the user sees them is refused.
+// start it. The review criteria go under their heading, or its `### <under>`, each line once, as written. A note whose
+// headings sections.ts reads otherwise than the user sees them is refused.
 function viewText(note: string, text: string, view: View, lines: string[], under?: string) {
-  if (view === 'Employer rules' || view === 'Review criteria') {
+  if (view === 'Review criteria') {
     if (!plainHeadings(text, view)) {
       throw new Error(`${note} has a heading that is indented, empty, underlined, closed with # or inside an indented code fence: write each heading as # at the line's start, and ## ${view} as just that, and run again`);
     }
     // A byte order mark would hide a heading on the first row from sections.ts: it stays in front of the result.
     const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
-    let body = text.slice(bom.length);
-    if (view === 'Employer rules') {
-      const rows = rowsOf(body);
-      const level = levels(rows);
-      const at = (heading: string) => rows.findIndex((r, k) => level[k] === 2 && bare(r) === heading);
-      const yours = at('## Your rules');
-      if (at('## Employer rules') < 0 && yours >= 0) {
-        rows.splice(yours, 0, ...(yours > 0 && rows[yours - 1].trim() !== '' ? [''] : []), '## Employer rules');
-        body = `${rows.join('\n')}\n`;
-      } else if (yours >= 0 && yours < at('## Employer rules')) {
-        throw new Error(`${note} has ## Your rules above ## Employer rules: move ## Employer rules above it and run again`);
-      }
-    }
     const same = (row: string, line: string) => row.trimEnd() === line.trimEnd();
-    return bom + addLines(note, body, [`## ${view}`, ...(under === undefined ? [] : [`### ${under}`])], unheld([], lines, same), same);
+    return bom + addLines(note, text.slice(bom.length), [`## ${view}`, ...(under === undefined ? [] : [`### ${under}`])], unheld([], lines, same), same);
   }
   if (view === 'Review') {
     if (fenced(rowsOf(text))) throw new Error(`${note} ends inside a code fence that never closes; close it and run again`);

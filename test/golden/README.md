@@ -10,7 +10,6 @@ Copies of `skills/<skill>/evals/files` in this repository, at commit 2a94b0d2f90
 |--------|-------------|
 | `second-brain/ask` | `skills/ask/evals/files` |
 | `second-brain/daily` | `skills/daily/evals/files` |
-| `second-brain/employer` | `skills/employer/evals/files` |
 | `second-brain/ingest` | `skills/ingest/evals/files` |
 
 ## log-vault

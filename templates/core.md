@@ -13,7 +13,7 @@ A pack names no other folder or top-level file.
 - `daily/`: one note per day.
 - `research/`: research notes and fixes, also in a folder per topic, such as `research/<topic>/`.
 - `goals.md`: the user's goals, audience and review criteria.
-- `rules.md`: the employer's and the user's rules.
+- `rules.md`: the user's rules.
 
 ## Note shapes
 
@@ -67,7 +67,7 @@ A person or note link in front matter is a quoted `"[[<name>]]"`, in a flow list
 - Project note: `## Log`, `## Tasks`, `## Decisions`, `## Wins`, `## Commitments`.
 - Daily note: `## Log`, `## Meetings`, `## Wins`, `## Commitments`, `## Weekly status`, `## Review`.
 - `goals.md`: `## Goals`, `## Audience`, `## Review criteria`.
-- `rules.md`: `## Employer rules`, `## Your rules`.
+- `rules.md`: `## Your rules`.
 
 ## Filing contract
 

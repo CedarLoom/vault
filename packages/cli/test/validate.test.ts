@@ -36,7 +36,7 @@ test('validate golden: the findings on each golden vault and the fixture vault',
     return (JSON.parse(result.stdout) as { note: string }[]).map((f) => ({ ...f, note: `${relative(tests, vault)}/${f.note}` }));
   });
   findings.sort((a, b) => (a.note < b.note ? -1 : a.note > b.note ? 1 : 0));
-  expect(vaults).toHaveLength(6);
+  expect(vaults).toHaveLength(5);
   expect(findings).toEqual(JSON.parse(readFileSync(join(fixture, 'findings.json'), 'utf8')));
 });
 

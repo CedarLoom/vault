@@ -7,7 +7,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 export const vaultFolders = ['inbox', 'archive', 'projects', 'people', 'daily', 'research'];
 export const vaultFiles: Record<string, string> = {
   'goals.md': '# Goals\n\nWhat you want to achieve at work, and who should see it.\n',
-  'rules.md': '# Rules\n\nWhat may and may not go into this vault, under your employer\'s rules.\n\n## Employer rules\n\n## Your rules\n',
+  'rules.md': '# Rules\n\nWhat may and may not go into this vault.\n\n## Your rules\n',
 };
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;

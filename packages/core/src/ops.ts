@@ -253,7 +253,7 @@ export type ReviewCriteria = Goals['reviewCriteria'];
 // its line in goals.md: where it was written or the line it compares with.
 export type CriteriaItem = { label: string; state: 'written' | 'same' | 'conflict' | 'absent'; line?: number };
 
-// Renders the review criteria as the subsections of `## Review criteria` (skills/employer/SKILL.md): each item with
+// Renders the review criteria as the subsections of `## Review criteria` (`viewParts` in kinds.ts): each item with
 // its subsection, its key within it and its lines. An empty subsection is left out.
 function criteriaItems(criteria: ReviewCriteria) {
   const { levels, scale, reviewDates, criteria: list, sources } = criteria;
@@ -593,17 +593,15 @@ export async function supersedeDecision(
     { note: snapshot.path, ...next, supersedes };
 }
 
-// `section add`: plain lines under a view of its own note, `## Employer rules` of rules.md or `## Review criteria` of
-// goals.md, or under one of its `###` subsections (viewParts), as the employer skill notes them, through writeNotes. A
-// line the section holds is not added again. Throws ShapeError for another note, heading or subsection; the gateway
-// refuses a line that is a heading or, in rules.md, a line of a rule's terms such as `Skip:`. Returns whether the note
-// changed.
+// `section add`: plain lines under `## Review criteria` of goals.md, or under one of its `###` subsections (viewParts),
+// through writeNotes. A line the section holds is not added again. Throws ShapeError for another note, heading or
+// subsection; the gateway refuses a line that is a heading. Returns whether the note changed.
 export async function addSection(
   home: string, vault: string, input: { note: string; heading: string; under?: string; lines: string[] }, options: Options,
 ) {
   const { note, heading, under, lines } = input;
   if (!Object.hasOwn(viewParts, heading) || views[heading as View] !== note) {
-    throw new ShapeError(`section add writes ## Employer rules of rules.md or ## Review criteria of goals.md: ${note} ## ${heading}`);
+    throw new ShapeError(`section add writes ## Review criteria of goals.md: ${note} ## ${heading}`);
   }
   const view = heading as View;
   if (under !== undefined && !viewParts[view]?.includes(under)) {

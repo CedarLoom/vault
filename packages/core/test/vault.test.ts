@@ -96,7 +96,7 @@ test('ensureVault creates the missing folders and starter files, keeps the user\
   expect(existsSync(vault)).toBe(false);
   expect(ensureVault(vault, '/c/config.json', true)).toBe(vault);
   expect(readdirSync(vault).sort()).toEqual(['archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md']);
-  expect(readFileSync(join(vault, 'rules.md'), 'utf8')).toBe('# Rules\n\nWhat may and may not go into this vault, under your employer\'s rules.\n\n## Employer rules\n\n## Your rules\n');
+  expect(readFileSync(join(vault, 'rules.md'), 'utf8')).toBe('# Rules\n\nWhat may and may not go into this vault.\n\n## Your rules\n');
   writeFileSync(join(vault, 'goals.md'), 'mine\n');
   rmSync(join(vault, 'inbox'), { recursive: true });
   ensureVault(vault, '/c/config.json');

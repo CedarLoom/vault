@@ -1,15 +1,14 @@
-// `sb section add <note> <heading> [--under <subsection>]`: adds the lines of standard input, one per row, blank rows
-// left out, under `## <heading>` of the note, or under its `### <subsection>`, through packages/core: `## Employer rules`
-// of rules.md or `## Review criteria` of goals.md, the sections the employer skill notes from company documents. A line
-// the section holds is not added again. It prints `added to <note>`, or `<note> holds every line`. Exit 0 on success,
-// 1 when the core refuses the note, heading or subsection, gets no line or a rule refuses one, 2 on a bad call or
-// another error, such as a line not of the section's form.
+// `sb section add goals.md "Review criteria" [--under <subsection>]`: adds the lines of standard input, one per row,
+// blank rows left out, under `## Review criteria` of goals.md, or under its `### <subsection>`, through packages/core,
+// which refuses any other note or heading. A line the section holds is not added again. It prints `added to <note>`,
+// or `<note> holds every line`. Exit 0 on success, 1 when the core refuses the note, heading or subsection, gets no
+// line or a rule refuses one, 2 on a bad call or another error, such as a line not of the section's form.
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { addSection, RuleError, ShapeError } from '@second-brain/core';
 import { configHome, configuredVault } from './config.ts';
 
-const usage = 'usage: sb section add <note> <heading> [--under <subsection>] < lines';
+const usage = 'usage: sb section add goals.md "Review criteria" [--under <subsection>] < lines';
 
 async function section(args: string[]): Promise<number> {
   let parsed;
