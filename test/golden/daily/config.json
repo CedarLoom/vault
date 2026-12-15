@@ -1,7 +1,6 @@
 {
   "templates": [
-    "worklog",
-    "commitments"
+    "worklog"
   ],
   "thresholds": {
     "undatedTaskDays": 36500

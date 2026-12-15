@@ -142,6 +142,7 @@ test('two mails and a session pointer give project notes, a meeting, a fix, arch
     '- Overdue 2020-01-02: Send the billing draft to Riya (source: [billing](<../projects/billing.md>))', '',
     '### Wins', '', '- Billing draft done (source: [billing](<../projects/billing.md>))', '',
     '### Focus', '', '- None', '',
+    '### Commitments', '', '- None', '',
     '### People', '', '- None', '',
     '### Visibility chances', '', '- None', '',
     '### Possible rule conflicts', '',
@@ -256,7 +257,7 @@ test('daily spawn: sb daily apply with a plan whose bad entry follows a good one
     [bad({ add: [{ note: 'projects/a.md', heading: 'Tasks', lines: ['- [ ] x [due:: 2026-02-30]'] }] }), /due:: 2026-02-30/],
     [bad({ fixes: [{ slug: 'a/b', error: 'E', lines: ['- x'] }] }), /slug/],
     [bad({ fixes: [{ slug: 'taken', error: 'Error: new', lines: ['- x'] }] }), /exists with other text/],
-    [{ ...bad({}), review: { focus: ['- x (source: chat)'] } }, /is not people or an active pack/],
+    [{ ...bad({}), review: { focus: ['- x (source: chat)'] } }, /is not commitments, people or an active pack/],
     [{ ...bad({}), conflicts: [{ note: '../x.md', rule: 'R' }] }, /inside the vault/],
     [{ ...bad({}), conflicts: [{ note: 'projects/a](x) [b.md', rule: 'R' }] }, /inside the vault/],
     [{ ...bad({}), review: { wins: ['- [ ] x (source: chat)'] } }, /without a checkbox/],
@@ -287,6 +288,7 @@ test('an unreadable .md folder in projects/ is skipped with a log line so the re
   assert.equal(readNote(`daily/${day}.md`), [
     `# ${day}`, '', '## Review', '',
     '### Tasks', '', '- Overdue 2020-01-02: Send draft (source: [billing](<../projects/billing.md>))', '',
+    '### Commitments', '', '- None', '',
     '### People', '', '- None', '',
     '### Visibility chances', '', '- None', '',
     '### Possible rule conflicts', '', '- None', '',
@@ -378,26 +380,26 @@ test('the daily run writes the weekly status before the review, and the visibili
   assert.match(r.stdout, new RegExp(`^weekly status in daily/${day}\\.md\nreview in daily/${day}\\.md\n`));
   assert.equal(readNote(`daily/${day}.md`), [
     `# ${day}`, '', '## Weekly status', '', win, '',
-    '## Review', '', '### Tasks', '', '- None', '', '### People', '', '- None', '', '### Visibility chances', '', chance, '', '### Possible rule conflicts', '', '- None', '',
+    '## Review', '', '### Tasks', '', '- None', '', '### Commitments', '', '- None', '', '### People', '', '- None', '', '### Visibility chances', '', chance, '', '### Possible rule conflicts', '', '- None', '',
     '### Duplicates', '', '- None', '',
     '### Health', '', '- Ok: 3 notes checked, inbox empty, nothing for you.',
     '<!-- health {"counts":{"inbox-processed":0,"inbox-old":0,"conflict-copy":0,"front-matter-broken":0,"front-matter-missing":0,"front-matter-value":0,"duplicate":0,"alias-twice":0,"person-unknown":0,"links":0,"link-unresolved":0,"orphan":0,"project-stale":0,"task-undated":0,"task-overdue":0,"task-twice":0,"note-long":0,"person-quiet":0}} -->', '',
   ].join('\n'));
 });
 
-test('review.people lines land under ### People after the pack blocks, and a plan adds to a people/ note with no crm in the config', () => {
+test('review.commitments and review.people lines land in their core blocks after the pack blocks, and a plan adds to a people/ note with no crm in the config', () => {
   const { at, apply, readNote } = scratch(['focus']);
   const day = today();
   writeFileSync(at('inbox/a.txt'), 'a');
   const plan = {
     files: [{ file: 'a.txt', source: 'file a.txt 2026-12-06', add: [{ note: 'people/Sam Lee.md', heading: 'Log', lines: ['- 2026-12-06 Joined billing'] }] }],
-    review: { people: ['- New person note: [[Sam Lee]] (source: [[Sam Lee]])'], focus: ['- Focus on billing (source: chat)'] },
+    review: { people: ['- New person note: [[Sam Lee]] (source: [[Sam Lee]])'], focus: ['- Focus on billing (source: chat)'], commitments: ['- Overdue: Send the draft (source: chat)'] },
   };
   const r = apply(plan);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readNote('people/Sam Lee.md'), '# Sam Lee\n\n## Log\n\n- 2026-12-06 Joined billing (source: file a.txt 2026-12-06)\n');
   assert.match(readNote(`daily/${day}.md`), new RegExp(['### Focus', '', '- Focus on billing \\(source: chat\\)', '',
-    '### People', '', '- New person note: \\[\\[Sam Lee\\]\\] \\(source: \\[\\[Sam Lee\\]\\]\\)', '', '### Visibility chances', ''].join('\n')));
+    '### Commitments', '', '- Overdue: Send the draft \\(source: chat\\)', '', '### People', '', '- New person note: \\[\\[Sam Lee\\]\\] \\(source: \\[\\[Sam Lee\\]\\]\\)', '', '### Visibility chances', ''].join('\n')));
 });
 
 test('the weekly command writes only the weekly status, adds a line once and keeps the user\'s text', () => {

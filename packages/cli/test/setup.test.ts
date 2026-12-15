@@ -19,7 +19,7 @@ function setup() {
   mkdirSync(templates, { recursive: true });
   writeFileSync(join(templates, 'core.md'), '# Core\n');
   writeFileSync(join(templates, 'focus.md'), '---\nid: focus\ntitle: Focus\nsummary: The Focus pack.\nsetup: off\n---\n');
-  writeFileSync(join(templates, 'where.md'), '---\nid: where\ntitle: Where\nsummary: The Where pack.\nsetup: on\n---\n');
+  writeFileSync(join(templates, 'wins.md'), '---\nid: wins\ntitle: Wins\nsummary: The Wins pack.\nsetup: on\n---\n');
   // A git identity of the test's own, and no system config: init's repository is the same on every machine.
   const identity = { GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
   const run = (args: string[], env: Record<string, string> = {}) =>
@@ -54,10 +54,10 @@ test('setup commands: init, ensure and templates create the vault and switch the
 
   // templates: lists the packs of the folder, adds and removes one, refuses what the folder or the config does not allow.
   const packs = (...args: string[]) => run(['templates', '--dir', templates, ...args]);
-  expect(packs().stdout).toBe('focus\tFocus\toff\tThe Focus pack.\nwhere\tWhere\toff\tThe Where pack.\n');
+  expect(packs().stdout).toBe('focus\tFocus\toff\tThe Focus pack.\nwins\tWins\toff\tThe Wins pack.\n');
   expect(packs('add', 'focus').stdout).toBe('focus\n');
-  expect(packs('add', 'where').stdout).toBe('focus\nwhere\n');
-  expect(packs().stdout).toBe('focus\tFocus\ton\tThe Focus pack.\nwhere\tWhere\ton\tThe Where pack.\n');
+  expect(packs('add', 'wins').stdout).toBe('focus\nwins\n');
+  expect(packs().stdout).toBe('focus\tFocus\ton\tThe Focus pack.\nwins\tWins\ton\tThe Wins pack.\n');
   for (const [args, error] of [
     [['add', 'focus'], 'template "focus" is already on'],
     [['add', 'core'], `template "core" has no pack file in ${templates}`],
@@ -69,14 +69,10 @@ test('setup commands: init, ensure and templates create the vault and switch the
   }
   const gone = run(['templates', 'remove', 'gone']);
   expect([gone.status, gone.stderr]).toEqual([2, 'sb templates: template "gone" is not on\n']);
-  expect(run(['templates', 'remove', 'focus']).stdout).toBe('where\n');
-  expect(config()).toEqual({ vault, profile: 'personal', thresholds: { inboxDays: 3 }, templates: ['where'] });
+  expect(run(['templates', 'remove', 'focus']).stdout).toBe('wins\n');
+  expect(config()).toEqual({ vault, profile: 'personal', thresholds: { inboxDays: 3 }, templates: ['wins'] });
 
-  // The where pack needs session pointers.
-  writeFileSync(file, JSON.stringify({ ...config(), templates: [], sessions: 'off' }));
   const before = readFileSync(file, 'utf8');
-  expect(packs('add', 'where').stderr).toBe(`sb templates: template "where" needs session pointers, and sessions is "off" in ${file}\n`);
-  expect(readFileSync(file, 'utf8')).toBe(before);
 
   // A bad call prints the usage and changes nothing.
   for (const args of [['init'], ['init', '--vault', '~/brain', '--offline'], ['ensure', '--online'], ['templates'], ['templates', '--dir', templates, 'add'], ['templates', '--dir', templates, 'remove', 'focus'], ['templates', 'remove']]) {
@@ -87,9 +83,9 @@ test('setup commands: init, ensure and templates create the vault and switch the
   expect(readFileSync(file, 'utf8')).toBe(before);
 
   // An old config's crm goes without a pack file, and its consent key stays as sb reads it no more.
-  writeFileSync(file, JSON.stringify({ vault, templates: ['crm', 'where'], consent: { crm: '2026-01-02' } }));
-  expect(run(['templates', 'remove', 'crm']).stdout).toBe('where\n');
-  expect(config()).toEqual({ vault, templates: ['where'], consent: { crm: '2026-01-02' } });
+  writeFileSync(file, JSON.stringify({ vault, templates: ['crm', 'wins'], consent: { crm: '2026-01-02' } }));
+  expect(run(['templates', 'remove', 'crm']).stdout).toBe('wins\n');
+  expect(config()).toEqual({ vault, templates: ['wins'], consent: { crm: '2026-01-02' } });
 });
 
 test('on macOS sb init prints the privacy warning and sets up the vault', { skip: process.platform !== 'darwin' }, () => {
@@ -187,7 +183,7 @@ test('templates add checks and keeps a config change made while it runs', async 
   expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
   const held = async (change: Record<string, unknown>) => {
     writeFileSync(file, JSON.stringify({ vault, thresholds: {}, templates: [] }));
-    const child = spawn(process.execPath, [sb, 'templates', '--dir', templates, 'add', 'where'], { env: { PATH: process.env.PATH, HOME: home } });
+    const child = spawn(process.execPath, [sb, 'templates', '--dir', templates, 'add', 'wins'], { env: { PATH: process.env.PATH, HOME: home } });
     const out = { stdout: '', stderr: '' };
     child.stdout.on('data', (chunk) => { out.stdout += chunk; });
     child.stderr.on('data', (chunk) => { out.stderr += chunk; });
@@ -199,9 +195,8 @@ test('templates add checks and keeps a config change made while it runs', async 
     await pack.close();
     return [await closed, out.stderr, out.stdout];
   };
-  expect(await held({ templates: ['focus'] })).toEqual([0, '', 'focus\nwhere\n']);
-  expect(config()).toEqual({ vault, thresholds: {}, templates: ['focus', 'where'] });
-  expect(await held({ sessions: 'off' })).toEqual([2, `sb templates: template "where" needs session pointers, and sessions is "off" in ${file}\n`, '']);
+  expect(await held({ templates: ['focus'] })).toEqual([0, '', 'focus\nwins\n']);
+  expect(config()).toEqual({ vault, thresholds: {}, templates: ['focus', 'wins'] });
   expect(await held({ templates: 'focus' })).toEqual([2, `sb templates: ${file}: templates: Invalid input: expected array, received string\n`, '']);
   expect(config()).toEqual({ vault, thresholds: {}, templates: 'focus' });
 });

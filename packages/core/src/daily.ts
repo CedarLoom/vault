@@ -8,7 +8,7 @@
 //                 (a note is projects/<name>.md, projects/<name>/<name>.md, people/[<group>/]<name>.md or daily/<date>.md)
 //                 "meetings": [{ "date": "YYYY-MM-DD", "time": "HH:MM", "title": "...", "lines": ["- ..."] }],
 //                 "fixes": [{ "slug": "<slug>", "error": "<exact error text>", "lines": ["- ..."] }] }],
-//     "review": { "people": ["- ... (source: ...)"], "<active pack id>": ["- ... (source: ...)"] },
+//     "review": { "commitments": ["- ... (source: ...)"], "people": ["- ... (source: ...)"], "<active pack id>": ["- ... (source: ...)"] },
 //     "weekly": ["- ... (source: ...)"], "visibility": ["- ... (source: <win>; <person>)"],
 //     "conflicts": [{ "note": "<path in the vault>", "rule": "<rule>" }] }
 import { createHash } from 'node:crypto';
@@ -319,7 +319,7 @@ export function checkPlan(home: string, vault: string, plan: unknown, active: st
   if (typeof review !== 'object' || Array.isArray(review)) throw new Error('review must be an object');
   const packLines: Record<string, string[]> = {};
   for (const [id, ls] of Object.entries(review)) {
-    if (id !== 'people' && !active.includes(id)) throw new Error(`review.${id} is not people or an active pack`);
+    if (id !== 'commitments' && id !== 'people' && !active.includes(id)) throw new Error(`review.${id} is not commitments, people or an active pack`);
     packLines[id] = list(ls, `review.${id}`).map((l, k) => viewLine(l, `review.${id}[${k}]`));
   }
   // A view line starts with its text, names a source and holds no Dataview field, in brackets or parentheses.
@@ -409,7 +409,7 @@ const conflictLine = ([note, rule, secret]: string[]) =>
   `- [${note}](<../${note}>): ${secret ? `${rule} may hold a secret: ${secret} (source: sb rules audit)` : `${rule} (source: rules.md)`}`;
 
 // The review as the lines of a view write: open tasks due by the date, one block per active pack in the config's order,
-// the people block, the visibility chances, the possible rule conflicts that the audit finds or the plan names, the
+// the commitments and people blocks, the visibility chances, the possible rule conflicts that the audit finds or the plan names, the
 // likely secrets the audit finds, the duplicates archived unread, and the Health block. The screen reads the lines the
 // plan gave and the rule names that are not headings of rules.md; the due tasks, the audit's rows and the names of the
 // duplicates come from what the vault already holds.
@@ -424,9 +424,9 @@ function review(home: string, vault: string, date: string, active: { id: string;
   const headings = new Set(readRules(vault).map((r) => r.heading));
   const conflicts = [...new Map([...audited, ...plan.conflicts].map((row) => [row.join('\t'), conflictLine(row)])).values()];
   const blocks: [string, string[]][] = [
-    // A pack with the id people gives its lines to the core People block, so they show once.
-    ['Tasks', tasks], ...active.filter((p) => p.id !== 'people').map((p): [string, string[]] => [p.title ?? p.id, plan.review[p.id] ?? []]),
-    ['People', plan.review.people ?? []], ['Visibility chances', plan.visibility], ['Possible rule conflicts', conflicts], ['Duplicates', duplicateLines], ['Health', healthLines],
+    // A pack with the id commitments or people gives its lines to the core block, so they show once.
+    ['Tasks', tasks], ...active.filter((p) => p.id !== 'commitments' && p.id !== 'people').map((p): [string, string[]] => [p.title ?? p.id, plan.review[p.id] ?? []]),
+    ['Commitments', plan.review.commitments ?? []], ['People', plan.review.people ?? []], ['Visibility chances', plan.visibility], ['Possible rule conflicts', conflicts], ['Duplicates', duplicateLines], ['Health', healthLines],
   ];
   const out = blocks.flatMap(([title, ls]) => [`### ${title}`, '', ...(ls.length ? ls : ['- None']), '']);
   out.pop();

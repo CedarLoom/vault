@@ -136,8 +136,6 @@ const templates = command('templates', 'usage: sb templates --dir <folder> [add 
   if (!all.some((p) => p.id === id)) throw new Error(`template "${id}" has no pack file in ${second}`);
   return switched((data, on) => {
     if (on.includes(id)) throw new Error(`template "${id}" is already on`);
-    // The where pack answers from the session pointers alone.
-    if (id === 'where' && data.sessions === 'off') throw new Error(`template "where" needs session pointers, and sessions is "off" in ${configFile()}`);
     data.templates = [...on, id];
   });
 });
