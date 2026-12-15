@@ -140,6 +140,12 @@ function load(file: string, path: string) {
   }
   try {
     const before = fstatSync(fd, { bigint: true });
+    // No link left, and the path is gone or holds another file: another writer replaced or removed the note between the
+    // open and this stat. A file system that reports no link for the note itself is refused below.
+    if (before.isFile() && before.nlink === 0n) {
+      const now = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+      if (!now || now.ino !== before.ino || now.dev !== before.dev) throw new ConflictError(`${path} changed while it was read; read it again`);
+    }
     if (!before.isFile() || before.nlink !== 1n) throw new Error(`${path} is not a regular file with one link`);
     const bytes = readFileSync(fd);
     const after = stat(fstatSync(fd, { bigint: true }));
