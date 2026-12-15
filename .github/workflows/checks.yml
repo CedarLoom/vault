@@ -41,7 +41,23 @@ jobs:
       - name: The packed cli installs and runs alone
         run: |
           T=$(mktemp -d)
+          (cd packages/cli && npm pack --dry-run --json --foreground-scripts=false > "$T/pack.json" 2> "$T/pack.err")
+          if grep -Eq 'bin\[sb\].*removed|No bin file found' "$T/pack.err"; then
+            cat "$T/pack.err" >&2
+            exit 1
+          fi
+          node -e 'const [p] = process.argv.slice(1); const files = JSON.parse(require("node:fs").readFileSync(p, "utf8"))[0]?.files?.map((f) => f.path) ?? []; for (const need of ["dist/sb.js", "package.json"]) if (!files.includes(need)) throw new Error(`missing ${need} in ${JSON.stringify(files)}`);' "$T/pack.json"
+          mkdir -p "$T/pkg/dist"
+          cp packages/cli/package.json "$T/pkg/package.json"
+          cp packages/cli/dist/sb.js "$T/pkg/dist/sb.js"
+          env -i PATH="$PATH" HOME="$T" npm_config_cache="$T/npm-cache" npm_config_update_notifier=false npm_config_offline=true npm --prefix "$T/pkg" pkg fix --offline --no-update-notifier > "$T/fix.out" 2> "$T/fix.err"
+          if [ -s "$T/fix.err" ]; then
+            cat "$T/fix.err" >&2
+            exit 1
+          fi
+          diff -u packages/cli/package.json "$T/pkg/package.json"
           (cd packages/cli && npm pack --pack-destination "$T")
+          tar -xzOf "$T"/*.tgz package/package.json | node -e 'const fs = require("node:fs"); const bin = JSON.parse(fs.readFileSync(0, "utf8")).bin; if (JSON.stringify(bin) !== "{\"sb\":\"dist/sb.js\"}") throw new Error(`unexpected bin ${JSON.stringify(bin)}`);'
           npm install --global --prefix "$T" "$T"/*.tgz
           "$T/bin/sb" --version
           export HOME="$T" SECOND_BRAIN_HOME="$T/config"

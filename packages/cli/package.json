@@ -13,7 +13,7 @@
     "node": ">=26"
   },
   "bin": {
-    "sb": "./dist/sb.js"
+    "sb": "dist/sb.js"
   },
   "files": [
     "dist"
