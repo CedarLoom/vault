@@ -11,7 +11,8 @@
         { "type": "json", "path": ".antigravity-plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".github/plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": "packages/*/package.json", "jsonpath": "$.version", "glob": true },
-        { "type": "generic", "path": "packages/cli/test/sb.test.ts" }
+        { "type": "generic", "path": "packages/cli/test/sb.test.ts" },
+        { "type": "generic", "path": "skills/brain-setup/SKILL.md" }
       ]
     }
   }
