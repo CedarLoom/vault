@@ -17,7 +17,7 @@ import { source } from './import.ts';
 import { supersedeCommand } from './supersede.ts';
 import { tickCommand } from './tick.ts';
 
-// The writer the commits, audit lines and events name.
+// The writer the commits and events name.
 const client = 'sb';
 
 type Values = Record<string, string | string[] | boolean | undefined>;

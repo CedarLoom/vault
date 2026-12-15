@@ -59,10 +59,12 @@ function contentHash(bytes: Buffer) {
   return text ? createHash('sha256').update(text).digest('hex') : null;
 }
 
-// The hashes of the files the daily run filed, each with its archived path, in the config folder `home` as
+// The hashes of the files the daily run filed, each with its path in the vault, in the config folder `home` as
 // filed-hashes.txt: outside the vault, so they are neither synced nor indexed with the notes. A row that is no hash
-// matches nothing. The user may edit it. A row counts only while its archived file is in the vault, so a vault restored
-// to before a run files that content again.
+// matches nothing. The user may edit it. A row counts only while its file is in the vault, so a vault restored to before
+// a run files that content again. A filed file gets a row with its inbox path before its archive move and one with its
+// archived path after, as nothing records the move: a file that a failed or cut-off move left in inbox/ is then planned
+// as a duplicate, archived unread, rather than filed twice.
 const hashFile = (home: string) => join(home, 'filed-hashes.txt');
 
 // Appends a row; a store whose last row lacks its newline, as an editor may save it, gets one first.
@@ -84,8 +86,12 @@ function filedHashes(home: string, vault: string) {
     if (code(error) === 'ENOENT') return new Map<string, string>();
     throw error;
   }
+  const rows = text.replace(/^﻿/, '').split(/\r?\n/).map((r) => r.split('\t'));
+  const last = new Map(rows.map(([hash], i) => [hash, i]));
   const known = new Map<string, string>();
-  for (const [hash, path = ''] of text.replace(/^﻿/, '').split(/\r?\n/).map((r) => r.split('\t'))) {
+  for (const [i, [hash, path = '']] of rows.entries()) {
+    // An inbox row with a later row of its hash was moved, so a file restored to that path is not its own duplicate.
+    if (path.startsWith('inbox/') && last.get(hash)! > i) continue;
     if (/^[0-9a-f]{64}$/.test(hash) && !known.has(hash) && path && lstatSync(join(vault, path), { throwIfNoEntry: false })?.isFile()) known.set(hash, path);
   }
   return known;
@@ -441,8 +447,8 @@ function review(home: string, vault: string, date: string, active: { id: string;
 // archive/<date>/<folder>/), duplicates last, or a file a Skip: term marks to inbox/skipped/, runs the Health step and
 // writes the review to daily/<date>.md. Yields each
 // line to print as its step is done, and the Error of a part left out, such as a Home.md entry, while the run goes on.
-// A run that stops after the batch leaves the files it did not move in inbox/; their lines are held, so a rerun adds
-// none twice.
+// A run that stops after the batch leaves the files it did not move in inbox/, each with its hash stored, so a rerun
+// refuses to file one again and takes it only as a duplicate.
 export async function* applyPlan(home: string, vault: string, config: DailyConfig, templates: string, raw: unknown, date: string, options: Options) {
   outsideVault(home, vault);
   const all = packs(templates);
@@ -534,6 +540,9 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
         if (changed) throw new ConflictError(`inbox/${f.file} changed after the plan was checked, so it stays in inbox/ for a new plan`);
       },
     };
+    if (f.hash && !f.duplicate) storeHash(home, f.hash, `inbox/${f.file}`);
+    // A duplicate of its own inbox row, which a failed move left, gets the archived row its move would have stored.
+    const own = f.duplicate && f.hash !== null && filedHashes(home, vault).get(f.hash) === `inbox/${f.file}`;
     let dest;
     try {
       dest = await moveFile(home, vault, { from: `inbox/${f.file}`, date }, { ...options, guard });
@@ -544,7 +553,7 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
     }
     archived.push(f.file);
     yield `archived ${f.file} to ${dest}${f.duplicate ? ' (duplicate)' : ''}`;
-    if (f.hash && !f.duplicate) storeHash(home, f.hash, dest);
+    if (f.hash && (!f.duplicate || own)) storeHash(home, f.hash, dest);
   }
   const health = await healthStep(home, vault, config, templates, date, archived, options);
   for (const done of health.done) yield `health: ${done.slice(2)}`;

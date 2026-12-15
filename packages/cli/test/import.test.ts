@@ -73,10 +73,6 @@ test('import wins: the three month files of the golden case seed import as hardc
     ...entries.map((at, i) => `${at} imported into daily/${days[i]}.md:5 ^id`), 'imported 4, in the vault 0, not imported 0', '',
   ].join('\n'));
   days.forEach((day, i) => expect(note(dir, day)).toBe(`# ${day}\n\n## Wins\n\n${lines[i]} ^id\n`));
-  const audit = readFileSync(join(dir, 'config', 'audit.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-  expect(audit.map(({ client, op, commit, uncommitted }) => ({ client, op, commit, uncommitted }))).toEqual(
-    days.map(() => ({ client: 'track-record-import', op: 'append', commit: null, uncommitted: 'no-repository' })),
-  );
 });
 
 test('import dry run: under a read-only home it lists the lines and writes nothing', () => {
@@ -206,10 +202,6 @@ test('import criteria sections: criteria.md fills the empty Review criteria of g
   expect([result.stderr, result.status]).toEqual(['', 0]);
   expect(result.stdout).toBe([...criteriaLines('imported into'), 'imported 8, in the vault 0, not imported 0', ''].join('\n'));
   expect(readFileSync(join(dir, 'vault', 'goals.md'), 'utf8')).toBe(filledGoals);
-  const audit = readFileSync(join(dir, 'config', 'audit.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-  expect(audit.map(({ client, op, commit, uncommitted }) => ({ client, op, commit, uncommitted }))).toEqual([
-    { client: 'track-record-import', op: 'fill', commit: null, uncommitted: 'no-repository' },
-  ]);
 });
 
 test('import criteria conflict: criteria the employer skill wrote are listed and goals.md stays unmerged', () => {

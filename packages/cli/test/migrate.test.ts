@@ -113,8 +113,7 @@ test('migrate skips a people note the people policy refuses and still sets the v
   expect(result.status).toBe(1);
   expect(result.stdout).toContain('people/sam.md: not migrated: refused: a people note takes lines only while the crm pack is on');
   expect(note(dir, 'people/sam.md')).toBe(person);
-  expect(JSON.parse(readFileSync(join(dir, 'config', 'audit.jsonl'), 'utf8').split('\n')[0])).toMatchObject({ op: 'ids' });
-  expect(readFileSync(join(dir, 'config', 'audit.jsonl'), 'utf8')).not.toContain('blocked');
+  for (const path of migrated) expect(placeholders(note(dir, path))).toBe(notes[path][1]);
   expect(JSON.parse(readFileSync(join(dir, 'config', 'config.json'), 'utf8')).schema_version).toBe(1);
 });
 
@@ -142,8 +141,6 @@ test('migrate commit: without a yes no repository starts and the ids land withou
   expect(run(dir, [], 'n\n').status).toBe(0);
   expect(readdirSync(join(dir, 'vault'))).toEqual(['daily', 'projects']);
   expect(placeholders(note(dir, 'daily/2026-12-01.md'))).toBe(notes['daily/2026-12-01.md'][1]);
-  const audit = readFileSync(join(dir, 'config', 'audit.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-  expect(audit.map(({ commit, uncommitted }) => [commit, uncommitted])).toEqual([[null, 'no-repository'], [null, 'no-repository']]);
 });
 
 test('migrate commit: a yes starts a repository whose commits hold only migrated paths, and a second run changes nothing', () => {
@@ -156,7 +153,7 @@ test('migrate commit: a yes starts a repository whose commits hold only migrated
   expect(files(commits[0][0])).toEqual(migrated);
   for (const path of migrated) expect(git(dir, 'show', `${commits[0][0]}:${path}`)).toBe(notes[path][0]);
   expect(commits.slice(1).map(([sha]) => files(sha))).toEqual(migrated.map((path) => [path]));
-  expect(commits.slice(1).map(([, client, op]) => `${client} ${op}`)).toEqual(['migrate: id', 'migrate: id']);
+  expect(commits.slice(1).map(([, client, op]) => `${client} ${op}`)).toEqual(['migrate: ids', 'migrate: ids']);
   expect(git(dir, 'status', '--porcelain')).toBe('?? projects/plain.md\n');
   const before = tree(dir);
   const again = run(dir, [], 'y\n');

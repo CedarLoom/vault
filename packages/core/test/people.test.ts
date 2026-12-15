@@ -202,17 +202,15 @@ test('consent: a front matter that cannot take the key stops the write', async (
 test.each([
   ['people: no crm consent', { vault: '/vault' }, 'people/Riya Patel.md', line('Riya Patel shipped')],
   ['people: no group label', roles, project, line('Jo Kim shipped')],
-])('refusal audit: a %s refusal records the rule and no name', async (rule, config, path, addition) => {
+])('refusal event: a %s refusal emits the rule and no name, and writes nothing to the config folder', async (rule, config, path, addition) => {
   configure(config);
   const events: VaultEvent[] = [];
   await refused(path, [addition], (event) => events.push(event));
-  const audit = readFileSync(join(home, 'audit.jsonl'), 'utf8');
-  expect(audit).not.toMatch(/Riya|Jo Kim|people\//);
-  expect(audit.split('\n')).toEqual([JSON.stringify({ at: events[0].at, client: 'cli', op: 'append', blocked: rule }), '']);
   expect(events).toEqual([{ type: 'rule.blocked', rule, client: 'cli', at: events[0].at }]);
+  expect(readdirSync(home)).toEqual(['config.json']);
 });
 
-test('dry run: a refusal of the policy and a person note write no consent key, audit line or event', async () => {
+test('dry run: a refusal of the policy and a person note write no consent key or event', async () => {
   configure(roles);
   const events: VaultEvent[] = [];
   const options = { client: 'cli', dryRun: true, onEvent: (event: VaultEvent) => events.push(event) };
@@ -265,9 +263,7 @@ test('create: a people note gets the crm consent, is refused without it and with
   await expect(create(home, vault, 'people/Ana Wu.md', '# Ana Wu\n', options))
     .rejects.toMatchObject({ name: 'RuleError', rule: 'people: no crm consent' });
   expect(existsSync(join(vault, 'people/Ana Wu.md'))).toBe(false);
-  expect(readFileSync(join(home, 'audit.jsonl'), 'utf8').split('\n')).toEqual([
-    JSON.stringify({ at: events[0].at, client: 'cli', op: 'create', blocked: 'people: no crm consent' }), '',
-  ]);
+  expect(events).toEqual([{ type: 'rule.blocked', rule: 'people: no crm consent', client: 'cli', at: events[0].at }]);
   configure(names);
   await create(home, vault, 'people/Ana Wu.md', '# Ana Wu\n', options);
   expect(note('people/Ana Wu.md')).toBe('---\nconsent: 2026-12-09\n---\n# Ana Wu\n');

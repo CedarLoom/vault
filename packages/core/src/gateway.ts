@@ -3,30 +3,28 @@
 // also gets the `consent` key in its front matter when it has none (people.ts). It also creates a note at a path no
 // file holds (create), fills an empty section of a note (fill), ticks one task line in place (tick), supersedes one
 // decision line in place and adds its successor (supersede), and gives the agent lines of a note's records that have
-// none a block id in place, for `sb migrate vault` (addIds). Each batch commits to the vault's git repository and
-// appends one audit line in the config folder; an append emits one event per line, a tick or a supersede one. A batch
-// whose new text breaks a rule of the screen (screen.ts), or that the people policy (people.ts) refuses, writes nothing
-// to the vault: its refusal gets an audit line and a `rule.blocked` event that name the rule, never the text or the
-// note.
+// none a block id in place, for `sb migrate vault` (addIds). Each batch commits to the vault's git repository, whose
+// log is the record of the batches; an append emits one event per line, a tick or a supersede one. A batch whose new
+// text breaks a rule of the screen (screen.ts), or that the people policy (people.ts) refuses, writes nothing: its
+// refusal gets a `rule.blocked` event that names the rule, never the text or the note.
 // startRepository starts the vault's git repository under the vault lock. writeNotes writes several notes in one batch
 // and one commit: record lines, meetings, new notes, the views of kinds.ts, front matter changes and the Home.md entry
-// of a new project. moveFile moves one inbox file to the archive, or back, under the lock with an audit line and no
-// commit, as raw material stays out of git.
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+// of a new project. moveFile moves one inbox file to the archive, or back, under the lock and with no commit, as raw
+// material stays out of git, so no record of it is kept.
+import { randomBytes, randomInt } from 'node:crypto';
 import {
-  accessSync, type BigIntStats, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync,
-  linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync,
-  rmdirSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync, writeSync,
+  accessSync, type BigIntStats, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, linkSync,
+  lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync,
+  unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { editFront, type FrontChange } from './front.ts';
-import { type Base, commit, findCommit, first, prepare, type Uncommitted, uncommittedReasons } from './git.ts';
+import { commit, first, prepare } from './git.ts';
 import { type Kind, kinds, type View, viewParts, views } from './kinds.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
-import { notePaths } from './paths.ts';
 import { noteLines, noteRefusal, personNote, policy, refusals, rewrite, withConsent } from './people.ts';
 import { records } from './records.ts';
 import { breaking, rules } from './screen.ts';
@@ -37,15 +35,15 @@ import { isDate } from './values.ts';
 export type Addition = { kind: Kind; text: string };
 // A line as written: its block id without the caret, its 1-based line number in the note and its text with the id.
 export type Added = { id: string; line: number; text: string };
-// The events of data-model.md §9: one for each line a batch adds, emitted after the batch's commit and audit line, or one
-// for a batch the screen refuses, after its audit line.
+// The events of data-model.md §9: one for each line a batch adds, emitted after the batch's commit, or one for a batch
+// the screen refuses.
 export type VaultEvent =
   | { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string }
   | { type: 'item.state_changed'; id: string; from: string; to: string; note: string; client: string; at: string }
   | { type: 'decision.superseded'; id: string; by: string; note: string; client: string; at: string }
   | { type: 'person.forgotten'; count: number; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
-// The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit, the audit line and the events.
+// The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit and the events.
 // `dryRun` runs every check of the batch and returns its lines without writing anything (append, addIds).
 export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean };
 // The kinds of batch: lines added under their headings, a new note, an empty section filled, a task line ticked, a
@@ -66,7 +64,7 @@ export class LockError extends Error {
   name = 'LockError';
 }
 // A batch the screen or the people policy refused. `rule` is the rule's heading in `rules.md`, `secret: <kind>` or
-// `people: <rule>`; the message names it and, when they failed, the refusal's audit line or event, never the text.
+// `people: <rule>`; the message names it and, when it failed, the refusal's event, never the text.
 export class RuleError extends Error {
   name = 'RuleError';
   readonly rule: string;
@@ -299,7 +297,7 @@ async function lock(home: string, wait: number) {
 
 const blank = (line: string) => line.trim() === '';
 
-// The vault's real path, after a check that the config folder, which holds the lock and the audit log, lies outside it.
+// The vault's real path, after a check that the config folder, which holds the lock, lies outside it.
 export function outsideVault(home: string, vault: string) {
   const root = realpathSync(vault);
   const config = realpathSync(home);
@@ -396,347 +394,31 @@ function replace(file: string, path: string, text: string, read: Stat) {
   }
 }
 
-// Opens `audit.jsonl` in the config folder for one line, readable only by the user, also when an earlier version made
-// it readable by others. Opened before the note is written, so a log that cannot take the batch's line refuses it. A
-// second hard link is refused: it could be a vault note, which would take the mode and the line. Nonblocking, so a
-// FIFO there is refused at once instead of holding the lock until a reader comes.
-function openAudit(home: string) {
-  const file = join(home, 'audit.jsonl');
-  // Read and write: the last byte tells whether a crash left a torn line.
-  const flags = constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-  const fd = openSync(file, flags, 0o600);
-  try {
-    const opened = fstatSync(fd, { bigint: true });
-    if (!opened.isFile() || opened.nlink !== 1n) throw new Error(`${file} is not a regular file with one link`);
-    fchmodSync(fd, 0o600);
-  } catch (error) {
-    closeSync(fd);
-    throw error;
-  }
-  return fd;
-}
-
-// Appends the record as one whole line and syncs it to disk. On a failure the log is cut back to its size before, so
-// no torn line stays for the next line to join. A torn line that a crash left stays as it is, and the record starts
-// on a line of its own.
-function appendAudit(fd: number, record: AuditRecord | BlockedRecord) {
-  const size = fstatSync(fd).size;
-  const last = Buffer.alloc(1);
-  const torn = size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
-  writeAudit(fd, size, `${torn ? '\n' : ''}${JSON.stringify(record)}\n`);
-}
-
-// Appends the text to the log of this size and syncs it. On a failure the log is cut back to that size.
-function writeAudit(fd: number, size: number, text: string) {
-  const bytes = Buffer.from(text);
-  try {
-    for (let done = 0; done < bytes.length;) {
-      const written = writeSync(fd, bytes, done);
-      if (written === 0) throw new Error('the audit log took no bytes');
-      done += written;
-    }
-    fsyncSync(fd);
-  } catch (error) {
-    ftruncateSync(fd, size);
-    throw error;
-  }
-}
-
-// The audit record of a batch: its client, op, the ids of an append, a tick, a supersede (the old line's, then the new
-// one's), an ids batch or a batch of several notes, for a move the hash of both its paths, for a forget the id of its
-// daily line and the counts of the notes and mentions it changed, and its commit, never a note's text or path, as a path
-// can name a person.
-type Batch = { at: string; client: string } & (
-  | { op: 'append' | 'tick' | 'supersede' | 'ids'; ids: string[] }
-  | { op: 'create' | 'fill' | 'view' | 'front' }
-  | { op: Multi; ids: string[] }
-  | { op: 'move'; moved: string }
+// The record of a batch, which its commit subject states: its client, op, the ids of an append, a tick, a supersede
+// (the old line's, then the new one's), an ids batch or a batch of several notes, and for a forget the id of its daily
+// line and the counts of the notes and mentions it changed.
+type Batch = { client: string } & (
+  | { op: 'append' | 'tick' | 'supersede' | 'ids' | Multi; ids: string[] }
+  | { op: 'create' | 'fill' | 'view' | 'front' | 'move' }
   | { op: 'forget'; ids: string[]; notes: number; mentions: number }
 );
-// The ops whose batch is found by its block ids and holds no hash of its write.
+// The ops whose batch is named by its block ids.
 const withIds = (op: unknown) => op === 'append' || op === 'ids';
-type AuditRecord = Batch & { commit: string | null; uncommitted?: Uncommitted };
-// The audit record of a batch the screen or the people policy refused: the rule it broke, and no ids, as the batch
-// wrote nothing.
-type BlockedRecord = { at: string; client: string; op: Op; blocked: string };
-// The audit journal `audit.pending` in the config folder holds the record of the batch in flight. Pending: written
-// before the note write, with the branch head the commit builds on, or why the batch gets no commit; a create or fill
-// adds `written`, the SHA-256 of the note's path in the vault, a NUL and its bytes after the write: the only sign of its
-// write without new block ids, bound to its path without naming it. A tick, a supersede, a view and a front matter
-// change hold it too; a batch of several notes holds one per note with the block ids it adds there, a forget one per note
-// it writes with its counts too, and a move the hash of its target path and a NUL. A note a forget deletes has none: its
-// sign would be its absence. Complete: the whole record, written when its audit line failed.
-type Written = { hash: string; ids: string[]; notes?: number; mentions?: number };
-type Pending = Batch & { head: string | null; uncommitted?: Uncommitted; written?: string | Written[] };
-type Journal = { pending: Pending } | { record: AuditRecord };
-
-const journalFile = (home: string) => join(home, 'audit.pending');
-// The start of the commit subject of a batch; the note's path follows it, but for a forget, whose subject names no path.
-const subject = (batch: Batch) => batch.op === 'append' ? `${batch.client}: add ${batch.ids.join(' ')} to ` :
+// The commit subject of a batch, `<client>: <op>` and what it did; the note's path follows it, but for a forget, whose
+// subject names no path. So `git log` of the vault is the record of the batches.
+const subject = (batch: Batch) => batch.op === 'append' ? `${batch.client}: append ${batch.ids.join(' ')} to ` :
   batch.op === 'tick' ? `${batch.client}: tick ${batch.ids[0]} in ` :
   batch.op === 'supersede' ? `${batch.client}: supersede ${batch.ids[0]} by ${batch.ids[1]} in ` :
-  batch.op === 'ids' ? `${batch.client}: id ${batch.ids.join(' ')} in ` :
+  batch.op === 'ids' ? `${batch.client}: ids ${batch.ids.join(' ')} in ` :
   isMulti(batch.op) && 'ids' in batch ? `${batch.client}: ${batch.op}${batch.ids.length > 0 ? ` ${batch.ids.join(' ')}` : ''} in ` :
   batch.op === 'forget' ? `${batch.client}: forget a person in ${batch.notes} notes, ${batch.mentions} mentions, ${batch.ids.join(' ')}` :
   `${batch.client}: ${batch.op} `;
-const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 
-// Writes the journal whole: a synced temporary file renamed over it, then the config folder synced, so the journal is
-// on disk before the note write that follows.
-function writeJournal(home: string, journal: Journal) {
-  const file = journalFile(home);
-  const temp = join(home, `.audit.pending.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
-  // Created before the try, so a name another process took is never removed.
-  const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  try {
-    try {
-      writeFileSync(fd, `${JSON.stringify(journal)}\n`);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(temp, file);
-  } catch (error) {
-    rmSync(temp, { force: true });
-    throw error;
-  }
-  const folder = openSync(home, constants.O_RDONLY);
-  try {
-    fsyncSync(folder);
-  } finally {
-    closeSync(folder);
-  }
-}
-
-const reasons: readonly Uncommitted[] = uncommittedReasons;
-const isIds = (ids: unknown): ids is string[] =>
-  Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === 'string' && /^[a-z][0-9a-z]{6}$/.test(id));
-const isHash = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
-const plainOps: unknown[] = ['create', 'fill', 'view', 'front'];
-const isCount = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
-const isBatch = (value: Record<string, unknown>) =>
-  typeof value.at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value.at) && typeof value.client === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value.client) &&
-  (withIds(value.op) ? isIds(value.ids) :
-    value.op === 'tick' ? isIds(value.ids) && value.ids.length === 1 && value.ids[0].startsWith('t') :
-    value.op === 'supersede' ? isIds(value.ids) && value.ids.length === 2 && value.ids.every((id) => id.startsWith('d')) :
-    isMulti(value.op) ? Array.isArray(value.ids) && (value.ids.length === 0 || isIds(value.ids)) :
-    value.op === 'move' ? value.ids === undefined && isHash(value.moved) :
-    value.op === 'forget' ? Array.isArray(value.ids) && (value.ids.length === 0 || isIds(value.ids)) && isCount(value.notes) && isCount(value.mentions) :
-    plainOps.includes(value.op) && value.ids === undefined) &&
-  (value.op === 'move' || value.moved === undefined) &&
-  (value.uncommitted === undefined || reasons.includes(value.uncommitted as Uncommitted));
-// The known fields of a batch, so nothing else reaches the log.
-const batchOf = (value: Record<string, unknown>): Batch => {
-  const { at, client } = value as { at: string; client: string };
-  if (withIds(value.op) || value.op === 'tick' || value.op === 'supersede') {
-    return { at, client, op: value.op as 'append' | 'tick' | 'supersede' | 'ids', ids: value.ids as string[] };
-  }
-  if (isMulti(value.op)) return { at, client, op: value.op, ids: value.ids as string[] };
-  if (value.op === 'move') return { at, client, op: 'move', moved: value.moved as string };
-  if (value.op === 'forget') {
-    return { at, client, op: 'forget', ids: value.ids as string[], notes: value.notes as number, mentions: value.mentions as number };
-  }
-  return { at, client, op: value.op as 'create' | 'fill' | 'view' | 'front' };
-};
-// A pending create, fill, tick, supersede, view, front or move holds the hash of its write, a batch of several
-// notes one per note; an append or ids batch holds none.
-const isWritten = (value: Record<string, unknown>) =>
-  withIds(value.op) ? value.written === undefined :
-  isMulti(value.op) || value.op === 'forget' ? Array.isArray(value.written) && value.written.length > 0 &&
-    value.written.every((entry) => isHash(entry?.hash) && Array.isArray(entry.ids) && (entry.ids.length === 0 || isIds(entry.ids)) &&
-      (value.op === 'forget' ? isCount(entry.notes) && isCount(entry.mentions) : entry.notes === undefined && entry.mentions === undefined)) :
-  isHash(value.written);
-// The known fields of a pending write sign.
-const pendingWritten = (written: unknown) => Array.isArray(written) ?
-  written.map(({ hash, ids, notes, mentions }: Written): Written => ({ hash, ids: [...ids], ...(notes !== undefined && { notes, mentions }) })) :
-  written as string | undefined;
-const isSha = (value: unknown): value is string => typeof value === 'string' && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
-
-// The journal a batch left behind, or undefined when there is none. A journal that is not a regular file or not of
-// either form is an error that names it.
-function readJournal(home: string): Journal | undefined {
-  const file = journalFile(home);
-  let text;
-  try {
-    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const opened = fstatSync(fd);
-      // A second hard link could be a vault note.
-      if (!opened.isFile() || opened.nlink !== 1) throw new Error('not a regular file with one link');
-      text = readFileSync(fd, 'utf8');
-    } finally {
-      closeSync(fd);
-    }
-  } catch (error) {
-    if (code(error) === 'ENOENT') return undefined;
-    throw new Error(`the audit journal ${file} cannot be read: ${(error as Error).message}; ` +
-      'check it, append its record to audit.jsonl if it holds one, then remove it', { cause: error });
-  }
-  let journal;
-  try {
-    journal = JSON.parse(text);
-  } catch {}
-  const { pending: p, record: r } = journal ?? {};
-  // Rebuilt from the known fields, so nothing else reaches the log.
-  if (p && isBatch(p) && isWritten(p) && (p.head === null ? p.uncommitted !== undefined : isSha(p.head) && p.uncommitted === undefined)) {
-    return { pending: { ...batchOf(p), head: p.head, ...(p.uncommitted && { uncommitted: p.uncommitted }), ...(p.written && { written: pendingWritten(p.written) }) } };
-  }
-  if (r && isBatch(r) && r.written === undefined && (r.commit === null ? r.uncommitted !== undefined : isSha(r.commit) && r.uncommitted === undefined)) {
-    return { record: { ...batchOf(r), commit: r.commit, ...(r.uncommitted && { uncommitted: r.uncommitted }) } };
-  }
-  // Its content stays out of the error, which a client may pass on.
-  throw new Error(`the audit journal ${file} is not a journal; ` +
-    'check it, append its record to audit.jsonl if it holds one, then remove it');
-}
-
-// Where the log holds a record of the batch: 'line' on a whole line, 'unterminated' on a last line that is a whole
-// record without its newline, as a crash during its append can leave it, else undefined. A torn line never counts. An
-// append or ids batch is found by its ids; any other by its time, client, op and ids, as a line is ticked again after
-// the user un-ticks it.
-function logged(home: string, batch: Batch) {
-  const key = (record: Record<string, unknown>) =>
-    withIds(batch.op) ? JSON.stringify(record.ids) : JSON.stringify([record.at, record.client, record.op, record.ids]);
-  const want = key(batch);
-  const holds = (line: string) => {
-    try {
-      return key(JSON.parse(line)) === want;
-    } catch {
-      return false;
-    }
-  };
-  const lines = readFileSync(join(home, 'audit.jsonl'), 'utf8').split('\n');
-  if (lines.slice(0, -1).some(holds)) return 'line';
-  if (holds(lines[lines.length - 1])) return 'unterminated';
-}
-
-// Completes the journal that an earlier batch left behind, before the batch that finds it: its audit line is appended,
-// unless the log already holds it, and the journal goes. A record the log holds without its newline gets only that.
-// A pending record takes its commit from the branch, by the batch's commit subject. Without that commit, one of its
-// block ids in a note shows that the note write of an append landed; the record then says why it has no commit. Any other journal
-// is reported and kept: the batch is refused, as its own journal would take the place of the one left behind.
-function recover(home: string, root: string, log: number) {
-  const journal = readJournal(home);
-  if (!journal) return;
-  const file = journalFile(home);
-  const batch = 'record' in journal ? journal.record : journal.pending;
-  // A crash between the synced audit line and the removal leaves a journal the log already holds.
-  const found = logged(home, batch);
-  if (found === 'unterminated') writeAudit(log, fstatSync(log).size, '\n');
-  else if (!found) appendAudit(log, 'record' in journal ? journal.record : complete(file, root, journal.pending));
-  unlinkSync(file);
-}
-
-// The record of a pending batch: with its commit, found by its subject after its head, or without a commit when a
-// note holds one of its block ids or a Markdown file has the bytes of its write, or for a move when a file of inbox/ or
-// archive/ is at its target. Else an error that names the journal: the batch's note write is unknown.
-function complete(file: string, root: string, { head, uncommitted, written, ...batch }: Pending): AuditRecord {
-  const sign = withIds(batch.op) ? 'its block ids' : batch.op === 'move' ? 'its moved file' : 'the bytes of its write';
-  const fix = `check it, append its record to audit.jsonl if a note holds ${sign}, then remove it`;
-  let found;
-  try {
-    const sha = head === null ? undefined : findCommit(root, head, subject(batch));
-    if (sha) return { ...batch, commit: sha };
-    const idsOf = (ids: string[]) => new RegExp(` \\^(${ids.join('|')})[ \\t]*\\r?$`, 'm');
-    if (batch.op === 'move') {
-      const { files, unread } = rawFiles(root);
-      const target = files.find((path) => written === sha256(`${path}\0`));
-      found = target !== undefined;
-      if (!found && unread.length > 0) throw new Error(`its target may lie in a folder that cannot be read: ${unread.join(', ')}`);
-      // A crash between the link, or the copy, and the removal of the source leaves the file at both names: the move is
-      // finished once the target holds every byte of the source. A copy that differs is left for the user, both files kept.
-      const source = target && files.find((path) => path !== target && batch.moved === sha256(`${path}\0${target}`));
-      if (target && source) {
-        const [a, b] = [source, target].map((path) => lstatSync(join(root, path), { bigint: true }));
-        if (!(a.dev === b.dev && a.ino === b.ino) && !readFileSync(join(root, source)).equals(readFileSync(join(root, target)))) {
-          throw new Error(`the copy at ${target} differs from its source ${source}: keep the right one`);
-        }
-        unlinkSync(join(root, source));
-      }
-    } else if (batch.op === 'append' || batch.op === 'ids') {
-      found = markdown(root).some((path) => idsOf(batch.ids).test(readFileSync(join(root, path), 'utf8')));
-    } else {
-      const files = markdown(root).map((path) => {
-        const bytes = readFileSync(join(root, path));
-        return { hash: sha256(Buffer.concat([Buffer.from(`${path}\0`), bytes])), text: bytes.toString('utf8') };
-      });
-      if (Array.isArray(written)) {
-        // Only the notes whose write landed: by the bytes of their write or, after a later edit, by a block id.
-        const landed = written.filter(({ hash, ids }) => files.some((file) => file.hash === hash || (ids.length > 0 && idsOf(ids).test(file.text))));
-        if (landed.length > 0 && batch.op === 'forget') {
-          const sum = (key: 'notes' | 'mentions') => landed.reduce((total, entry) => total + entry[key]!, 0);
-          return { ...batch, ids: landed.flatMap(({ ids }) => ids), notes: sum('notes'), mentions: sum('mentions'), commit: null, uncommitted: uncommitted ?? 'commit-failed' };
-        }
-        if (landed.length > 0 && 'ids' in batch) {
-          return { ...batch, ids: landed.flatMap(({ ids }) => ids), commit: null, uncommitted: uncommitted ?? 'commit-failed' };
-        }
-        found = false;
-      } else found = files.some((file) => file.hash === written);
-    }
-  } catch (error) {
-    throw new Error(`the audit journal ${file} cannot be completed: ${(error as Error).message}; ${fix}`, { cause: error });
-  }
-  if (found) return { ...batch, commit: null, uncommitted: uncommitted ?? 'commit-failed' };
-  throw new Error(`the audit journal ${file} holds a batch whose note write is unknown: ` +
-    `${JSON.stringify({ ...batch, head, ...(uncommitted && { uncommitted }) })}. No commit after its head and no note ` +
-    `holds ${sign}. If a note held them, append its record with "commit" set to the commit that holds them, or ` +
-    'to null, to audit.jsonl; then remove the journal');
-}
-
-// Every Markdown file the gateway can write: the notes, and those in inbox/ and archive/.
-function markdown(root: string) {
-  const raw = ['inbox', 'archive'].filter((dir) => lstatSync(join(root, dir), { throwIfNoEntry: false })?.isDirectory());
-  return [...notePaths(root), ...raw.flatMap((dir) => notePaths(root, dir))];
-}
-
-// Every regular file in inbox/ and archive/ and their folders, as its path in the vault: where a move can put a file;
-// and the folders that cannot be read, which recovery names only when the target is not found elsewhere.
-// A symbolic link is neither entered nor listed.
-function rawFiles(root: string) {
-  const out: string[] = [];
-  const unread: string[] = [];
-  const walk = (dir: string) => {
-    let entries;
-    try {
-      entries = readdirSync(join(root, dir), { withFileTypes: true });
-    } catch (error) {
-      if (code(error) === 'ENOENT' || code(error) === 'ENOTDIR') return;
-      if (code(error) === 'EACCES' || code(error) === 'EPERM') {
-        unread.push(dir);
-        return;
-      }
-      throw error;
-    }
-    for (const entry of entries) {
-      const path = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) walk(path);
-      else if (entry.isFile()) out.push(path);
-    }
-  };
-  walk('inbox');
-  walk('archive');
-  return { files: out, unread };
-}
-
-// Records the rules that blocked a batch or some of its lines, each by an audit line under the vault lock and a
-// `rule.blocked` event after them. Returns the failures of the lock, the audit lines or the events.
-async function blocked(home: string, rules: string[], client: string, op: Op, wait: number, onEvent: Options['onEvent']) {
+// Emits a `rule.blocked` event for each rule that blocked a batch or some of its lines, and returns the failures of
+// the event handlers. Nothing else records the block, as the batch wrote nothing.
+function blocked(rules: string[], client: string, onEvent: Options['onEvent']) {
   const at = new Date().toISOString();
   const failures = [];
-  try {
-    const release = await lock(home, wait);
-    try {
-      const log = openAudit(home);
-      try {
-        for (const rule of rules) appendAudit(log, { at, client, op, blocked: rule });
-      } finally {
-        closeSync(log);
-      }
-    } finally {
-      release();
-    }
-  } catch (error) {
-    failures.push(`its audit line failed: ${(error as Error).message}`);
-  }
   for (const rule of rules) {
     try {
       onEvent?.({ type: 'rule.blocked', rule, client, at });
@@ -747,13 +429,10 @@ async function blocked(home: string, rules: string[], client: string, op: Op, wa
   return failures;
 }
 
-// Records a batch the screen or the people policy refused (blocked) and throws its RuleError. A failure of the lock,
-// the audit line or the event joins the error's message.
-async function refuse(
-  home: string, { rule, reason }: { rule: string; reason: string }, client: string, op: Op, wait: number,
-  onEvent: Options['onEvent'],
-): Promise<never> {
-  const failures = await blocked(home, [rule], client, op, wait, onEvent);
+// Reports a batch the screen or the people policy refused (blocked) and throws its RuleError. A failure of the event
+// joins the error's message.
+function refuse({ rule, reason }: { rule: string; reason: string }, client: string, onEvent: Options['onEvent']): never {
+  const failures = blocked([rule], client, onEvent);
   throw new RuleError(rule, failures.length === 0 ? reason : `${reason}, but ${failures.join('; ')}`);
 }
 
@@ -776,12 +455,11 @@ function current(file: string, snapshot: Snapshot, write: boolean) {
 
 // The change of one note of a batch, checked against the note as it is: the note's path in the repository, through the
 // real folders as git does not follow a symbolic link; its text before, undefined for a new note, and after; the lines it
-// adds; `put`, the write itself, which runs after the journal; `keep`, why the batch gets no commit when that is known
-// before git is asked; for a move `moved`, the hash of its source and target paths; and for a forget `counts`, the notes
-// and mentions the step changes, and `gone` for the note it deletes, whose `text` is then empty.
+// adds; `put`, the write itself, which runs after git's checks; `keep` for a write that stays out of git, when that is
+// known before git is asked; and for a forget `counts`, the notes and mentions the step changes, the note it deletes
+// having an empty `text`.
 type Step = {
-  path: string; text: string; added: Added[]; put: () => void; keep?: Uncommitted; moved?: string;
-  counts?: { notes: number; mentions: number }; gone?: true;
+  path: string; text: string; added: Added[]; put: () => void; keep?: true; counts?: { notes: number; mentions: number };
 };
 
 // A people folder behind a symbolic link holds people notes under another path, which the people policy does not read,
@@ -794,38 +472,38 @@ function peopleFolder(root: string) {
   }
 }
 
-// The record of a batch of these steps, at `at` by `client`.
-function recordOf(op: Op, at: string, client: string, steps: Step[]): Batch {
-  if (op === 'create' || op === 'fill' || op === 'view' || op === 'front') return { at, client, op };
-  if (op === 'move') return { at, client, op, moved: steps[0].moved! };
+// The record of a batch of these steps by `client`, for its commit subject.
+function recordOf(op: Op, client: string, steps: Step[]): Batch {
+  if (op === 'create' || op === 'fill' || op === 'view' || op === 'front' || op === 'move') return { client, op };
   const ids = steps.flatMap((step) => step.added.map((entry) => entry.id));
   if (op === 'forget') {
     const sum = (key: 'notes' | 'mentions') => steps.reduce((total, step) => total + step.counts![key], 0);
-    return { at, client, op, ids, notes: sum('notes'), mentions: sum('mentions') };
+    return { client, op, ids, notes: sum('notes'), mentions: sum('mentions') };
   }
-  return { at, client, op, ids };
+  return { client, op, ids };
 }
-// The hash of a step's write, by its path and text: its sign on disk for a pending journal (complete).
-const writtenOf = (step: Step) => sha256(`${step.path}\0${step.text}`);
 
 // Runs a batch on the notes `steps` returns, `note` naming them in an error. `texts(root)`, given the vault's real path,
 // returns the new lines the screen reads, or the refusal of a policy such as the people policy of every batch
 // (people.ts); `validate` throws for a change the gateway refuses by its shape; `steps(write)` checks the notes and
-// returns their changes, none when nothing changes. Inside the lock, a journal an earlier batch left behind is completed
-// first (recover). The batch's record goes to the journal before the writes; the batch is committed to the vault's git
-// repository, one commit for all its notes that git may hold (git.ts), one audit line records it and the journal goes. When a note write fails after earlier ones landed, the batch commits and records those and throws an
-// error that names them; when the first fails, it writes nothing. After the lock, `onEvent` gets the events `eventsOf`
-// gives; its error propagates, inside the error below when there is one. Throws RuleError, and writes nothing to the
-// vault, when the policy refuses the batch or a line breaks a rule of the screen (refuse); ConflictError, and writes
-// nothing, when a note changed after it was read or, for a create, exists; LockError when the lock stays held for `wait`
-// ms; an error, and writes nothing, when the vault's people folder is a symbolic link or a journal left behind cannot be
-// completed; an error that names the note when its commit or its audit line failed, after its events. A dry run runs the checks of the policy, the lines and the notes without the lock and returns the steps'
-// lines. It checks no write access (lock, audit log, a read-only note) and writes no note, folder, journal, audit line,
-// commit or event; a batch the policy or the screen refuses throws its RuleError without them. With `drop`, a line the
-// screen finds is left out instead: `drop` takes the found texts with their rules, removes their lines and says how
-// many it removed and whether any write is left; the texts are read and screened again until the screen finds none.
-// Each rule that left a line out gets an audit line and a `rule.blocked` event (blocked), not in a dry run; a batch
-// with no write left writes nothing else. A found text whose line `drop` cannot remove refuses the batch.
+// returns their changes, none when nothing changes. Under the lock, git's checks run before the writes, and the batch is
+// committed to the vault's git repository, one commit for all its notes that git may hold (git.ts), whose subject is
+// the batch's record; a batch without a commit, such as in a vault without a repository, leaves no record. When a note
+// write fails after earlier ones landed, the batch commits those and throws an error that names the rest; when the
+// first fails, it writes nothing. Known limit: a crash between a note write and the commit leaves the note
+// uncommitted, until the user's-edits commit of the next batch that writes that note takes it in (git.ts). After the
+// lock, `onEvent` gets the events `eventsOf` gives; its error propagates, inside the error below when there is one.
+// Throws RuleError, and writes nothing to the vault, when the policy refuses the batch or a line breaks a rule of the
+// screen (refuse); ConflictError, and writes nothing, when a note changed after it was read or, for a create, exists;
+// LockError when the lock stays held for `wait` ms; an error, and writes nothing, when the vault's people folder is a
+// symbolic link; an error that names the note when its commit failed, after its events. A dry run runs the checks of
+// the policy, the lines and the notes without the lock and returns the steps' lines. It checks no write access (lock,
+// a read-only note) and writes no note, folder, commit or event; a batch the policy or the screen refuses throws its
+// RuleError without them. With `drop`, a line the screen finds is left out instead: `drop` takes the found texts with
+// their rules, removes their lines and says how many it removed and whether any write is left; the texts are read and
+// screened again until the screen finds none. Each rule that left a line out gets a `rule.blocked` event (blocked), not
+// in a dry run; a batch with no write left writes nothing. A found text whose line `drop` cannot remove refuses the
+// batch.
 async function batch(
   home: string, vault: string, note: string, op: Op, texts: (root: string) => string[] | { rule: string; reason: string },
   { client, wait = WAIT_MS, onEvent, dryRun }: Options,
@@ -850,7 +528,7 @@ async function batch(
           if (more) continue;
           found = undefined;
           if (!dryRun) {
-            const failures = await blocked(home, [...left], client, op, wait, onEvent);
+            const failures = blocked([...left], client, onEvent);
             if (failures.length > 0) throw new Error(`${note} stayed as it was: ${failures.join('; ')}`);
           }
           return [];
@@ -860,9 +538,9 @@ async function batch(
     break;
   }
   if (found && dryRun) throw new RuleError(found.rule, found.reason);
-  if (found) return refuse(home, found, client, op, wait, onEvent);
+  if (found) return refuse(found, client, onEvent);
   if (left.size > 0 && !dryRun) {
-    const failures = await blocked(home, [...left], client, op, wait, onEvent);
+    const failures = blocked([...left], client, onEvent);
     if (failures.length > 0) throw new Error(`${note} stayed as it was: ${failures.join('; ')}`);
   }
   validate();
@@ -874,103 +552,43 @@ async function batch(
     peopleFolder(root);
     const list = steps(true);
     if (list.length === 0) return [];
-    // Before the write, so an error of the audit log, of its journal or of git writes nothing.
-    const log = openAudit(home);
+    // Before the write, so an error of git writes nothing.
+    const prepared = list.some((step) => step.keep) ? undefined : prepare(root, list.map((step) => step.path), client, op);
+    const at = new Date().toISOString();
+    let done = 0;
+    let stopped: unknown;
     try {
-      recover(home, root, log);
-      const keep = list.find((step) => step.keep)?.keep;
-      const prepared = keep ? { uncommitted: keep } : prepare(root, list.map((step) => step.path), client, op);
-      // A batch whose every note stays out of git has no commit, for the first note's reason.
-      const kept = 'uncommitted' in prepared ? prepared : prepared.kept.length === 0 ? { uncommitted: prepared.left! } : undefined;
-      const at = new Date().toISOString();
-      const record = recordOf(op, at, client, list);
-      const writtenBy = (steps: Step[]) => (withIds(op) ? {} :
-        { written: isMulti(op) || op === 'forget' ? steps.filter((step) => !step.gone).map((step): Written =>
-          ({ hash: writtenOf(step), ids: step.added.map((entry) => entry.id), ...step.counts })) : writtenOf(steps[0]) });
-      const base = kept ? { head: null, uncommitted: kept.uncommitted } : { head: (prepared as Base).head };
-      let done = 0;
-      let stopped: unknown;
-      try {
-        writeJournal(home, { pending: { ...record, ...base, ...writtenBy(list) } });
-        for (const step of list) {
-          step.put();
-          done++;
-        }
-      } catch (error) {
-        if (done > 0) stopped = error;
-        else {
-          // The notes stay as they were, so the batch needs no audit line, and a journal left for it would refuse
-          // every later write. The caller gets the write's error, such as a ConflictError.
-          try {
-            rmSync(journalFile(home), { force: true });
-          } catch (journalError) {
-            throw new Error(`${note} stayed as it was, but the audit journal ${journalFile(home)} of its batch could not be ` +
-              `removed: ${(journalError as Error).message}; remove it`, { cause: error });
-          }
-          throw error;
-        }
+      for (const step of list) {
+        step.put();
+        done++;
       }
-      const landed = list.slice(0, done);
-      const final = done === list.length ? record : recordOf(op, at, client, landed);
-      let sha = null;
-      let uncommitted: Uncommitted | undefined;
-      const failures = [];
-      if (stopped !== undefined) {
-        // A forget names no path, as a path can name the person: of the error that stopped it, only its code.
-        if (op === 'forget') {
-          const code = (stopped as NodeJS.ErrnoException).code ?? (stopped instanceof ConflictError ? 'a note changed after it was read' : 'the write failed');
-          failures.push({ error: new Error(code, { cause: stopped }), what: `${list.length - done} of its notes stayed as they were` });
-        } else failures.push({ error: stopped as Error, what: `${list.slice(done).map((step) => step.path).join(', ')} stayed as they were` });
-        // The journal names only what landed, so a recovery looks for the commit and audit line this batch makes.
-        try {
-          writeJournal(home, { pending: { ...final, ...base, ...writtenBy(landed) } });
-        } catch (error) {
-          failures.push({ error: error as Error, what: `the audit journal ${journalFile(home)} still names the whole batch` });
-        }
-      }
-      if (kept) {
-        uncommitted = kept.uncommitted;
-      } else {
-        try {
-          // Only the notes git may hold, in the commit and in its subject: a note kept out of git stays out of both.
-          const prep = prepared as Base;
-          const paths = new Set(landed.map((step) => step.path));
-          const committed = prep.kept.filter((path) => paths.has(path));
-          if (committed.length === 0) uncommitted = prep.left;
-          else sha = commit({ ...prep, kept: committed }, op === 'forget' ? subject(final) : `${subject(final)}${committed.join(', ')}`);
-        } catch (error) {
-          uncommitted = 'commit-failed';
-          failures.push({ error: error as Error, what: 'not committed' });
-        }
-      }
-      const audit: AuditRecord = { ...final, commit: sha, ...(uncommitted && { uncommitted }) };
-      let logged = false;
-      try {
-        appendAudit(log, audit);
-        logged = true;
-      } catch (error) {
-        // The next write appends the record from the journal.
-        const missing = `without its audit line ${JSON.stringify(audit)}`;
-        try {
-          writeJournal(home, { record: audit });
-          failures.push({ error: error as Error, what: `${missing}, which ${journalFile(home)} keeps for the next write` });
-        } catch (journalError) {
-          failures.push({ error: error as Error, what: missing });
-          failures.push({ error: journalError as Error, what: `${journalFile(home)} keeps it only as pending` });
-        }
-      }
-      if (logged) {
-        try {
-          unlinkSync(journalFile(home));
-        } catch (error) {
-          failures.push({ error: error as Error, what: `the audit journal ${journalFile(home)} stayed` });
-        }
-      }
-      const added = landed.flatMap((step) => step.added);
-      result = { added, landed, events: eventsOf(added, at), failures };
-    } finally {
-      closeSync(log);
+    } catch (error) {
+      // The notes stay as they were: the caller gets the write's error, such as a ConflictError.
+      if (done === 0) throw error;
+      stopped = error;
     }
+    const landed = list.slice(0, done);
+    const failures = [];
+    if (stopped !== undefined) {
+      // A forget names no path, as a path can name the person: of the error that stopped it, only its code.
+      if (op === 'forget') {
+        const code = (stopped as NodeJS.ErrnoException).code ?? (stopped instanceof ConflictError ? 'a note changed after it was read' : 'the write failed');
+        failures.push({ error: new Error(code, { cause: stopped }), what: `${list.length - done} of its notes stayed as they were` });
+      } else failures.push({ error: stopped as Error, what: `${list.slice(done).map((step) => step.path).join(', ')} stayed as they were` });
+    }
+    // Only the notes git may hold, in the commit and in its subject: a note kept out of git stays out of both.
+    const paths = new Set(landed.map((step) => step.path));
+    const committed = prepared?.kept.filter((path) => paths.has(path)) ?? [];
+    if (committed.length > 0) {
+      const record = subject(recordOf(op, client, landed));
+      try {
+        commit({ ...prepared!, kept: committed }, op === 'forget' ? record : `${record}${committed.join(', ')}`);
+      } catch (error) {
+        failures.push({ error: error as Error, what: 'not committed' });
+      }
+    }
+    const added = landed.flatMap((step) => step.added);
+    result = { added, landed, events: eventsOf(added, at), failures };
   } finally {
     release();
   }
@@ -1015,7 +633,7 @@ function governed(home: string, root: string, paths: string[], texts: string[], 
 }
 
 // Appends the lines to the note of the snapshot, each under its kind's heading with a new block id, and returns them.
-// `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock, the audit log and its journal. One
+// `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock. One
 // `item.added` event per line follows the batch. `home` also holds config.json, whose people policy the batch follows:
 // a people note takes lines only with the crm consent and gets its date as `consent`, and in roles mode the lines name
 // group labels for the people of people/ notes (people.ts). Throws RuleError, and writes nothing to the vault, when the
@@ -1143,7 +761,7 @@ function putNew(folder: string, missing: string[], file: string, bytes: string, 
 
 // Creates the note `path` of the vault with `text`, where no file is: the folders of its path that do not exist are
 // made, each inside the vault, and the file appears by an exclusive create, so no file is ever replaced. Its mode is
-// 0600 when `private`, else 0644. A private note gets no commit (`uncommitted: private`): git stores its objects
+// 0600 when `private`, else 0644. A private note gets no commit: git stores its objects
 // readable by others whatever the file's mode. The note follows the people policy as an append's lines do: the policy
 // refuses it or rewrites its text line by line, and a people note gets the `consent` key (people.ts); one whose text holds another
 // consent date is an error. The screen reads its lines as given and as rewritten. The rest is the batch's (batch); a create emits no event.
@@ -1176,7 +794,7 @@ export async function create(home: string, vault: string, path: string, text: st
     const put = () => putNew(folder, missing, file, bytes, mode, path);
     return [{
       path: relative(root, file).split(sep).join('/'), text: bytes, added: [], put,
-      ...(options.private && { keep: 'private' as const }),
+      ...(options.private && { keep: true as const }),
     }];
   }, () => []);
 }
@@ -1279,7 +897,7 @@ export type Tick = {
 };
 
 // Replaces the line `line` of the snapshot's note, which must be `before` and hold ` ^<id>`, by `after`: every other
-// byte of the note stays. Under the lock, `check` runs before the journal, so what is written is what was checked. One
+// byte of the note stays. Under the lock, `check` runs before git's checks, so what is written is what was checked. One
 // `item.state_changed` event from `from` to `done` follows the batch. The note follows the people policy's refusal of a
 // note (people.ts), without a rewrite or a `consent` key: the tick changes its line only. The screen reads the line
 // after the tick. The rest is the batch's (batch); a dry run runs `check` and writes nothing.
@@ -1323,7 +941,7 @@ export type Supersede = {
 // Replaces the line `line` of the snapshot's note, which must be `before` and hold ` ^<id>`, by `after`, and adds the
 // new decision line under the note's first `## Decisions` with a new block id: every other byte of the note stays,
 // apart from the `consent` key a people note gets. It returns the old line, then the new one, each with its line
-// number after the write. Under the lock, `check` runs before the journal, so what is written is what was checked. One
+// number after the write. Under the lock, `check` runs before git's checks, so what is written is what was checked. One
 // `decision.superseded` event follows the batch. The new line follows the people policy as an append's does, and the
 // screen reads the old line after the edit and the new line as given and as written. Throws ConflictError, and writes
 // nothing, when the policy writes the new line otherwise than `written`. The rest is the batch's (batch); a dry run runs
@@ -1390,8 +1008,8 @@ export type ForgetNote = { note: string; snapshot?: Snapshot; text: string | nul
 // guard, which checks under the lock that the forget is still the one computed before it.
 export type Forget = { notes: ForgetNote[]; texts: string[]; guard?: Guard };
 
-// Forgets a person: each note of the change as given, in one batch and one commit whose subject, audit line and
-// `person.forgotten` event hold the counts and no name or path. A note that changed after its snapshot refuses the
+// Forgets a person: each note of the change as given, in one batch and one commit whose subject and `person.forgotten`
+// event hold the counts and no name or path. A note that changed after its snapshot refuses the
 // forget (ConflictError); a missing daily note is created, one that appeared meanwhile refuses it. The guard runs under
 // the lock. The rest is the batch's (batch).
 export async function forget(home: string, vault: string, change: Forget, options: Options) {
@@ -1414,7 +1032,7 @@ export async function forget(home: string, vault: string, change: Forget, option
           const file = locate(vault, entry.note);
           const now = current(file, entry.snapshot, write);
           const path = relative(root, file).split(sep).join('/');
-          if (entry.text === null) return { path, text: '', added: [], counts, gone: true, put: () => remove(file, entry.note, now.stat) };
+          if (entry.text === null) return { path, text: '', added: [], counts, put: () => remove(file, entry.note, now.stat) };
           const { text, added } = entry.line === undefined ? { text: entry.text, added: [] } : insert(entry.text, entry.note, [{ kind: 'log', text: entry.line }]);
           return { path, text, added, counts, put: () => replace(file, entry.note, text, now.stat) };
         }
@@ -1618,13 +1236,13 @@ function checkWrite(write: NoteWrite) {
   }
 }
 
-// Writes the notes of `writes` in one batch of op `op`: one lock, one journal, one commit, one audit line (batch). The
+// Writes the notes of `writes` in one batch of op `op`: one lock and one commit (batch). The
 // writes of one note apply in their order to the note as read under the lock; a note that ends as it was gets no write.
 // A view or front batch writes one note. Each note follows the people policy of config.json in `home` (people.ts): a
 // note it refuses refuses the batch; record, meeting, view and new note lines go in as the policy rewrites them, and a
 // people note they reach gets the `consent` key; a front matter change gets neither, as a tick. The screen reads each
 // write's new lines, as given and as rewritten. With `drop`, the daily run's batches leave out a line the screen finds
-// instead of refusing (drop below). `guard` checks the change under the lock before the journal. Returns the added
+// instead of refusing (drop below). `guard` checks the change under the lock before git's checks. Returns the added
 // lines with their notes, the notes it changed, and why a Home.md entry or a line stayed out.
 // The rest is the batch's.
 export async function writeNotes(
@@ -1901,10 +1519,9 @@ export type Move = { from: string; date: string } | { from: string; back: string
 // Moves one file of inbox/ to the archive, or an archived inbox file back, and returns its new path in the vault. The
 // file never replaces another: a taken name gets -1, -2 and so on, chosen under the vault lock and taken by a hard link,
 // or where the volume has none by an exclusive copy, before the source goes. Each folder of the target path must have
-// its real path inside the vault; a missing one is made. The batch, op `move`, has an audit line with the hash of both
-// paths, and no commit (`uncommitted: raw`): raw material stays out of git. It reads no text, so neither the people
-// policy nor the screen applies, and it emits no event. `guard` checks the move under the lock before the journal. The
-// rest is the batch's.
+// its real path inside the vault; a missing one is made. The batch, op `move`, has no commit, as raw material stays out
+// of git, so nothing records the move. It reads no text, so neither the people policy nor the screen applies, and it
+// emits no event. `guard` checks the move under the lock before the move. The rest is the batch's.
 export async function moveFile(home: string, vault: string, move: Move, options: Options & { guard?: Guard }) {
   checkClient(options.client);
   const { from } = move;
@@ -1938,7 +1555,7 @@ export async function moveFile(home: string, vault: string, move: Move, options:
       name = basename(back);
     }
     // The folder of the target path as far as it exists, and the folders below it to make. A link on the way is refused,
-    // so the file lands in archive/ or inbox/ itself and recovery finds it there by name.
+    // so the file lands in archive/ or inbox/ itself.
     let at = root;
     const missing: string[] = [];
     for (const part of parts) {
@@ -1991,7 +1608,7 @@ export async function moveFile(home: string, vault: string, move: Move, options:
       }
     };
     options.guard?.check();
-    return [{ path: dest, text: '', added: [], put, keep: 'raw', moved: sha256(`${from}\0${dest}`) }];
+    return [{ path: dest, text: '', added: [], put, keep: true }];
   }, () => []);
   return dest;
 }
@@ -2000,8 +1617,8 @@ export async function moveFile(home: string, vault: string, move: Move, options:
 // the notes of the snapshots and nothing else (git.ts first). `sb init` runs it on a vault without a repository, and
 // `sb migrate vault` after the user's yes, so each later commit of an agent can be reverted. A note that group or
 // others cannot read stays out, as git stores its objects readable by others; with no note left, the first commit holds
-// none. Throws ConflictError, and starts nothing, when a note changed after it was read. It writes no note, so it has
-// no audit line, journal or event. Returns the commit.
+// none. Throws ConflictError, and starts nothing, when a note changed after it was read. It writes no note, so it emits
+// no event. Returns the commit.
 export async function startRepository(
   home: string, vault: string, snapshots: Snapshot[], { client, wait = WAIT_MS }: Pick<Options, 'client' | 'wait'>,
 ) {

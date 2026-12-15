@@ -19,7 +19,7 @@ import { vaultSchemaVersion } from '@second-brain/schema';
 import { configHome, configJson, configuredVault, updateConfig } from './config.ts';
 
 const usage = 'usage: sb migrate vault [--dry-run]';
-// The writer the commits and audit lines name, so the migration's commits can be found and reverted.
+// The writer the commits name, so the migration's commits can be found and reverted.
 const client = 'migrate';
 
 const inside = (path: string, root: string) => path === root || path.startsWith(root + sep);

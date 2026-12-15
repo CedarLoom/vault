@@ -20,7 +20,6 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 test('a write whose temporary file name is taken fails and leaves the file there', async () => {
   for (const taken of [
     `home/.vault.lock.${process.pid}.00000000`,
-    `home/.audit.pending.${process.pid}.00000000.tmp`,
     `vault/projects/.billing.md.${process.pid}.00000000.tmp`,
   ]) {
     writeFileSync(join(dir, taken), 'not this run\'s\n');

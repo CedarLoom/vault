@@ -93,8 +93,7 @@ test('two writers lose no line', async () => {
   expect(keys).toEqual(['a', 'b'].flatMap((tag) => Array.from({ length: 200 }, (_, i) => `${tag}${i}`)).sort());
   expect(new Set(written.map((match) => match![3])).size).toBe(400);
   expect(lines.at(-1)).toBe('');
-  expect(readdirSync(home)).toEqual(['audit.jsonl']);
-  expect(readFileSync(join(home, 'audit.jsonl'), 'utf8').split('\n')).toHaveLength(401);
+  expect(readdirSync(home)).toEqual([]);
   expect(readdirSync(join(vault, 'projects'))).toEqual(['billing.md']);
 }, 120_000);
 
@@ -127,7 +126,7 @@ test('stale lock: a dead process\'s lock is taken over', async () => {
   holder(pid!);
   await append(home, read(vault, path), [log], { client: 'test' });
   expect(readFileSync(note, 'utf8')).toMatch(/\(source: chat\)\n- 2026-12-12 Sent the invoices \(source: chat\) \^l[0-9a-z]{6}\n$/);
-  expect(readdirSync(home)).toEqual(['audit.jsonl']);
+  expect(readdirSync(home)).toEqual([]);
 });
 
 test.each([
@@ -149,7 +148,7 @@ test('stale lock: a live lock released while waiting is taken', async () => {
   setTimeout(() => unlinkSync(lockFile()), 200);
   await append(home, read(vault, path), [log], { client: 'test', wait: 5000 });
   expect(readFileSync(note, 'utf8')).toMatch(/\^l[0-9a-z]{6}\n$/);
-  expect(readdirSync(home)).toEqual(['audit.jsonl']);
+  expect(readdirSync(home)).toEqual([]);
 });
 
 test.each<[string, Addition]>([

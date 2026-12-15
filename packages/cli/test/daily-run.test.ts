@@ -181,7 +181,7 @@ test('two mails and a session pointer give project notes, a meeting, a fix, arch
   assert.equal(readNote(`daily/${day}.md`), `# ${day}\n\n${review}${health}\n${withoutWin}${ok}\n${review}${ok}`);
 });
 
-test('a note written before its archive move fails is printed, and a rerun adds its lines once, also after a tick', () => {
+test('a note written before its archive move fails is printed, and a rerun plans the file as a duplicate, so its lines are not filed again', () => {
   const { vault, at, apply, readNote } = scratch();
   writeFileSync(at('inbox/call.txt'), 'Call Sam.\n');
   const calls = {
@@ -200,7 +200,13 @@ test('a note written before its archive move fails is printed, and a rerun adds 
   assert.ok(existsSync(at('inbox/call.txt')));
   writeFileSync(at('projects/calls.md'), '# calls\n\n## Tasks\n\n- [x] Call Sam (source: file call.txt 2026-12-06) [completion:: 2026-12-07]\n');
   writeFileSync(at('research/fix-dial-error.md'), '# Error: no line\n\n- Dial 0 first (source: file call.txt 2026-12-06)\n- My own note\n');
-  assert.equal(apply(calls).status, 0);
+  // Its hash was stored before the move, so the same plan is refused and the file goes as a duplicate, unread.
+  const again = apply(calls);
+  assert.equal(again.status, 2);
+  assert.equal(again.stderr, 'sb daily: files[0].file holds the content of inbox/call.txt, filed before: plan it as a duplicate: call.txt\n');
+  const r2 = apply({ files: [{ file: 'call.txt', duplicate: true }] });
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.ok(!existsSync(at('inbox/call.txt')));
   assert.equal(readNote('projects/calls.md'), '# calls\n\n## Tasks\n\n- [x] Call Sam (source: file call.txt 2026-12-06) [completion:: 2026-12-07]\n');
   assert.equal(readNote('research/fix-dial-error.md'), '# Error: no line\n\n- Dial 0 first (source: file call.txt 2026-12-06)\n- My own note\n');
 });
@@ -844,7 +850,9 @@ test('a file whose content was filed before, or that another file of the run hol
   writeFileSync(at('inbox/export-2026-12-01.txt'), 'Call Sam.\r\nBook the room.  \r\n\r\n');
   assert.equal(apply({ files: [{ file: 'export-2026-12-01.txt', source: 'file export-2026-12-01.txt 2026-12-01' }] }).status, 0);
   const first = readFileSync(hashes, 'utf8');
-  assert.equal(first, `0873c09be91b342a9d3c83fc554ef5e6f7a90b87aba618ab79f9d027067d1bd7\tarchive/${day}/export-2026-12-01.txt\n`);
+  // A row for the file in inbox/ before its move, and one for the archived file after it.
+  assert.equal(first, '0873c09be91b342a9d3c83fc554ef5e6f7a90b87aba618ab79f9d027067d1bd7\tinbox/export-2026-12-01.txt\n' +
+    `0873c09be91b342a9d3c83fc554ef5e6f7a90b87aba618ab79f9d027067d1bd7\tarchive/${day}/export-2026-12-01.txt\n`);
   // A store the user saved with a BOM and without its last newline keeps its row, and the next row starts its own.
   writeFileSync(hashes, `\uFEFF${first.trimEnd()}`);
 
@@ -887,8 +895,10 @@ test('a file whose content was filed before, or that another file of the run hol
   assert.equal(readNote('projects/new.md'), '# new\n\n## Log\n\n- 2026-12-09 New (source: file b.md 2026-12-09)\n');
   assert.deepEqual(readdirSync(at('projects')), ['new.md']);
   const rows = readFileSync(hashes, 'utf8').split('\n');
-  assert.equal(rows[1], `18fdd549b2ed367ac0c74cbec1214644728515b30edbcb78e7d322757a7c8359\tarchive/${day}/b.md`);
-  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.slice(2), [
+    '18fdd549b2ed367ac0c74cbec1214644728515b30edbcb78e7d322757a7c8359\tinbox/b.md',
+    `18fdd549b2ed367ac0c74cbec1214644728515b30edbcb78e7d322757a7c8359\tarchive/${day}/b.md`, '',
+  ]);
   assert.ok(readNote(`daily/${day}.md`).includes([
     '### Duplicates', '',
     `- 2 inbox files held content filed before, archived unread: c ?source: file contract.pdf 2020-01-01?.md, same as archive/${day}/b.md; web-shop/export-2026-12-08.txt, same as archive/${day}/export-2026-12-01.txt.`, '',
@@ -931,7 +941,7 @@ test('a row whose archived file left the vault, as after a restore, counts no mo
   assert.equal(listed.stdout, '');
   const r = apply({ files: [{ file: 'again.txt', source: 'file again.txt 2026-12-09' }] });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(readFileSync(join(home, '.config/second-brain/filed-hashes.txt'), 'utf8').split('\n')[1], `2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tarchive/${day}/again.txt`);
+  assert.equal(readFileSync(join(home, '.config/second-brain/filed-hashes.txt'), 'utf8').split('\n')[3], `2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tarchive/${day}/again.txt`);
 });
 
 test('a long run of blanks or line breaks in an inbox file is hashed in linear time', () => {
@@ -972,8 +982,8 @@ test('a plan that files known content, files one content twice or names a duplic
   }
 });
 
-test('a duplicate stays in the inbox when the file it matches fails to move', () => {
-  const { home, at, apply } = scratch();
+test('a file whose move fails stays in the inbox with its duplicate, and its stored hash plans it as a duplicate rather than filing it twice', () => {
+  const { home, at, apply, daily, readNote } = scratch();
   const day = today();
   mkdirSync(at('inbox/w'));
   writeFileSync(at('inbox/w/a.txt'), 'Same');
@@ -986,7 +996,30 @@ test('a duplicate stays in the inbox when the file it matches fails to move', ()
   assert.match(r.stderr, /EACCES/);
   assert.doesNotMatch(r.stdout, /archived/);
   assert.deepEqual(readdirSync(at('inbox')).sort(), ['d.txt', 'w']);
-  assert.equal(existsSync(join(home, '.config/second-brain/filed-hashes.txt')), false);
+  assert.equal(readFileSync(join(home, '.config/second-brain/filed-hashes.txt'), 'utf8'), '2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tinbox/w/a.txt\n');
+  assert.equal(daily('duplicates').stdout, '["d.txt","inbox/w/a.txt"]\n["w/a.txt","inbox/w/a.txt"]\n');
+  // Archived as a duplicate of its own inbox row, the file gets its archived row, which the review names.
+  const again = apply({ files: [{ file: 'd.txt', duplicate: true }, { file: 'w/a.txt', duplicate: true }] });
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(readFileSync(join(home, '.config/second-brain/filed-hashes.txt'), 'utf8'), '2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tinbox/w/a.txt\n' +
+    `2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tarchive/${day}/w/a.txt\n`);
+  assert.ok(readNote(`daily/${day}.md`).includes(`- 2 inbox files held content filed before, archived unread: d.txt, same as archive/${day}/w/a.txt; w/a.txt, same as archive/${day}/w/a.txt.`));
+});
+
+test('a file put back at the inbox path it was filed from matches its archived copy, and is filed again once that left the vault', () => {
+  const { at, apply, daily } = scratch();
+  const day = today();
+  writeFileSync(at('inbox/old.txt'), 'Same');
+  assert.equal(apply({ files: [{ file: 'old.txt', source: 'file old.txt 2026-12-01' }] }).status, 0);
+  writeFileSync(at('inbox/old.txt'), 'Same');
+  assert.equal(daily('duplicates').stdout, `["old.txt","archive/${day}/old.txt"]\n`);
+  rmSync(at(`archive/${day}/old.txt`));
+  const listed = daily('duplicates');
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.equal(listed.stdout, '');
+  const r = apply({ files: [{ file: 'old.txt', source: 'file old.txt 2026-12-01' }] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(existsSync(at(`archive/${day}/old.txt`)));
 });
 
 // A plan that files one new inbox file into each named project note's Log.

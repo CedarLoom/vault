@@ -42,7 +42,7 @@ const run = async (plan: unknown) => {
   return out;
 };
 
-test('daily through gateway: each record line of a plan has a block id and its source, and the plan is one commit whose audit line holds every id and no file name', async () => {
+test('daily through gateway: each record line of a plan has a block id and its source, and the plan is one commit whose subject holds every id and no inbox file name', async () => {
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n');
   writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');
   writeFileSync(join(vault, 'inbox/web-shop/call-notes.txt'), 'Call Sam.\n');
@@ -69,12 +69,12 @@ test('daily through gateway: each record line of a plan has a block id and its s
   // The plan's notes in one commit, the review in a second.
   expect(git('log', '--format=%s').stdout.trim().split('\n')).toHaveLength(3);
   expect(git('show', '--name-only', '--format=', 'HEAD~1').stdout.trim().split('\n').sort()).toEqual(['daily/2026-12-14.md', 'projects/web-shop.md']);
-  const audit = readFileSync(join(home, 'audit.jsonl'), 'utf8');
-  const plan = audit.split('\n').filter(Boolean).map((line) => JSON.parse(line)).find((record) => record.op === 'plan');
-  expect([...plan.ids].sort()).toEqual([...found, meeting].sort());
-  // Neither the audit log nor a journal names a file or a note.
-  expect(audit).not.toMatch(/call-notes|secret-plans|web-shop|daily\//);
-  expect(readFileSync(join(home, 'filed-hashes.txt'), 'utf8')).toMatch(/^[0-9a-f]{64}\tarchive\/2026-12-14\/web-shop\/call-notes\.txt\n[0-9a-f]{64}\tarchive\/2026-12-14\/secret-plans\.eml\n$/);
+  const subject = git('log', '-1', '--format=%s', 'HEAD~1').stdout.trim();
+  expect(subject).not.toMatch(/call-notes|secret-plans/);
+  expect(/^test: plan (.+) in /.exec(subject)?.[1].split(' ').sort()).toEqual([...found, meeting].sort());
+  // Each filed file's hash with its inbox path before its archive move, and with its archived path after.
+  expect(readFileSync(join(home, 'filed-hashes.txt'), 'utf8')).toMatch(new RegExp('^([0-9a-f]{64})\tinbox/web-shop/call-notes\\.txt\n\\1\tarchive/2026-12-14/web-shop/call-notes\\.txt\n' +
+    '([0-9a-f]{64})\tinbox/secret-plans\\.eml\n\\2\tarchive/2026-12-14/secret-plans\\.eml\n$'));
 });
 
 // Every file of the vault but .git, with its bytes as text.
@@ -190,10 +190,6 @@ test('screen drops the line: a note the plan creates whose name breaks a rule is
   expect(readFileSync(join(vault, 'Home.md'), 'utf8')).toBe('# Home\n\n## Tasks by project\n');
   expect(readFileSync(join(vault, 'projects/web-shop.md'), 'utf8')).toMatch(/^# web-shop\n\n## Log\n\n- 2026-12-06 Shipped \(source: file a\.txt 2026-12-06\) \^l[0-9a-z]{6}\n$/);
   expect(existsSync(join(vault, 'inbox/a.txt'))).toBe(false);
-  const audit = readFileSync(join(home, 'audit.jsonl'), 'utf8');
-  expect(audit).toContain('"blocked":"Clients"');
-  expect(audit).toContain('"blocked":"Folder"');
-  expect(audit).not.toMatch(/acmecorp|clientx/i);
 });
 
 test('a plan line over 4000 characters is refused before any write; one of 4000 is taken', async () => {
@@ -288,7 +284,7 @@ test('daily run skips a file: a Skip: term in a line of a file skips it whole in
   const day = readFileSync(join(vault, 'daily/2026-12-14.md'), 'utf8');
   expect(day).not.toContain('deals');
   expect(day).not.toContain('a.msg');
-  const said = [out.join('\n'), day, readFileSync(join(home, 'audit.jsonl'), 'utf8')].join('\n');
+  const said = [out.join('\n'), day].join('\n');
   for (const text of ['acmecorp', 'Deal', 'salary', token]) expect(said).not.toContain(text);
 });
 

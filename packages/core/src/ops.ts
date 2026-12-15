@@ -111,9 +111,9 @@ function shape(kind: ListKind, date: string | undefined, text: string, source: s
 }
 
 // Writes the line under its kind's heading of the snapshot's note, or skips it when the note holds the twin of the line
-// as append writes it, which roles mode rewrites (people.ts). A skip writes nothing: no lock, audit line, commit or
-// event. A line the screen or the roles-mode rewrite refuses goes to append before its shape is checked, whose errors
-// can quote the text: append's refusal names the rule, never the text, by an audit line and an event.
+// as append writes it, which roles mode rewrites (people.ts). A skip writes nothing: no lock, commit or event. A line
+// the screen or the roles-mode rewrite refuses goes to append before its shape is checked, whose errors can quote the
+// text: append's refusal names the rule, never the text, by an event.
 // The raw folder, `inbox` or `archive`, a note lies in by the real folders, as the gateway writes through them, in any
 // case: a symbolic link into inbox/ is inbox/. Undefined for any other note.
 function rawFolder(root: string, note: string) {
@@ -566,7 +566,7 @@ const withoutId = (text: string) => text.replace(/ \^[0-9a-z]{7}$/, '');
 
 // `decision supersede <id>` without `--yes`: the preview of the supersede of the decision line `^<id>` by a new
 // decision of `input` (supersedeOf). It runs the supersede's checks as a dry run, the people policy, the screen and the
-// new line's shape included; a refusal throws RuleError without an audit line. It writes nothing.
+// new line's shape included; a refusal throws RuleError without an event. It writes nothing.
 export async function previewSupersede(
   home: string, vault: string, id: string, input: DecisionInput, options: Options,
 ): Promise<SupersedePreview> {
@@ -587,7 +587,7 @@ export async function previewSupersede(
 
 // `decision supersede <id> --yes`: supersedes the decision line `^<id>` by a new decision of `input` as the vault is
 // when it runs, through supersede. Throws ShapeError when the line cannot be superseded (supersedeOf) or the new line
-// breaks its shape. A people policy refusal goes to the supersede, which records it by an audit line and an event.
+// breaks its shape. A people policy refusal goes to the supersede, which reports it by an event.
 // Under the lock, after the screen, the checks of supersedeOf run again over the whole vault, so a note that came to
 // hold the id while the supersede waited refuses it, and a supersede other than the one computed before the lock
 // throws ConflictError; either writes nothing. The rest is supersede's.

@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
+import { writeNotes } from '../src/gateway.ts';
 import { type Addition, append, read, RuleError, type VaultEvent } from '../src/index.ts';
 
 // A scratch config folder and vault per test: never the real ones.
@@ -73,13 +74,20 @@ test.each([
   expect(note()).toBe(plain);
 });
 
-test('the refusal audit line and rule.blocked event hold no text', async () => {
+// R7: a refusal and a screen drop are reported by their rule.blocked event alone, which holds no text.
+test('blocked writes nothing: a refused append and a screen drop each emit one rule.blocked and leave the config folder as it was', async () => {
+  const before = readdirSync(home);
   const events: VaultEvent[] = [];
-  await refused([line('Salary band')], (event) => events.push(event));
-  const lines = readFileSync(join(home, 'audit.jsonl'), 'utf8').split('\n');
-  expect(lines).toHaveLength(2);
-  const entry = JSON.parse(lines[0]);
-  expect(entry).toEqual({ at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/), client: 'cli', op: 'append', blocked: 'Pay' });
-  expect(events).toEqual([{ type: 'rule.blocked', rule: 'Pay', client: 'cli', at: entry.at }]);
-  expect(existsSync(join(home, 'vault.lock'))).toBe(false);
+  const error = await refused([line('Posted in #payroll')], (event) => events.push(event));
+  expect(error.rule).toBe('Payroll channel');
+  expect(events).toEqual([{ type: 'rule.blocked', rule: 'Payroll channel', client: 'cli', at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) }]);
+  expect(readdirSync(home)).toEqual(before);
+  events.length = 0;
+  const result = await writeNotes(home, vault, 'plan', [{ note: path, kind: 'append', additions: [line('Salary band')] }], {
+    client: 'cli', drop: true, onEvent: (event) => events.push(event),
+  });
+  expect(result.skipped).toEqual(['a line for projects/billing.md was left out by the rule "Pay"']);
+  expect(events).toEqual([{ type: 'rule.blocked', rule: 'Pay', client: 'cli', at: expect.any(String) }]);
+  expect(readdirSync(home)).toEqual(before);
+  expect(note()).toBe(plain);
 });

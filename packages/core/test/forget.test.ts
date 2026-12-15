@@ -4,7 +4,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { forgetPerson, type ForgetInput, previewForget } from '../src/forget.ts';
-import { append, ConflictError, read, RuleError, type VaultEvent } from '../src/gateway.ts';
+import { ConflictError, RuleError, type VaultEvent } from '../src/gateway.ts';
 import { ShapeError } from '../src/ops.ts';
 
 // A scratch config folder and vault per test, with the crm pack on, and a git identity of their own.
@@ -58,7 +58,6 @@ function tree() {
   }
   return out;
 }
-const audit = () => readFileSync(join(home, 'audit.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
 
 // The project note of the main case: a row naming only Sam with a child row, a row naming Sam and Riya, a heading
 // naming Sam with a row under it, a first-name-only row, a row of others, and a `people:` list.
@@ -183,7 +182,7 @@ test('forget kept: rules.md, inbox/ and archive/ files, other files and front ma
   expect(Object.keys(after).filter((path) => !(path in before))).toEqual([`daily/${date}.md`]);
 });
 
-test('forget audit: one commit without a name or path deletes the note from the index, a staged path stays staged, and the audit line holds counts', async () => {
+test('forget commit: one commit without a name or path deletes the note from the index, a staged path stays staged, and its subject holds counts', async () => {
   put('projects/shop.md', shop);
   git('init', '-q', '-b', 'main');
   git('add', '.');
@@ -196,9 +195,6 @@ test('forget audit: one commit without a name or path deletes the note from the 
   expect(git('show', '--name-status', '--format=', 'HEAD').trim().split('\n').sort())
     .toEqual(['A\tdaily/2026-12-15.md', 'D\tpeople/Sam Lee.md', 'M\tprojects/shop.md']);
   expect(git('status', '--porcelain').trim()).toBe('A  projects/staged.md');
-  const [line] = audit();
-  expect(line).toEqual({ at: expect.any(String), client: 'test', op: 'forget', ids: [result.daily.id], notes: 2, mentions: 4, commit: git('rev-parse', 'HEAD').trim() });
-  expect(readFileSync(join(home, 'audit.jsonl'), 'utf8')).not.toMatch(/sam|riya|people|shop/i);
 });
 
 test('forget commits only its result: the person\'s uncommitted text and an untracked person note never enter history', async () => {
@@ -215,7 +211,6 @@ test('forget commits only its result: the person\'s uncommitted text and an untr
   const blobs = git('rev-list', '--all', '--objects').trim().split('\n').map((line) => line.split(' ')[0]);
   const texts = blobs.map((sha) => spawnSync('git', ['-C', vault, 'cat-file', '-p', sha], { encoding: 'utf8' }).stdout);
   expect(texts.some((text) => text.includes('secret plan') || text.includes('# Sam Lee'))).toBe(false);
-  expect(audit()[0]).toMatchObject({ op: 'forget', commit: git('rev-parse', 'HEAD').trim() });
 });
 
 test('forget refused: a label note, a path outside people/, a linked person note, a note that is not UTF-8', async () => {
@@ -247,7 +242,7 @@ test('forget consent: forget runs without the crm pack or its consent, and in ro
   expect(at('projects/team.md')).toBe('# Team\n\n');
 });
 
-test('forget audit: an edit the rules screen refuses writes nothing but a blocked audit line', async () => {
+test('forget screen: an edit the rules screen refuses writes nothing', async () => {
   put('projects/shop.md', shop);
   put('rules.md', '# Rules\n\n## Your rules\n\n### Pay\nSkip line: salary\n');
   const salary = input({ edits: [{ ...edits[0], text: metRiya.replace('Met', 'Met about salary with') }] });
@@ -256,25 +251,19 @@ test('forget audit: an edit the rules screen refuses writes nothing but a blocke
   expect(tree()).toEqual(before);
 });
 
-test('forget audit: a delete that fails after the edits landed commits those with their counts, and a pending journal is completed', async () => {
+test('forget commit: a delete that fails after the edits landed commits those with their counts', async () => {
   put('projects/shop.md', shop);
+  git('init', '-q', '-b', 'main');
+  git('add', 'projects/shop.md');
+  git('commit', '-q', '-m', 'start');
   chmodSync(join(vault, 'people'), 0o555);
   await expect(forgetPerson(home, vault, input(), options)).rejects.toThrow(/^the forget: 2 of its notes were written but 1 of its notes stayed as they were: EACCES$/);
   chmodSync(join(vault, 'people'), 0o755);
   expect(existsSync(join(vault, person))).toBe(true);
   expect(at('projects/shop.md')).not.toContain('Sam Lee shipped');
-  const [line] = audit();
-  expect(line).toMatchObject({ op: 'forget', notes: 1, mentions: 4, commit: null, uncommitted: 'no-repository' });
-
-  // A crash after the note writes leaves the journal; the next write completes it from the landed notes.
-  const id = line.ids[0];
-  writeFileSync(join(home, 'audit.pending'), `${JSON.stringify({ pending: {
-    at: '2026-12-15T09:00:00.000Z', client: 'test', op: 'forget', ids: [id], notes: 2, mentions: 4, head: null, uncommitted: 'no-repository',
-    written: [{ hash: '0'.repeat(64), ids: [], notes: 1, mentions: 4 }, { hash: '1'.repeat(64), ids: [id], notes: 0, mentions: 0 }],
-  } })}\n`);
-  await append(home, read(vault, 'projects/shop.md'), [{ kind: 'log', text: '- 2026-12-15 Later (source: chat)' }], options);
-  expect(audit()[1]).toEqual({ at: '2026-12-15T09:00:00.000Z', client: 'test', op: 'forget', ids: [id], notes: 0, mentions: 0, commit: null, uncommitted: 'no-repository' });
-  expect(existsSync(join(home, 'audit.pending'))).toBe(false);
+  const id = /\^(l[0-9a-z]{6})$/m.exec(at('daily/2026-12-15.md'))![1];
+  expect(git('log', '-1', '--format=%s').trim()).toBe(`test: forget a person in 1 notes, 4 mentions, ${id}`);
+  expect(git('show', '--name-status', '--format=', 'HEAD').trim().split('\n').sort()).toEqual(['A\tdaily/2026-12-15.md', 'M\tprojects/shop.md']);
 });
 
 test('forget reads its plan again under the vault lock: a note that names the person while the forget waits refuses it', async () => {

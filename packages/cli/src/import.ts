@@ -10,7 +10,7 @@
 //   others cannot both read.
 // - no-review-nudge: `reminders.review` false in config.json, after a copy of it to config.json.m5.bak.
 // A second run imports nothing. With --dry-run it prints what it would write and writes nothing; it checks the lines
-// and the notes, not write access such as the vault lock, the audit log or a read-only note. Exit 1 when an item was
+// and the notes, not write access such as the vault lock or a read-only note. Exit 1 when an item was
 // not imported, 0 when each is imported or in the vault, 2 on an error. An error that is not the item's own, such as a
 // held lock, a broken note or a line written without its commit, ends the run: the items before it stay as reported.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -23,7 +23,7 @@ import {
 import { configHome, configuredVault, updateConfig } from './config.ts';
 
 const usage = 'usage: sb import track-record [--home <dir>] [--dry-run]';
-// The writer the commits, audit lines and events name, so the import's commits can be found and reverted.
+// The writer the commits and events name, so the import's commits can be found and reverted.
 const client = 'track-record-import';
 
 // An entry of a month file: `### YYYY-MM-DD Title`, then one `Key: value` line per field. `at` is its file and line;

@@ -108,7 +108,7 @@ test('a duplicate of an open line of the same normalized text is skipped, and th
     .toEqual({ note: path, skipped: 'duplicate', line: 9, text: '- [ ] Pricing review [owe:: [[Riya Patel]]] (source: chat)' });
   expect(note()).toBe(text);
   expect(events).toEqual([]);
-  expect(() => readFileSync(join(home, 'audit.jsonl'))).toThrow();
+  expect(readdirSync(home)).toEqual([]);
 });
 
 test('a duplicate check passes over a closed twin, another kind\'s twin and another source', async () => {
@@ -142,7 +142,7 @@ test('an add refuses a line of a rule by the rule only, also with an open twin o
   expect(twin).toBeInstanceOf(RuleError);
   expect((twin as RuleError).message).toBe('refused by the rule "Health" in rules.md');
   expect(events.map(({ type }) => type)).toEqual(['rule.blocked']);
-  expect(JSON.parse(readFileSync(join(home, 'audit.jsonl'), 'utf8'))).toMatchObject({ blocked: 'Health' });
+  expect(readdirSync(home)).toEqual([]);
   for (const add of [
     () => addTask(home, read(vault, path), { text: 'Book diagnosis call ', source: 'chat' }, { client: 'test' }),
     () => addLog(home, read(vault, path), { date: '2026-12-10', text: 'Booked [diagnosis:: x]', source: 'chat' }, { client: 'test' }),
@@ -313,8 +313,6 @@ const tasks = '# Billing\n\n## Tasks\n\n- [ ] Send billing draft [due:: 2026-12-
   '- [/] Call the bank (source: mail 2026-12-05 "Bank") ^t000002\n- [x] Old task [completion:: 2026-12-01] (source: chat) ^t000003\n' +
   '- [ ] My own task ^t000004\n\n## Log\n';
 const ticked1 = '- [x] Send billing draft [due:: 2026-12-09] [completion:: 2026-12-14] (source: chat) ^t000001';
-const audit = () => readFileSync(join(home, 'audit.jsonl'), 'utf8');
-
 test('tick: the preview shows the line and writes nothing; the tick adds completion before the source and x, one event', async () => {
   writeFileSync(join(vault, path), tasks);
   const preview = previewTick(home, vault, 't000001', '2026-12-14');
@@ -336,7 +334,7 @@ test('tick: the preview shows the line and writes nothing; the tick adds complet
   expect(events).toEqual([
     { type: 'item.state_changed', id: 't000001', from: 'open', to: 'done', note: path, client: 'test', at: events[0].at },
   ]);
-  expect(JSON.parse(audit())).toEqual({ at: events[0].at, client: 'test', op: 'tick', ids: ['t000001'], commit: null, uncommitted: 'no-repository' });
+  expect(readdirSync(home)).toEqual([]);
 
   // A doing task is ticked from doing.
   const doing = previewTick(home, vault, '^t000002'.slice(1), '2026-12-13');
@@ -362,7 +360,7 @@ test('tick preview refuses a done task, the user\'s line, an unknown or repeated
   expect(readdirSync(home)).toEqual([]);
 });
 
-test('tick refusals: a people note without crm consent and a line that breaks a rule, with an audit line each', async () => {
+test('tick refusals: a people note without crm consent and a line that breaks a rule, with a rule.blocked event each', async () => {
   mkdirSync(join(vault, 'people'));
   writeFileSync(join(vault, 'people/team.md'), '## Tasks\n\n- [ ] Plan the offsite (source: chat) ^t000007\n');
   writeFileSync(join(vault, path), '## Tasks\n\n- [ ] Pay the salary (source: chat) ^t000008\n');
@@ -376,10 +374,6 @@ test('tick refusals: a people note without crm consent and a line that breaks a 
   expect(readFileSync(join(vault, 'people/team.md'), 'utf8')).toBe('## Tasks\n\n- [ ] Plan the offsite (source: chat) ^t000007\n');
   expect(note()).toBe('## Tasks\n\n- [ ] Pay the salary (source: chat) ^t000008\n');
   expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['people: no crm consent', 'Pay']);
-  expect(audit().trim().split('\n').map((line) => ({ ...JSON.parse(line), at: 'at' }))).toEqual([
-    { at: 'at', client: 'test', op: 'tick', blocked: 'people: no crm consent' },
-    { at: 'at', client: 'test', op: 'tick', blocked: 'Pay' },
-  ]);
 });
 
 test('tick refuses a ticked line that breaks the task schema, after the screen', async () => {
@@ -450,8 +444,7 @@ test('supersede: the preview shows both lines and writes nothing; the old line\'
   expect(d).toMatch(/^d[0-9a-z]{6}$/);
   expect(result).toEqual({ note: path, id: d, line: 9, text: `${nextLine} ^${d}`, supersedes: { id: 'd000001', line: 5, text: kept1 } });
   expect(note()).toBe(superseded(d));
-  const entry = JSON.parse(audit());
-  expect(entry).toEqual({ at: entry.at, client: 'test', op: 'supersede', ids: ['d000001', d], commit: null, uncommitted: 'no-repository' });
+  expect(readdirSync(home)).toEqual([]);
 });
 
 test('superseded event: the batch emits exactly one decision.superseded and no item.added', async () => {
@@ -489,13 +482,13 @@ test('supersede takes a decision without a date, which has no date to keep the n
   expect(note()).toBe(`## Decisions\n\n- Keep the old checkout [status:: superseded] (source: chat) ^d000001\n${nextLine} ^${id(result.text)}\n`);
 });
 
-test('supersede refusals: a people note without crm consent at preview writes no audit line; at apply each refusal gets one', async () => {
+test('supersede refusals: a people note without crm consent at preview writes nothing; at apply each refusal emits an event', async () => {
   mkdirSync(join(vault, 'people'));
   const team = '## Decisions\n\n- 2026-12-01 Weekly sync [status:: accepted] (source: chat) ^d000010\n';
   writeFileSync(join(vault, 'people/team.md'), team);
   await expect(previewSupersede(home, vault, 'd000010', next, { client: 'test' })).rejects.toThrow(RuleError);
   expect(readdirSync(home)).toEqual([]);
-  // With consent the preview passes; consent revoked before the apply refuses it with an audit line.
+  // With consent the preview passes; consent revoked before the apply refuses it with an event.
   writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, templates: ['crm'], consent: { crm: '2026-12-01' } }));
   await previewSupersede(home, vault, 'd000010', next, { client: 'test' });
   writeFileSync(join(vault, path), decisions);
@@ -510,10 +503,6 @@ test('supersede refusals: a people note without crm consent at preview writes no
   expect(readFileSync(join(vault, 'people/team.md'), 'utf8')).toBe(team);
   expect(note()).toBe(decisions);
   expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['people: no crm consent', 'Pay']);
-  expect(audit().trim().split('\n').map((line) => ({ ...JSON.parse(line), at: 'at' }))).toEqual([
-    { at: 'at', client: 'test', op: 'supersede', blocked: 'people: no crm consent' },
-    { at: 'at', client: 'test', op: 'supersede', blocked: 'Pay' },
-  ]);
 });
 
 test('supersede in a people note with consent adds its consent key, and the line numbers count it', async () => {
@@ -540,7 +529,7 @@ test('supersede in roles mode: the preview shows the line as written; a person w
   const input = { ...next, text: 'Ask Riya Patel to approve the checkout' };
   const preview = await previewSupersede(home, vault, 'd000001', input, { client: 'test' });
   expect(preview.new.text).toBe(nextLine.replace('Move to the new checkout', 'Ask management to approve the checkout'));
-  // A person of the new text without a group label: the refusal gets its audit line and event.
+  // A person of the new text without a group label: the refusal gets its event.
   await previewSupersede(home, vault, 'd000001', { ...input, text: 'Ask Riya Patel and Sam Lee' }, { client: 'test' });
   writeFileSync(join(vault, 'people/Sam Lee.md'), '# Sam Lee\n');
   const events: VaultEvent[] = [];
@@ -548,7 +537,6 @@ test('supersede in roles mode: the preview shows the line as written; a person w
     { client: 'test', onEvent: (event) => events.push(event) })).rejects.toMatchObject({ rule: 'people: no group label' });
   expect(note()).toBe(decisions);
   expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['people: no group label']);
-  expect(JSON.parse(audit())).toEqual({ at: expect.any(String), client: 'test', op: 'supersede', blocked: 'people: no group label' });
 });
 
 test('supersede puts the new line under the first ## Decisions and gives each line its number after the write', async () => {

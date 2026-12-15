@@ -134,7 +134,6 @@ test('derived add outside career/ and views/: exits 2 and writes nothing', () =>
     '', 'sb derived add: a derived note goes into career/ or views/: projects/brag.md\n', 2,
   ]);
   expect(existsSync(join(dir, 'vault', 'projects', 'brag.md'))).toBe(false);
-  expect(existsSync(join(dir, 'config', 'audit.jsonl'))).toBe(false);
 });
 
 test('get by id: prints the line record of a block id, with or without its caret', () => {

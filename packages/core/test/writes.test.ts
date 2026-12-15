@@ -1,11 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { moveFile, writeNotes } from '../src/gateway.ts';
-import { append, read } from '../src/index.ts';
 
 // A scratch config folder and vault per test, and a git identity and config of their own: never the real ones.
 let dir: string;
@@ -34,7 +32,6 @@ afterEach(() => {
 });
 
 const at = (path: string) => join(vault, path);
-const audit = () => readFileSync(join(home, 'audit.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
 const git = (...args: string[]) => spawnSync('git', ['-C', vault, ...args], { encoding: 'utf8' });
 // Every file of the vault with its bytes, .git aside.
 function tree() {
@@ -61,12 +58,11 @@ test('view heading refused: a view writes only its fixed headings of a daily or 
   ];
   for (const [write, message] of refused) await expect(writeNotes(home, vault, 'view', [write], options), write.view).rejects.toThrow(message);
   expect(tree()).toEqual(before);
-  expect(existsSync(join(home, 'audit.jsonl'))).toBe(false);
+  expect(readdirSync(home)).toEqual([]);
 
   await writeNotes(home, vault, 'view', [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: [[billing]])'] }], options);
   await writeNotes(home, vault, 'view', [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: [[billing]])'] }], options);
   expect(readFileSync(at('daily/2026-12-14.md'), 'utf8')).toBe('# 2026-12-14\n\n## Weekly status\n\n- Shipped (source: [[billing]])\n');
-  expect(audit().map(({ op, commit, uncommitted }) => [op, commit, uncommitted])).toEqual([['view', null, 'no-repository']]);
 });
 
 // rules.md as a new vault has it, with one rule of the user.
@@ -85,7 +81,6 @@ test('employer rules view: lines land under ## Employer rules or its subsection,
   expect(readFileSync(at('rules.md'), 'utf8')).toBe('\uFEFF# Rules\n\nIntro.\n\n## Employer rules\n\nNoted.\n\n### May store\n\n' +
     '- Notes may stay on the laptop. (source: IT policy, 3, read 2026-12-08)\n- Notes may stay on the laptop.\n\n' +
     '### Sources\n\n- IT policy: it.pdf, read 2026-12-08  \n\n## Your rules\n\n### Pay\nSkip line: salary\n');
-  expect(audit().map(({ op }) => op)).toEqual(['view', 'view', 'view', 'view']);
 
   await expect(employer(['- Salary data stays in HR.'], 'May not store')).rejects.toThrow('refused by the rule "Pay" in rules.md');
   // Without ## Employer rules, the section goes just above ## Your rules, or at the note's end without either.
@@ -135,7 +130,7 @@ test('employer rules view refused: a rule line, a heading or block id, another n
     await expect(writeNotes(home, vault, 'view', [write], options), JSON.stringify(write)).rejects.toThrow(message);
     expect(tree()).toEqual(before);
   }
-  expect(existsSync(join(home, 'audit.jsonl'))).toBe(false);
+  expect(readdirSync(home)).toEqual([]);
 });
 
 test('move outside archive refused: a move takes an inbox file to archive/<date>/ only, never over a file, and back', async () => {
@@ -162,8 +157,7 @@ test('move outside archive refused: a move takes an inbox file to archive/<date>
   expect(readFileSync(at('archive/2026-12-14/a.txt'), 'utf8')).toBe('older');
   expect(await moveFile(home, vault, { from: 'archive/2026-12-14/web-1/b.txt', back: 'inbox/web/b.txt' }, options)).toBe('inbox/web/b.txt');
   expect(readdirSync(at('inbox/web'))).toEqual(['b.txt']);
-  const hash = createHash('sha256').update('inbox/a.txt\0archive/2026-12-14/a-1.txt').digest('hex');
-  expect(audit()[0]).toEqual({ at: expect.any(String), client: 'test', op: 'move', moved: hash, commit: null, uncommitted: 'raw' });
+  expect(readdirSync(home)).toEqual([]);
 
   // An archive folder that leads out of the vault takes no file.
   rmSync(at('archive'), { recursive: true });
@@ -202,10 +196,9 @@ test('home entry: Home.md gains only the project\'s heading and embed, in name o
   // A name no link can carry stays out, and the batch says why.
   const r = await writeNotes(home, vault, 'plan', [{ note: 'Home.md', kind: 'home', project: 'a#b' }], options);
   expect(r.skipped).toEqual([expect.stringMatching(/^no Tasks embed of projects\/a#b\.md in Home\.md: a#b holds a character/)]);
-  expect(audit()).toHaveLength(1);
 });
 
-test('a plan of several notes is one commit with every block id in its audit line, and record lines are not added twice', async () => {
+test('a plan of several notes is one commit with every block id in its subject, and record lines are not added twice', async () => {
   writeFileSync(at('projects/billing.md'), '# billing\n\n## Tasks\n\n- [ ] Old (source: chat)\n');
   writeFileSync(at('.gitignore'), '');
   expect(git('init', '-q').status).toBe(0);
@@ -223,79 +216,10 @@ test('a plan of several notes is one commit with every block id in its audit lin
   expect(readFileSync(at('daily/2026-12-14.md'), 'utf8')).toBe(`# 2026-12-14\n\n## Meetings\n\n### 09:30 Sync ^${ids[1]}\n\n- Sam asked (source: mail)\n`);
   expect(git('log', '--format=%s').stdout.trim().split('\n')).toEqual([`test: plan ${ids.join(' ')} in projects/billing.md, daily/2026-12-14.md, projects/web.md`, 'start']);
   expect(git('show', '--name-only', '--format=', 'HEAD').stdout.trim().split('\n').sort()).toEqual(['daily/2026-12-14.md', 'projects/billing.md', 'projects/web.md']);
-  expect(audit().map(({ op, ids: logged }) => [op, logged])).toEqual([['plan', ids]]);
   expect(git('status', '--porcelain').stdout).toBe('');
   // Again: every line is held, so nothing is written.
   expect((await writeNotes(home, vault, 'plan', writes, options)).added).toEqual([]);
-  expect(audit()).toHaveLength(1);
-});
-
-test('plan journal: a pending plan or move whose write landed completes on the next write', async () => {
-  writeFileSync(at('projects/billing.md'), '# billing\n\n## Log\n\n- 2026-12-14 Done (source: chat) ^l1a2b3c\n');
-  writeFileSync(at('archive/moved.txt'), 'm');
-  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
-  const pending = [
-    { at: '2026-12-14T10:00:00.000Z', client: 'test', op: 'plan', ids: ['l1a2b3c'], head: null, uncommitted: 'no-repository', written: [{ hash: sha('x'), ids: ['l1a2b3c'] }] },
-    { at: '2026-12-14T10:00:01.000Z', client: 'test', op: 'move', moved: sha('a\0b'), head: null, uncommitted: 'raw', written: sha('archive/moved.txt\0') },
-  ];
-  for (const record of pending) {
-    writeFileSync(join(home, 'audit.pending'), `${JSON.stringify({ pending: record })}\n`);
-    await append(home, read(vault, 'projects/billing.md'), [{ kind: 'log', text: '- 2026-12-14 More (source: chat)' }], options);
-    expect(existsSync(join(home, 'audit.pending'))).toBe(false);
-  }
-  expect(audit().map(({ op, commit, uncommitted }) => [op, commit, uncommitted])).toEqual([
-    ['plan', null, 'no-repository'], ['append', null, 'no-repository'], ['move', null, 'raw'], ['append', null, 'no-repository'],
-  ]);
-  // A pending move whose target no file holds is unknown: the next write is refused and the journal stays.
-  writeFileSync(join(home, 'audit.pending'), `${JSON.stringify({ pending: { ...pending[1], at: '2026-12-14T10:00:02.000Z', written: sha('archive/gone.txt\0') } })}\n`);
-  await expect(append(home, read(vault, 'projects/billing.md'), [{ kind: 'log', text: '- 2026-12-14 Again (source: chat)' }], options))
-    .rejects.toThrow(/note write is unknown/);
-  expect(existsSync(join(home, 'audit.pending'))).toBe(true);
-});
-
-const sha = (text: string) => createHash('sha256').update(text).digest('hex');
-// The journal a move leaves when it stops after its file landed and before its audit line.
-const movePending = (from: string, to: string, at = '2026-12-12T09:00:00.000Z') => JSON.stringify({
-  pending: { at, client: 'cli', op: 'move', moved: sha(`${from}\0${to}`), head: null, uncommitted: 'raw', written: sha(`${to}\0`) },
-});
-const moveRecord = (from: string, to: string) => ({ at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'move', moved: sha(`${from}\0${to}`), commit: null, uncommitted: 'raw' });
-
-test('move recovery: a finished copy at the target ends the move; a copy that differs keeps both files and the journal', async () => {
-  mkdirSync(at('archive/2026-12-14'));
-  // A copy, not a link: two files with one content.
-  writeFileSync(at('inbox/a.txt'), 'a');
-  writeFileSync(at('archive/2026-12-14/a.txt'), 'a');
-  writeFileSync(join(home, 'audit.pending'), movePending('inbox/a.txt', 'archive/2026-12-14/a.txt'));
-  writeFileSync(at('inbox/b.txt'), 'b');
-  await moveFile(home, vault, { from: 'inbox/b.txt', date: '2026-12-15' }, options);
-  expect(existsSync(at('inbox/a.txt'))).toBe(false);
-  expect(readFileSync(at('archive/2026-12-14/a.txt'), 'utf8')).toBe('a');
-  expect(audit()[0]).toEqual(moveRecord('inbox/a.txt', 'archive/2026-12-14/a.txt'));
-
-  writeFileSync(at('inbox/c.txt'), 'c');
-  writeFileSync(at('archive/2026-12-14/c.txt'), 'c, cut');
-  const kept = movePending('inbox/c.txt', 'archive/2026-12-14/c.txt', '2026-12-12T09:00:01.000Z');
-  writeFileSync(join(home, 'audit.pending'), kept);
-  await expect(moveFile(home, vault, { from: 'archive/2026-12-15/b.txt', back: 'inbox/b.txt' }, options))
-    .rejects.toThrow('the copy at archive/2026-12-14/c.txt differs from its source inbox/c.txt: keep the right one');
-  expect(readFileSync(join(home, 'audit.pending'), 'utf8')).toBe(kept);
-  expect([readFileSync(at('inbox/c.txt'), 'utf8'), readFileSync(at('archive/2026-12-14/c.txt'), 'utf8')]).toEqual(['c', 'c, cut']);
-});
-
-test('move recovery passes over a folder it cannot read when it finds the target elsewhere', { skip: process.getuid?.() === 0 }, async () => {
-  mkdirSync(at('inbox/skipped'));
-  mkdirSync(at('archive/2026-12-14'));
-  writeFileSync(at('archive/2026-12-14/a.txt'), 'a');
-  writeFileSync(join(home, 'audit.pending'), movePending('inbox/a.txt', 'archive/2026-12-14/a.txt'));
-  writeFileSync(at('inbox/b.txt'), 'b');
-  chmodSync(at('inbox/skipped'), 0o000);
-  try {
-    expect(await moveFile(home, vault, { from: 'inbox/b.txt', date: '2026-12-15' }, options)).toBe('archive/2026-12-15/b.txt');
-  } finally {
-    chmodSync(at('inbox/skipped'), 0o755);
-  }
-  expect(existsSync(join(home, 'audit.pending'))).toBe(false);
-  expect(audit()[0]).toEqual(moveRecord('inbox/a.txt', 'archive/2026-12-14/a.txt'));
+  expect(git('log', '--format=%s').stdout.trim().split('\n')).toHaveLength(2);
 });
 
 // A GitHub token built from parts, so no scanner takes it for a real one.
@@ -323,7 +247,7 @@ test('screen drops the line: a line or meeting that breaks a rule stays out, the
   const dry = await writeNotes(home, vault, 'plan', writes, { ...options, dryRun: true, drop: true });
   expect(dry.added.map(({ note }) => note)).toEqual(['projects/billing.md', 'daily/2026-12-14.md']);
   expect(tree()).toEqual(before);
-  expect(existsSync(join(home, 'audit.jsonl'))).toBe(false);
+  expect(readdirSync(home)).toEqual(['config.json']);
   const r = await writeNotes(home, vault, 'plan', writes, { ...options, drop: true, onEvent: (event) => events.push(event) });
   const ids = r.added.map(({ id }) => id);
   expect(readFileSync(at('projects/billing.md'), 'utf8')).toBe(`# billing\n\n## Tasks\n\n- [ ] Send it (source: mail) ^${ids[0]}\n`);
@@ -340,11 +264,10 @@ test('screen drops the line: a line or meeting that breaks a rule stays out, the
     'a line for people/Sam.md was left out by the rule "Clients"',
   ]);
   expect(dry.skipped).toEqual(r.skipped);
-  const lines = audit();
-  expect(lines.map(({ op, blocked }) => [op, blocked])).toEqual([['plan', 'Clients'], ['plan', 'secret: GitHub token'], ['plan', undefined]]);
+  expect(readdirSync(home)).toEqual(['config.json']);
   expect(events.filter((event) => (event as { type: string }).type === 'rule.blocked').map((event) => (event as { rule: string }).rule))
     .toEqual(['Clients', 'secret: GitHub token']);
-  const said = JSON.stringify([lines, r.skipped, events]);
+  const said = JSON.stringify([r.skipped, events]);
   for (const text of ['Call acmecorp', token, 'acmecorp sync', 'Ask acmecorp', 'Shipped acmecorp', 'Sam at acmecorp']) expect(said).not.toContain(text);
 });
 
@@ -379,7 +302,7 @@ test('screen drops every line: a batch whose every line breaks a rule writes not
   ] });
   expect(tree()).toEqual(before);
   expect(git('log', '--format=%s').stdout.trim()).toBe('start');
-  expect(audit().map(({ blocked }) => blocked)).toEqual(['Clients', 'secret: GitHub token']);
+  expect(readdirSync(home)).toEqual([]);
 });
 
 test('screen drops a new note: a note the batch creates whose first line breaks a rule is not created, and the others are written', async () => {
