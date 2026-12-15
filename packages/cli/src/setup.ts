@@ -1,7 +1,10 @@
 // The setup commands of `sb`: the config folder ($SECOND_BRAIN_HOME) names exactly one vault.
-//   sb init --vault <path> [--git]       writes the config once, then creates the vault and, where it has
+//   sb init --vault <path> [--git] [--profile personal|shared|team]
+//                                        writes the config once, then creates the vault and, where it has
 //                                        none, its git repository with a first commit of its notes; --git starts one
-//                                        also inside another repository
+//                                        also inside another repository; --profile sets the profile of a new config,
+//                                        personal when left out, or changes it in a config that names the same vault,
+//                                        whose stored profile a rerun without --profile keeps
 //   sb ensure                            creates what is missing of the configured vault and prints its path
 //   sb templates --dir <folder> [add <id>]   lists the template packs of the plugin's templates folder, or switches
 //                                        one on
@@ -9,10 +12,11 @@
 // Each prints its result. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import {
   checkVaultPath, ensureVault, gitStatus, notePaths, packs, privacyWarning, read, type Snapshot, startRepository,
 } from '@second-brain/core';
-import type { Config } from '@second-brain/schema';
+import { type Config, Profile } from '@second-brain/schema';
 import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
 
 type Command = (args: string[]) => Promise<number>;
@@ -64,21 +68,37 @@ async function repository(vault: string, nested: boolean) {
   return `git: started the repository at ${sha}${skipped.length > 0 ? `, without the notes it could not read: ${skipped.join(', ')}` : ''}`;
 }
 
-const init = command('init', 'usage: sb init --vault <path> [--git]', async (args) => {
-  const [flag, raw, ...rest] = args;
-  const nested = rest.length === 1;
-  if (flag !== '--vault' || raw === undefined || rest.length > 1 || (nested && rest[0] !== '--git')) return undefined;
-  const vault = checkVaultPath(raw);
+const init = command('init', 'usage: sb init --vault <path> [--git] [--profile personal|shared|team]', async (args) => {
+  let values;
+  try {
+    let tokens;
+    ({ values, tokens } = parseArgs({ args, tokens: true, options: { vault: { type: 'string' }, git: { type: 'boolean' }, profile: { type: 'string' } } }));
+    // parseArgs keeps the last value of an option given twice: refuse it, so no value is lost.
+    const names = tokens.flatMap((token) => (token.kind === 'option' ? [token.name] : []));
+    if (new Set(names).size !== names.length) return undefined;
+  } catch {
+    return undefined;
+  }
+  const profile = values.profile === undefined ? undefined : Profile.safeParse(values.profile).data;
+  if (values.vault === undefined || (values.profile !== undefined && profile === undefined)) return undefined;
+  const vault = checkVaultPath(values.vault);
   const config = loadConfig();
   if (config !== null && config.vault !== vault) {
     throw new Error(`${configFile()} already names the vault ${config.vault}; set SECOND_BRAIN_HOME to another folder for a second brain`);
   }
-  // The vault and its repository first: a vault that cannot be created leaves no config behind that names it.
-  ensureVault(vault, configFile(), true);
+  // The vault and its repository first: a vault that cannot be created leaves no config behind that names it. A
+  // profile change of a configured vault creates no vault: its folder may be moved or on a drive that is not mounted.
+  ensureVault(vault, configFile(), config === null || profile === undefined);
   mkdirSync(configHome(), { recursive: true });
   // On stderr: stdout stays the vault path.
-  console.error(await repository(vault, nested));
-  if (config === null) writeFileSync(configFile(), configJson({ vault, thresholds: {}, templates: [] }), { flag: 'wx' });
+  console.error(await repository(vault, values.git === true));
+  if (config === null) {
+    writeFileSync(configFile(), configJson({ vault, profile: profile ?? 'personal', thresholds: {}, templates: [] }), { flag: 'wx' });
+  } else if (profile !== undefined && profile !== (config.profile ?? 'personal')) {
+    updateConfig((data) => {
+      data.profile = profile;
+    });
+  }
   const warning = privacyWarning(vault);
   if (warning) console.error(warning);
   return vault;

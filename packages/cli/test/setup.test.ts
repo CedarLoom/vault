@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,7 +37,7 @@ test('setup commands: init, ensure and templates create the vault and switch the
   const init = run(['init', '--vault', '~/brain']);
   expect(init.stderr).toMatch(/^git: started the repository at [0-9a-f]{40}\n$/);
   expect([init.status, init.stdout]).toEqual([0, `${vault}\n`]);
-  expect(config()).toEqual({ vault, thresholds: {}, templates: [] });
+  expect(config()).toEqual({ vault, profile: 'personal', thresholds: {}, templates: [] });
   expect(readdirSync(vault).sort()).toEqual(['.git', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md']);
   expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('# Goals\n\nWhat you want to achieve at work, and who should see it.\n');
 
@@ -48,7 +48,7 @@ test('setup commands: init, ensure and templates create the vault and switch the
   expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('mine\n');
   expect(existsSync(join(vault, 'inbox'))).toBe(true);
   expect(run(['init', '--vault', vault]).status).toBe(0);
-  expect(config()).toEqual({ vault, thresholds: {}, templates: [] });
+  expect(config()).toEqual({ vault, profile: 'personal', thresholds: {}, templates: [] });
 
   writeFileSync(file, JSON.stringify({ ...config(), thresholds: { inboxDays: 3 } }));
 
@@ -70,7 +70,7 @@ test('setup commands: init, ensure and templates create the vault and switch the
   const gone = run(['templates', 'remove', 'gone']);
   expect([gone.status, gone.stderr]).toEqual([2, 'sb templates: template "gone" is not on\n']);
   expect(run(['templates', 'remove', 'focus']).stdout).toBe('where\n');
-  expect(config()).toEqual({ vault, thresholds: { inboxDays: 3 }, templates: ['where'] });
+  expect(config()).toEqual({ vault, profile: 'personal', thresholds: { inboxDays: 3 }, templates: ['where'] });
 
   // The where pack needs session pointers.
   writeFileSync(file, JSON.stringify({ ...config(), templates: [], sessions: 'off' }));
@@ -99,7 +99,7 @@ test('on macOS sb init prints the privacy warning and sets up the vault', { skip
   expect(init.stderr).toMatch(new RegExp('^git: started the repository at [0-9a-f]{40}\n' +
     'the vault is under ~/Documents: macOS privacy protection blocks scheduled jobs there, so a scheduled daily run could not read or write it\n$'));
   expect([init.status, init.stdout]).toEqual([0, `${vault}\n`]);
-  expect(config()).toEqual({ vault, thresholds: {}, templates: [] });
+  expect(config()).toEqual({ vault, profile: 'personal', thresholds: {}, templates: [] });
   expect(readdirSync(vault).sort()).toEqual(['.git', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md']);
 });
 
@@ -133,6 +133,35 @@ test('init takes no second vault and leaves no config behind a vault it cannot c
     expect(result.status, key).toBe(2);
     expect(result.stderr, key).toContain(`sb ensure: ${join(other, 'config.json')}: ${key}`);
   }
+});
+
+test('init --profile: a new config takes it; a rerun changes only the profile, and creates no vault that is missing', () => {
+  const { home, run, file, config } = setup();
+  const vault = join(home, 'brain');
+  const usage = 'usage: sb init --vault <path> [--git] [--profile personal|shared|team]\n';
+  const team = run(['init', '--vault', '~/team', '--profile', 'team'], { SECOND_BRAIN_HOME: join(home, 'team-config') });
+  expect([team.status, team.stdout]).toEqual([0, `${join(home, 'team')}\n`]);
+  expect(JSON.parse(readFileSync(join(home, 'team-config/config.json'), 'utf8'))).toEqual({ vault: join(home, 'team'), profile: 'team', thresholds: {}, templates: [] });
+  for (const args of [['--profile', 'x'], ['--profile', 'shared', '--profile', 'team'], ['--vault', '~/other']]) {
+    const refused = run(['init', '--vault', '~/brain', ...args]);
+    expect([refused.status, refused.stderr], args.join(' ')).toEqual([2, usage]);
+  }
+  expect(existsSync(vault) || existsSync(join(home, 'other')) || existsSync(file)).toBe(false);
+
+  expect(run(['init', '--vault', '~/brain']).status).toBe(0);
+  writeFileSync(file, JSON.stringify({ ...config(), thresholds: { inboxDays: 3 }, sessions: 'off', mine: { kept: true } }));
+  expect(run(['init', '--vault', '~/brain', '--profile', 'team']).status).toBe(0);
+  expect(config()).toEqual({ vault, profile: 'team', thresholds: { inboxDays: 3 }, templates: [], sessions: 'off', mine: { kept: true } });
+  expect(run(['init', '--vault', '~/brain']).status).toBe(0);
+  expect(config().profile).toBe('team');
+
+  // The vault folder moved away: a profile change refuses, as sb ensure does, and writes nothing.
+  const before = readFileSync(file, 'utf8');
+  renameSync(vault, join(home, 'moved'));
+  const moved = run(['init', '--vault', '~/brain', '--profile', 'shared']);
+  expect([moved.status, moved.stdout, moved.stderr]).toEqual([2, '', `sb init: the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in ${file}, or run sb init with it to create an empty vault there\n`]);
+  expect(existsSync(vault)).toBe(false);
+  expect(readFileSync(file, 'utf8')).toBe(before);
 });
 
 test('templates keeps a symlinked config a symlink, with its mode', () => {

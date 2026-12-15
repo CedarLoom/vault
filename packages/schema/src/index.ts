@@ -173,8 +173,12 @@ export const DailyFront = NoteFront;
 // $SECOND_BRAIN_HOME/config.json, with the keys sb reads. A path is absolute or starts with ~/; where it may
 // lie is checked where it is used.
 const path = z.string().regex(/^(\/|~\/|~$)/);
+// Who uses the vault: one person, a few people on one vault, or a team with review. A missing key means personal.
+// Setup writes it; nothing else reads it yet.
+export const Profile = z.enum(['personal', 'shared', 'team']);
 export const Config = z.looseObject({
   vault: path,
+  profile: Profile.optional(),
   thresholds: z.record(z.string(), z.number().nonnegative()).optional(),
   templates: z.array(z.string()).optional(),
   sessions: z.union([z.literal('off'), z.strictObject({ allow: z.array(path) })]).optional(),
