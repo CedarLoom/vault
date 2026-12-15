@@ -7,6 +7,7 @@
 - `pnpm manifests --check`: fails when a generated manifest, marketplace or hook file differs from `hosts/plugin.json`.
 - `pnpm -r build`: builds the TypeScript packages in `packages/` to their `dist/`. The commands of the `sb` cli register in `packages/cli/src/index.ts`.
 - `pnpm test`: the manifest lint and the tests of the scripts and packages, under Vitest. CI builds the packages and runs it in `.github/workflows/checks.yml` on Node.js 26, on Linux for every pull request and push to main. No CI job runs on macOS.
+- `cd site && pnpm install --frozen-lockfile --ignore-scripts && pnpm run typecheck && pnpm run build`: type-checks and builds the docs site, which `.github/workflows/pages.yml` deploys to GitHub Pages from main. A broken link fails the build.
 - `pnpm vt <path> '<name>'`: runs the tests whose file path contains `<path>` and whose name contains `<name>`, and fails unless a test passed and none failed. Check a single test with it: `vitest run -t` exits 0 when no test matches.
 - Before every push, after your last edit: run `pnpm -r build`, then `pnpm test`, as CI does. Never use `--no-verify`.
 - Don't poll CI: wait with `gh pr checks --watch --interval 30`.
