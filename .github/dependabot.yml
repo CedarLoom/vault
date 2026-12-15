@@ -2,9 +2,9 @@
 # package.json files and site/package.json (the Docusaurus site).
 # Not covered: node-version, pinned by hand in the workflows, and the tool versions pinned in the reusable workflows of
 # CedarLoom/.github and LandinHaus/workflows. Each version update waits until the release is 3 days old (cooldown): a
-# release withdrawn within that time never reaches a version-update pull request. Security updates of the actions and
-# of Chart.js are not delayed (the cooldown applies to version updates only); other npm security updates wait 3 days
-# too, as `minimumReleaseAge` in pnpm-workspace.yaml holds every npm release back but Chart.js.
+# release withdrawn within that time never reaches a version-update pull request. Security updates of the actions are
+# not delayed (the cooldown applies to version updates only); npm security updates wait 3 days too, as
+# `minimumReleaseAge` in pnpm-workspace.yaml holds every npm release back.
 # Each group takes minor and patch updates only: a major opens its own pull request per dependency, so it gets its own
 # review and a failing major does not hold back the patches, unless five version-update pull requests of the entry are
 # open: GitHub's default limit then holds back new ones, the group included, until one is merged or closed.

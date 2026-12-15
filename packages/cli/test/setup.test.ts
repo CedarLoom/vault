@@ -127,7 +127,7 @@ test('init takes no second vault and leaves no config behind a vault it cannot c
   }
   expect(existsSync(fresh)).toBe(false);
 
-  for (const [key, value] of [['thresholds', { days: -1 }], ['dashboard', false]] as const) {
+  for (const [key, value] of [['thresholds', { days: -1 }]] as const) {
     writeFileSync(join(other, 'config.json'), JSON.stringify({ vault: '~/private', [key]: value }));
     const result = run(['ensure'], { SECOND_BRAIN_HOME: other });
     expect(result.status, key).toBe(2);

@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { addCommands } from './add.ts';
 import { checkCommand } from './check.ts';
 import { dailyCommands } from './daily.ts';
-import { dashboardCommands } from './dashboard.ts';
 import { forgetCommands } from './forget.ts';
 import { get } from './get.ts';
 import { inboxCommands } from './inbox.ts';
@@ -22,7 +21,7 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 
 // The commands of `sb`, by name: a new command registers here.
 const commands = new Map<string, Command>([
-  ...addCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...toolsCommands, ...dailyCommands, ...dashboardCommands, ...forgetCommands, ['check', checkCommand], ['decision', decisionCommand], ['get', get],
+  ...addCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...toolsCommands, ...dailyCommands, ...forgetCommands, ['check', checkCommand], ['decision', decisionCommand], ['get', get],
   ['mcp', (args) => mcp(args, version)], ['search', search], ['session', session],
 ]);
 

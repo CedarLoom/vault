@@ -3,7 +3,7 @@
 // -shm files) in the config folder. An incremental update gives the rows a rebuild would give.
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync,
+  chmodSync, closeSync, lstatSync, openSync, readdirSync, realpathSync,
 } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
@@ -27,7 +27,6 @@ type ItemRow = {
 const isoDate = /\d{4}-\d{2}-\d{2}/;
 const leadingDate = /^(\d{4}-\d{2}-\d{2})(?!\d)/;
 const wikilink = /\[\[([^[\]]+)\]\]/g;
-const dailyRow = /^(\d{4}-\d{2}-\d{2}),(\d+),(\d+)$/;
 
 const sha = (algorithm: string, data: string) => createHash(algorithm).update(data).digest('hex');
 const strings = (value: unknown) =>
@@ -236,17 +235,6 @@ function validity(row: ItemRow): [string | null, string | null] {
   return [null, null];
 }
 
-// The rows of tasks.csv in the config folder, in the form the dashboard writes: date, open tasks, done tasks. A row in
-// another form is left out; of two rows of one date the later one counts.
-function dailyCounts(home: string) {
-  const file = join(home, 'tasks.csv');
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split(/\r?\n/).flatMap((line) => {
-    const row = dailyRow.exec(line);
-    return row && realDate(row[1]) ? [[row[1], Number(row[2]), Number(row[3])] as const] : [];
-  });
-}
-
 // Indexes the notes at `paths` as they are now, each read from `cache`, else from the vault when `listed` names it a
 // note, else gone, and the notes whose rows depend on theirs:
 // - a note with a link whose target key a changed note gains or loses, as a path, a name or an alias;
@@ -364,21 +352,12 @@ function update(db: DatabaseSync, vault: string, paths: string[], listed: (path:
   for (const id of ends) end.run(id);
 }
 
-// Loads the rows of tasks.csv into daily_counts, in place of the rows there.
-function loadCounts(db: DatabaseSync, home: string) {
-  const counts = dailyCounts(home);
-  db.exec('DELETE FROM daily_counts');
-  const insert = db.prepare('INSERT OR REPLACE INTO daily_counts VALUES (?, ?, ?)');
-  for (const count of counts) insert.run(...count);
-}
-
-// Empties the index and fills it from the vault and tasks.csv.
-function fill(db: DatabaseSync, vault: string, home: string) {
+// Empties the index and fills it from the vault.
+function fill(db: DatabaseSync, vault: string) {
   for (const table of TABLES) db.exec(`DELETE FROM ${table}`);
   const paths = notePaths(vault);
   const listed = new Set(paths);
   update(db, vault, paths, (path) => listed.has(path));
-  loadCounts(db, home);
   db.prepare('INSERT INTO meta VALUES (?, ?)').run('schema_version', SCHEMA_VERSION);
 }
 
@@ -413,7 +392,7 @@ function transact(vault: string, home: string, change: (db: DatabaseSync) => voi
       else {
         for (const table of TABLES) db.exec(`DROP TABLE IF EXISTS ${table}`);
         db.exec(SCHEMA);
-        fill(db, vault, home);
+        fill(db, vault);
       }
       db.exec('COMMIT');
     } catch (error) {
@@ -427,12 +406,11 @@ function transact(vault: string, home: string, change: (db: DatabaseSync) => voi
 
 // Empties the index in `home`/index.sqlite and fills it from the vault.
 export function rebuild(vault: string, home: string) {
-  transact(vault, home, (db) => fill(db, vault, home));
+  transact(vault, home, (db) => fill(db, vault));
 }
 
 // Updates the index to the vault: the rows of each note whose hash changed, which is new or which is gone, and of the
-// notes that depend on them. A note whose hash is unchanged keeps its rows and gets its new mtime. tasks.csv is loaded
-// again.
+// notes that depend on them. A note whose hash is unchanged keeps its rows and gets its new mtime.
 export function sync(vault: string, home: string) {
   transact(vault, home, (db) => {
     const paths = notePaths(vault);
@@ -454,7 +432,6 @@ export function sync(vault: string, home: string) {
     }
     const gone = [...stored.keys()].filter((path) => !listed.has(path));
     update(db, vault, [...cache.keys(), ...gone], (path) => listed.has(path), cache);
-    loadCounts(db, home);
   });
 }
 

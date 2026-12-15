@@ -1073,9 +1073,8 @@ test('a new project of an inbox folder gets the folder form the plan names, and 
   ].join('\n'));
 });
 
-test('sb daily refuses a config with a bad value, so a typo never turns the dashboard back on', () => {
+test('sb daily refuses a config with a bad value', () => {
   for (const [key, value, error] of [
-    ['dashboard', false, /dashboard: Invalid option: expected one of "on"\|"off"/],
     ['templates', [1], /templates\.0: Invalid input: expected string/],
     ['thresholds', { days: -1 }, /thresholds\.days: Too small/], ['sessions', 'on', /sessions: Invalid input/],
     ['vault', 'brain', /vault: Invalid string/], ['vault', '~', /a folder of its own/],

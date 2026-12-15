@@ -42,8 +42,7 @@ CREATE TABLE IF NOT EXISTS criteria (name TEXT NOT NULL, note TEXT NOT NULL REFE
   line INTEGER NOT NULL);
 
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS daily_counts (date TEXT PRIMARY KEY, open INTEGER NOT NULL, done INTEGER NOT NULL);
 `;
 
 // The tables a rebuild empties or replaces, children before the notes they reference.
-export const TABLES = ['links', 'fts', 'aliases', 'items', 'criteria', 'notes', 'meta', 'daily_counts'] as const;
+export const TABLES = ['links', 'fts', 'aliases', 'items', 'criteria', 'notes', 'meta'] as const;

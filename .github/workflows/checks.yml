@@ -36,8 +36,7 @@ jobs:
         run: pnpm manifests --check
       - name: Manifest lint and tests
         run: pnpm test
-      # The tarball that release.yml publishes: installed alone, without the workspace, sb runs and writes the dashboard
-      # with the page files it ships, and the page loads Chart.js from the chart.js package of that install.
+      # The tarball that release.yml publishes: installed alone, without the workspace, sb runs.
       - name: The packed cli installs and runs alone
         run: |
           T=$(mktemp -d)
@@ -62,9 +61,6 @@ jobs:
           "$T/bin/sb" --version
           export HOME="$T" SECOND_BRAIN_HOME="$T/config"
           "$T/bin/sb" init --vault "$T/vault"
-          "$T/bin/sb" dashboard --dir "$PWD"
-          grep -q Content-Security-Policy "$T/config/dashboard.html"
-          node -e 'const [page, top] = process.argv.slice(1); const src = /<script src="([^"]*)"/.exec(require("node:fs").readFileSync(page, "utf8"))[1]; const file = require("node:fs").realpathSync(new URL(src)); if (!file.startsWith(require("node:fs").realpathSync(top) + "/") || !file.endsWith("/chart.js/dist/chart.umd.min.js")) throw new Error(`the page loads ${file}`)' "$T/config/dashboard.html" "$T"
 
   # Required check: passes when every needed job passed.
   checks:

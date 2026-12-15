@@ -119,7 +119,7 @@ test('two rebuilds give identical row dumps', () => {
   const dump = () => {
     rebuild(join(golden, 'second-brain/ask/vault'), home);
     const db = read(home);
-    const tables = ['notes', 'aliases', 'items', 'links', 'fts', 'meta', 'daily_counts'];
+    const tables = ['notes', 'aliases', 'items', 'links', 'fts', 'meta'];
     const all = Object.fromEntries(tables.map((table) => [table, rows(db, `SELECT * FROM ${table} ORDER BY rowid`)]));
     db.close();
     return all;
@@ -195,15 +195,10 @@ test('links resolve names, aliases and wikilinks to notes', () => {
   expect(rows(db, "SELECT dst FROM links WHERE src = ? AND rel = 'belongs_to'", sam)).toEqual([{ dst: 'people/Sam Lee.md' }]);
 });
 
-test('the index is readable only by its owner and loads the task counts of tasks.csv', () => {
+test('the index is readable only by its owner', () => {
   const home = folder();
-  writeFileSync(join(home, 'tasks.csv'), '2026-11-02,3,0\nPLANTED,1,1\n2026-02-30,8,8\n2026-11-02,5,1\n2026-11-09,2,4');
   rebuild(join(golden, 'second-brain/ingest/vault'), home);
   expect(statSync(join(home, 'index.sqlite')).mode & 0o777).toBe(0o600);
-  expect(rows(read(home), 'SELECT * FROM daily_counts ORDER BY date')).toEqual([
-    { date: '2026-11-02', open: 5, done: 1 },
-    { date: '2026-11-09', open: 2, done: 4 },
-  ]);
 });
 
 test('list lines and links in a code fence are no records and no links', () => {
@@ -253,7 +248,7 @@ test.each(['index.sqlite', 'index.sqlite-wal', 'index.sqlite-shm'])('a symbolic 
 // Every row of the index, in key order, so an incremental index and a rebuild compare by content.
 function dump(db: DatabaseSync) {
   const order: Record<string, string> = {
-    notes: 'path', aliases: 'alias, path', items: 'id', links: 'src, dst, rel', fts: 'id', meta: 'key', daily_counts: 'date',
+    notes: 'path', aliases: 'alias, path', items: 'id', links: 'src, dst, rel', fts: 'id', meta: 'key',
   };
   return Object.fromEntries(Object.entries(order).map(([table, by]) => [table, rows(db, `SELECT * FROM ${table} ORDER BY ${by}`)]));
 }
@@ -379,10 +374,8 @@ test('sync gives the rows of a rebuild after changes that reach unchanged notes'
   mkdirSync(join(source, 'people'));
   writeFileSync(join(source, 'people/Riya.md'), '# Riya\n');
   writeFileSync(join(source, 'projects/shop.md'), '# Shop\n');
-  writeFileSync(join(home, 'tasks.csv'), '2026-12-12,4,1\n');
   sync(source, home);
   const fresh = folder();
-  writeFileSync(join(fresh, 'tasks.csv'), '2026-12-12,4,1\n');
   rebuild(source, fresh);
   expect(dump(read(home))).toEqual(dump(read(fresh)));
   expect(rows(read(home), "SELECT id, note, valid_to FROM items WHERE kind = 'decision' ORDER BY id")).toEqual([

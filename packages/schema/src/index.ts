@@ -177,7 +177,6 @@ export const Config = z.looseObject({
   vault: path,
   thresholds: z.record(z.string(), z.number().nonnegative()).optional(),
   templates: z.array(z.string()).optional(),
-  dashboard: z.enum(['on', 'off']).optional(),
   sessions: z.union([z.literal('off'), z.strictObject({ allow: z.array(path) })]).optional(),
 });
 export type Config = z.infer<typeof Config>;

@@ -1,6 +1,3 @@
 packages:
   - packages/*
 minimumReleaseAge: 4320
-# Chart.js runs in the dashboard page the user opens: its security fixes install at once.
-minimumReleaseAgeExclude:
-  - chart.js
