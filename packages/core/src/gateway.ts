@@ -1,11 +1,10 @@
 // The write gateway: appends agent lines to a vault note under the vault lock, refuses a note that changed after the
 // caller read it, and gives each new line a block id. Every other line of the note stays byte for byte. It also creates
 // a note at a path no file holds (create), fills an empty section of a note (fill), ticks one task line in place
-// (tick), supersedes one decision line in place and adds its successor (supersede), and gives the agent lines of a
-// note's records that have none a block id in place, for `sb migrate vault` (addIds). Each batch commits to the vault's
-// git repository, whose log is the record of the batches; an append emits one event per line, a tick or a supersede
-// one. A batch whose new text breaks a rule of the screen (screen.ts) writes nothing: its refusal gets a `rule.blocked`
-// event that names the rule, never the text or the note.
+// (tick), and supersedes one decision line in place and adds its successor (supersede). Each batch commits to the
+// vault's git repository, whose log is the record of the batches; an append emits one event per line, a tick or a
+// supersede one. A batch whose new text breaks a rule of the screen (screen.ts) writes nothing: its refusal gets a
+// `rule.blocked` event that names the rule, never the text or the note.
 // startRepository starts the vault's git repository under the vault lock. writeNotes writes several notes in one batch
 // and one commit: record lines, meetings, new notes, the views of kinds.ts, front matter changes and the Home.md entry
 // of a new project. moveFile moves one inbox file to the archive, or back, under the lock and with no commit, as raw
@@ -22,9 +21,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { editFront, type FrontChange } from './front.ts';
 import { commit, first, prepare } from './git.ts';
 import { type Kind, kinds, type View, viewParts, views } from './kinds.ts';
-import { parseLine, serializeLine } from './line.ts';
+import { parseLine } from './line.ts';
 import { parse } from './note.ts';
-import { records } from './records.ts';
 import { breaking, rules } from './screen.ts';
 import { addLines, fenced, homeEntry, levels, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
@@ -42,12 +40,12 @@ export type VaultEvent =
   | { type: 'person.forgotten'; count: number; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
 // The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit and the events.
-// `dryRun` runs every check of the batch and returns its lines without writing anything (append, addIds).
+// `dryRun` runs every check of the batch and returns its lines without writing anything.
 export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean };
 // The kinds of batch: lines added under their headings, a new note, an empty section filled, a task line ticked, a
-// decision line superseded by a new one, block ids added to lines in place, a view written, a front matter change, an
-// inbox file moved, or a batch of several notes: a daily plan, a health answer or its undo.
-type Op = 'append' | 'create' | 'fill' | 'tick' | 'supersede' | 'ids' | 'view' | 'front' | 'move' | 'forget' | Multi;
+// decision line superseded by a new one, a view written, a front matter change, an inbox file moved, or a batch of
+// several notes: a daily plan, a health answer or its undo.
+type Op = 'append' | 'create' | 'fill' | 'tick' | 'supersede' | 'view' | 'front' | 'move' | 'forget' | Multi;
 type Multi = 'plan' | 'answer' | 'undo';
 const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'answer' || op === 'undo';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
@@ -393,21 +391,18 @@ function replace(file: string, path: string, text: string, read: Stat) {
 }
 
 // The record of a batch, which its commit subject states: its client, op, the ids of an append, a tick, a supersede
-// (the old line's, then the new one's), an ids batch or a batch of several notes, and for a forget the id of its daily
-// line and the counts of the notes and mentions it changed.
+// (the old line's, then the new one's) or a batch of several notes, and for a forget the id of its daily line and the
+// counts of the notes and mentions it changed.
 type Batch = { client: string } & (
-  | { op: 'append' | 'tick' | 'supersede' | 'ids' | Multi; ids: string[] }
+  | { op: 'append' | 'tick' | 'supersede' | Multi; ids: string[] }
   | { op: 'create' | 'fill' | 'view' | 'front' | 'move' }
   | { op: 'forget'; ids: string[]; notes: number; mentions: number }
 );
-// The ops whose batch is named by its block ids.
-const withIds = (op: unknown) => op === 'append' || op === 'ids';
 // The commit subject of a batch, `<client>: <op>` and what it did; the note's path follows it, but for a forget, whose
 // subject names no path. So `git log` of the vault is the record of the batches.
 const subject = (batch: Batch) => batch.op === 'append' ? `${batch.client}: append ${batch.ids.join(' ')} to ` :
   batch.op === 'tick' ? `${batch.client}: tick ${batch.ids[0]} in ` :
   batch.op === 'supersede' ? `${batch.client}: supersede ${batch.ids[0]} by ${batch.ids[1]} in ` :
-  batch.op === 'ids' ? `${batch.client}: ids ${batch.ids.join(' ')} in ` :
   isMulti(batch.op) && 'ids' in batch ? `${batch.client}: ${batch.op}${batch.ids.length > 0 ? ` ${batch.ids.join(' ')}` : ''} in ` :
   batch.op === 'forget' ? `${batch.client}: forget a person in ${batch.notes} notes, ${batch.mentions} mentions, ${batch.ids.join(' ')}` :
   `${batch.client}: ${batch.op} `;
@@ -600,7 +595,7 @@ async function batch(
     // A forget names no path of its notes, as a path can name the person.
     const plain = (text: string) => (op === 'forget' ? landed.reduce((each, step) => each.replaceAll(step.path, 'a note'), text) : text);
     const what = failures.map(({ error, what }) => plain(`${what}: ${error.message}`)).join('; ');
-    const done = withIds(op) ? `${added.map((entry) => entry.id).join(' ')} were written` :
+    const done = op === 'append' ? `${added.map((entry) => entry.id).join(' ')} were written` :
       op === 'forget' ? `${landed.length} of its notes were written` :
       isMulti(op) ? `${landed.map((step) => step.path).join(', ')} were written` : `the ${op} was written`;
     throw new Error(`${note}: ${done} but ${what}`, { cause: failures[0].error });
@@ -637,52 +632,6 @@ export async function append(home: string, snapshot: Snapshot, additions: Additi
       return [{ path, text, added, put: () => replace(file, note, text, now.stat) }];
     },
     (added, at) => added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: given[i].kind, note, client: options.client, at })));
-}
-
-// The note's text with a new block id on each agent line of its records that has none, and those lines: a list line
-// of a record (records.ts) that ends in a source, a tick of the Tasks plugin after it included. The id goes before
-// the line's trailing blanks and line ending, with the prefix of the record's kind; every other byte stays. A line
-// that would read back otherwise with the id keeps its bytes and gets none.
-function withBlockIds(text: string, path: string) {
-  const lines: string[] = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-  const ids = noteIds(text);
-  const added: Added[] = [];
-  for (const { kind, line, parts } of records(parse(text), path)) {
-    if (parts?.source === undefined || parts.id !== undefined) continue;
-    const before = lines[line - 1];
-    const raw = parseLine(before);
-    if (raw === undefined) continue;
-    const id = newId(kinds[kind].prefix, ids);
-    const after = serializeLine({ ...raw, id });
-    const back = parseLine(after);
-    if (back?.id !== id || serializeLine({ ...back, id: undefined }) !== before) {
-      ids.delete(id);
-      continue;
-    }
-    lines[line - 1] = after;
-    added.push({ id, line, text: after.slice(0, after.length - raw.end.length) });
-  }
-  return { text: lines.join(''), added };
-}
-
-// Gives each agent line of the snapshot's note that has no block id one, in place (withBlockIds), for `sb migrate vault`,
-// and returns those lines; [] without a batch when no line needs one. The batch adds no text, so the screen reads
-// nothing. The batch, op `ids`, emits no event; the rest is the batch's (batch), its commit holding the note alone.
-export async function addIds(home: string, snapshot: Snapshot, options: Options) {
-  checkClient(options.client);
-  const note = snapshot.path;
-  const file = locate(snapshot.vault, note);
-  if (withBlockIds(snapshot.text, note).added.length === 0) return [];
-  return batch(home, snapshot.vault, note, 'ids',
-    () => [],
-    options, () => {},
-    (write) => {
-      const now = current(file, snapshot, write);
-      const { text, added } = withBlockIds(now.text, note);
-      const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
-      return [{ path, text, added, put: () => replace(file, note, text, now.stat) }];
-    },
-    () => []);
 }
 
 // The lines of a text that the screen reads, and its check: one line of well-formed text each.
@@ -1480,11 +1429,10 @@ export async function commitMoves(home: string, vault: string, count: number, da
 }
 
 // Starts the git repository of the vault, which must have none, under the vault lock, with a first commit that holds
-// the notes of the snapshots and nothing else (git.ts first). `sb init` runs it on a vault without a repository, and
-// `sb migrate vault` after the user's yes, so each later commit of an agent can be reverted. A note that group or
-// others cannot read stays out, as git stores its objects readable by others; with no note left, the first commit holds
-// none. Throws ConflictError, and starts nothing, when a note changed after it was read. It writes no note, so it emits
-// no event. Returns the commit.
+// the notes of the snapshots and nothing else (git.ts first). `sb init` runs it on a vault without a repository, so each
+// later commit of an agent can be reverted. A note that group or others cannot read stays out, as git stores its
+// objects readable by others; with no note left, the first commit holds none. Throws ConflictError, and starts
+// nothing, when a note changed after it was read. It writes no note, so it emits no event. Returns the commit.
 export async function startRepository(
   home: string, vault: string, snapshots: Snapshot[], { client, wait = WAIT_MS }: Pick<Options, 'client' | 'wait'>,
 ) {

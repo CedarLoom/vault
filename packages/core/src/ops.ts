@@ -6,7 +6,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { Achievement, Commitment, Decision, Goals, IsoDate, Log, Meeting, Task } from '@second-brain/schema';
 import {
-  type Added, append, breaksSection, ConflictError, create, fill, type Options, outsideVault, read, RuleError,
+  type Added, append, breaksSection, ConflictError, create, fill, type Options, outsideVault, read,
   type Snapshot, supersede, tick, writeNotes,
 } from './gateway.ts';
 import { type Kind, kinds, type View, viewParts, views } from './kinds.ts';

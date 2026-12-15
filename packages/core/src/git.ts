@@ -2,7 +2,7 @@
 // state of each note it writes is committed, where it differs from HEAD; after the writes, the batch's change is a
 // commit of its own. So `git revert` of the agent's commit undoes exactly its change. Each commit holds only the
 // batch's notes and leaves the rest of the user's index as it was; the commit of a run's moves holds none. A repository
-// is started by `first`, which `sb init` and `sb migrate vault` run.
+// is started by `first`, which `sb init` runs.
 import { type SpawnSyncOptionsWithStringEncoding, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';

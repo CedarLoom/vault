@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { commitMoves, moveFile, type NoteWrite, writeNotes } from '../src/gateway.ts';
 import {
-  type Addition, addIds, append, read, supersedeDecision, tickTask, type VaultEvent,
+  type Addition, append, read, supersedeDecision, tickTask, type VaultEvent,
 } from '../src/index.ts';
 
 // A test sets `fault.renameSync` to stand in for the gateway's, `real` being node's.
@@ -81,15 +81,12 @@ test('one batch gives one commit naming the client, the op and the id, one item.
 });
 
 // A2: every batch's commit subject starts with `<client>: <op>`, so the vault's git log records it.
-test('commit names the op: an append, an ids batch and a plan, and the config folder stays empty', async () => {
-  writeFileSync(join(vault, 'projects/old.md'), '# Old\n\n## Log\n\n- 2026-12-01 Started (source: chat)\n');
+test('commit names the op: an append and a plan, and the config folder stays empty', async () => {
   repository();
   const [line] = await append(home, read(vault, path), [log], { client: 'test' });
-  const [id] = await addIds(home, read(vault, 'projects/old.md'), { client: 'test' });
   await writeNotes(home, vault, 'plan', [{ note: path, kind: 'append', additions: [{ kind: 'log', text: '- 2026-12-13 Paid (source: chat)' }] }], { client: 'test' });
-  const [plan, ids, appended] = subjects();
+  const [plan, appended] = subjects();
   expect(appended).toBe(`test: append ${line.id} to projects/billing.md`);
-  expect(ids).toBe(`test: ids ${id.id} in projects/old.md`);
   expect(plan).toMatch(/^test: plan l[0-9a-z]{6} in projects\/billing\.md$/);
   expect(readdirSync(home)).toEqual([]);
 });

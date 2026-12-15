@@ -1,5 +1,5 @@
 export {
-  type Added, type Addition, addIds, append, ConflictError, LockError, type Options, read, RuleError, type Snapshot,
+  type Added, type Addition, append, ConflictError, LockError, type Options, read, RuleError, type Snapshot,
   startRepository, type VaultEvent,
 } from './gateway.ts';
 export { gitStatus } from './git.ts';

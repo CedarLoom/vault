@@ -63,12 +63,11 @@ export function configuredVault() {
 export const configJson = (data: Record<string, unknown>) => `${JSON.stringify(data, null, 2)}\n`;
 
 // Rewrites $SECOND_BRAIN_HOME/config.json with `change` applied to its keys as stored; the other keys keep their values.
-// `backup`, when given, names a file of the config folder that first takes the config's bytes, created only where no file is, with
-// the config's mode. The config is written through its real path, so a symlinked config stays a symlink, by a temporary
-// file of its mode and a rename, after a check that it did not change since it was read. The config as read and as
-// changed must pass the schema. Returns the keys as written.
+// The config is written through its real path, so a symlinked config stays a symlink, by a temporary file of its mode
+// and a rename, after a check that it did not change since it was read. The config as read and as changed must pass
+// the schema. Returns the keys as written.
 // Known limit: config writes take no lock, so a write by another run between that check and the rename is lost.
-export function updateConfig(change: (data: Record<string, unknown>) => void, backup?: string) {
+export function updateConfig(change: (data: Record<string, unknown>) => void) {
   const file = realpathSync(join(configHome(), 'config.json'));
   // One descriptor gives the stat and the bytes, so both describe the same file.
   const fd = openSync(file, 'r');
@@ -89,14 +88,6 @@ export function updateConfig(change: (data: Record<string, unknown>) => void, ba
   change(data);
   check();
   const mode = before.mode & 0o777;
-  if (backup !== undefined) {
-    try {
-      writeFileSync(join(configHome(), backup), raw, { flag: 'wx', mode });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${join(configHome(), backup)} exists: move it away first`);
-      throw error;
-    }
-  }
   const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   let out;
   try {
@@ -112,8 +103,6 @@ export function updateConfig(change: (data: Record<string, unknown>) => void, ba
     }
     renameSync(temp, file);
   } catch (error) {
-    // The config stayed as it was, so its backup goes: a backup left behind would refuse the next run.
-    if (backup !== undefined) rmSync(join(configHome(), backup), { force: true });
     // Only a temporary file this run made: a name another process took stays.
     if (out !== undefined) rmSync(temp, { force: true });
     throw error;

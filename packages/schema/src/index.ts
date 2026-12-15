@@ -179,12 +179,8 @@ export const Config = z.looseObject({
   templates: z.array(z.string()).optional(),
   dashboard: z.enum(['on', 'off']).optional(),
   sessions: z.union([z.literal('off'), z.strictObject({ allow: z.array(path) })]).optional(),
-  // The vault layout the core writes, which `sb migrate vault` sets: vaultSchemaVersion.
-  schema_version: z.number().int().positive().optional(),
 });
 export type Config = z.infer<typeof Config>;
-// The vault layout of this version: 1, the agent lines of the records carry block ids.
-export const vaultSchemaVersion = 1;
 
 // The JSON Schema of what a schema accepts. It leaves out the owe-or-wait check of Commitment, which zod alone makes.
 export const jsonSchema = (schema: z.ZodType) => z.toJSONSchema(schema, { io: 'input' });

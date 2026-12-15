@@ -76,7 +76,7 @@ A person or note link in front matter is a quoted `"[[<name>]]"`, in a flow list
 - The subject picks the folder, not the template.
 - Writes are additive: dated lines under a named heading, and missing front matter keys added.
 - Existing values and the user's lines never change. The exceptions:
-  - A session ticks an open commitment line the agent wrote, adding `[completion:: <date>]`.
+  - A session ticks an open commitment line the agent wrote, adding `[completion:: <date>]`. A tick or supersede takes only a line with a block id; an agent line written before block ids is changed by hand.
   - A session supersedes an older accepted decision line the agent wrote, one that ends with `(source: ...)`, when a newer decision replaces it: `sb decision supersede <id>` with the new decision's options prints the change, the session shows it to the user, and after their yes runs it again with `--yes`. The old line's `[status:: accepted]` becomes `[status:: superseded]` and the new line carries `[supersedes:: ^<id>]`. A decision with another status, or the user's own line, stays as it is. The daily run changes no decision line: it lists the case in its review instead.
   - A session adds a new alias to a person note's `aliases`.
   - "forget <person>", by the steps of Forget <person> under People notes below: `sb forget <note>` prints the rows it deletes and edits, the session shows them to the user, and after their yes runs it again with `--yes`. It deletes the person note and those rows, and takes this person out of a row naming others.
