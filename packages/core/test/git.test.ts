@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { commitMoves, moveFile, type NoteWrite, writeNotes } from '../src/gateway.ts';
 import {
-  type Addition, append, read, supersedeDecision, type VaultEvent,
+  type Addition, append, read, startRepository, supersedeDecision, type VaultEvent,
 } from '../src/index.ts';
 
 // A test sets `fault.renameSync` to stand in for the gateway's, `real` being node's.
@@ -15,6 +15,16 @@ vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
   const rename = fs.renameSync as RenameSync;
   return { ...fs, renameSync: (from: string, to: string) => (fault.renameSync ? fault.renameSync(rename, from, to) : rename(from, to)) };
+});
+// A test sets `spawned.timeouts` to record the `timeout` option of every git spawn.
+const spawned = vi.hoisted(() => ({ timeouts: undefined as unknown[] | undefined }));
+vi.mock('node:child_process', async (original) => {
+  const cp = await original<typeof import('node:child_process')>();
+  const spawnSync = (...args: Parameters<typeof cp.spawnSync>) => {
+    if (args[0] === 'git') spawned.timeouts?.push((args[2] as { timeout?: number } | undefined)?.timeout);
+    return cp.spawnSync(...args);
+  };
+  return { ...cp, spawnSync };
 });
 
 // A scratch config folder and vault per test, and a git identity and config of their own: never the real ones.
@@ -45,6 +55,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   fault.renameSync = undefined;
+  spawned.timeouts = undefined;
   vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -415,5 +426,50 @@ test('supersede: one commit that names the old id and the new one and changes on
   expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cli: supersede d000001 by ${result.id} in projects/billing.md\n`);
   expect(git(vault, 'show', 'HEAD:projects/billing.md')).toBe(`${plain}\n## Decisions\n\n${keptDecision}${result.text}\n`);
   expect(git(vault, 'status', '--porcelain')).toBe('');
+  expect(readdirSync(home)).toEqual([]);
+});
+
+// The git calls the gateway makes, with the timeout each got.
+async function timeouts(run: () => Promise<unknown>) {
+  spawned.timeouts = [];
+  await run();
+  const found = [...new Set(spawned.timeouts)];
+  spawned.timeouts = undefined;
+  return found;
+}
+
+test('git timeout: every git call of a batch, a move commit and a repository start gets the timeout, 60 s by default', async () => {
+  expect(await timeouts(() => startRepository(home, vault, [read(vault, path)], { client: 'sb', gitTimeout: 1234 }))).toEqual([1234]);
+  expect(await timeouts(() => commitMoves(home, vault, 1, '2026-12-15', { client: 'sb', gitTimeout: 1234 }))).toEqual([1234]);
+  expect(await timeouts(() => write())).toEqual([60000]);
+  expect(subjects()).toHaveLength(3);
+});
+
+test('git timeout: a git call before the write that runs too long writes nothing and frees the vault lock', async () => {
+  const start = repository();
+  git(vault, 'config', 'filter.slow.clean', 'sleep 3; cat');
+  writeFileSync(join(vault, '.gitattributes'), `${path} filter=slow\n`);
+  writeFileSync(note, `${plain}- user line\n`);
+  await expect(append(home, read(vault, path), [log], { client: 'cli', gitTimeout: 200 }))
+    .rejects.toThrow(/git add timed out after 0\.2 s in \//);
+  expect(readFileSync(note, 'utf8')).toBe(`${plain}- user line\n`);
+  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
+  expect(existsSync(join(vault, '.git/index.lock'))).toBe(false);
+  expect(readdirSync(home)).toEqual([]);
+});
+
+test('git timeout: a commit after the write that runs too long keeps the line, says not committed and frees the vault lock', async () => {
+  const start = repository();
+  const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor a; do [ "$a" = commit ] && exec sleep 3; done\nexec ${real} "$@"\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+  const error = await append(home, read(vault, path), [log], { client: 'cli', gitTimeout: 200 }).catch((error: Error) => error);
+  expect((error as Error).message)
+    .toMatch(/^projects\/billing\.md: l[0-9a-z]{6} were written but not committed: git commit timed out after 0\.2 s in \//);
+  expect(readFileSync(note, 'utf8')).toBe(added((error as Error).message.split(' ')[1]));
+  expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
   expect(readdirSync(home)).toEqual([]);
 });

@@ -36,8 +36,11 @@ export type VaultEvent =
   | { type: 'person.forgotten'; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
 // The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit and the events.
-// `dryRun` runs every check of the batch and returns its lines without writing anything.
-export type Options = { client: string; wait?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean };
+// `dryRun` runs every check of the batch and returns its lines without writing anything. `gitTimeout` is how long, in
+// ms, each git call under the vault lock may run before it is stopped and fails.
+export type Options = {
+  client: string; wait?: number; gitTimeout?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean;
+};
 // The kinds of batch: lines added under their headings, a decision line superseded by a new one, a view written, an
 // inbox file moved, a person forgotten, or a batch of several notes: a daily plan.
 type Op = 'append' | 'supersede' | 'view' | 'move' | 'forget' | Multi;
@@ -68,6 +71,8 @@ export class RuleError extends Error {
 // How long append waits for a lock that a running process holds, and how often it looks again.
 const WAIT_MS = 10_000;
 const POLL_MS = 10;
+// How long each git call under the vault lock may run (Options.gitTimeout).
+const GIT_TIMEOUT_MS = 60_000;
 const ID_LENGTH = 6;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -482,7 +487,7 @@ function recordOf(op: Op, client: string, steps: Step[]): Batch {
 // with no write left writes nothing. A found text whose line `drop` cannot remove refuses the batch.
 async function batch(
   home: string, vault: string, note: string, op: Op, texts: (root: string) => string[],
-  { client, wait = WAIT_MS, onEvent, dryRun }: Options,
+  { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS, onEvent, dryRun }: Options,
   validate: () => void, steps: (write: boolean) => Step[], eventsOf: (added: Added[], at: string) => VaultEvent[],
   drop?: (found: Map<string, string>) => { removed: number; left: boolean },
 ) {
@@ -525,7 +530,7 @@ async function batch(
     const list = steps(true);
     if (list.length === 0) return [];
     // Before the write, so an error of git writes nothing.
-    const prepared = list.some((step) => step.keep) ? undefined : prepare(root, list.map((step) => step.path), client, op);
+    const prepared = list.some((step) => step.keep) ? undefined : prepare(root, list.map((step) => step.path), client, op, gitTimeout);
     const at = new Date().toISOString();
     let done = 0;
     let stopped: unknown;
@@ -1142,7 +1147,9 @@ export async function moveFile(home: string, vault: string, move: Move, options:
 // inbox files to archive/<date>`. It names no file, as raw material stays out of git, and leaves the user's staged changes as they are. No move, or a vault that
 // gets no commit (git.ts prepare), makes none, nor does a dry run, whose moves were not made. Throws when the commit
 // fails; the files stay moved.
-export async function commitMoves(home: string, vault: string, count: number, date: string, { client, wait = WAIT_MS, dryRun }: Options) {
+export async function commitMoves(
+  home: string, vault: string, count: number, date: string, { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS, dryRun }: Options,
+) {
   checkClient(client);
   const root = outsideVault(home, vault);
   if (!isDate(date)) throw new Error(`an archive date is YYYY-MM-DD: ${date}`);
@@ -1151,7 +1158,7 @@ export async function commitMoves(home: string, vault: string, count: number, da
   let release;
   try {
     release = await lock(home, wait);
-    const base = prepare(root, [], client, 'move');
+    const base = prepare(root, [], client, 'move', gitTimeout);
     if (base) commit(base, `${client}: move ${files} to archive/${date}`);
   } catch (error) {
     throw new Error(`${files} moved but not committed: ${(error as Error).message}`, { cause: error });
@@ -1166,7 +1173,7 @@ export async function commitMoves(home: string, vault: string, count: number, da
 // objects readable by others; with no note left, the first commit holds none. Throws ConflictError, and starts
 // nothing, when a note changed after it was read. It writes no note, so it emits no event. Returns the commit.
 export async function startRepository(
-  home: string, vault: string, snapshots: Snapshot[], { client, wait = WAIT_MS }: Pick<Options, 'client' | 'wait'>,
+  home: string, vault: string, snapshots: Snapshot[], { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Pick<Options, 'client' | 'wait' | 'gitTimeout'>,
 ) {
   checkClient(client);
   const root = outsideVault(home, vault);
@@ -1179,7 +1186,7 @@ export async function startRepository(
       if ((now.mode & 0o044n) !== 0o044n) return [];
       return [relative(root, file).split(sep).join('/')];
     });
-    return first(root, files, (count) => `${client}: start the repository with ${count} notes`);
+    return first(root, files, (count) => `${client}: start the repository with ${count} notes`, gitTimeout);
   } finally {
     release();
   }
