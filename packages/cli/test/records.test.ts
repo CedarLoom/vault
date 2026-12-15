@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { whileLocked } from './held.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 
@@ -24,9 +25,9 @@ function home() {
   return dir;
 }
 
+const envOf = (dir: string) => ({ PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: join(dir, 'config') });
 function run(dir: string, args: string[]) {
-  const env = { PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: join(dir, 'config') };
-  return spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
+  return spawnSync(process.execPath, [sb, ...args], { env: envOf(dir), encoding: 'utf8' });
 }
 
 const note = (dir: string, path: string) => readFileSync(join(dir, 'vault', path), 'utf8');
@@ -182,37 +183,49 @@ test('doctor: README shows the crontab line it prints for ~/second-brain and ~/.
   expect(readme).toContain(`\n\`\`\`text\n${line}\n\`\`\`\n`);
 });
 
-test('task tick: prints the preview and token as JSON, writes nothing; the token ticks the line once', () => {
+test('task tick preview then yes: the preview prints as JSON and writes nothing; with --yes the tick writes its --date', () => {
   const dir = home();
   const open = '- [ ] Send the invoice [due:: 2026-12-20] (source: chat) ^t000001';
   const done = '- [x] Send the invoice [due:: 2026-12-20] [completion:: 2026-12-14] (source: chat) ^t000001';
   writeFileSync(join(dir, 'vault', 'projects', 'shop.md'), `# Shop\n\n## Tasks\n\n${open}\n`);
   const preview = run(dir, ['task', 'tick', '^t000001', '--date', '2026-12-14']);
   expect([preview.stderr, preview.status]).toEqual(['', 0]);
-  const printed = JSON.parse(preview.stdout);
-  expect(printed).toEqual({ id: 't000001', note: 'projects/shop.md', line: 5, before: open, after: done, token: printed.token });
-  expect(printed.token).toMatch(/^[0-9a-f]{32}$/);
+  expect(JSON.parse(preview.stdout)).toEqual({ id: 't000001', note: 'projects/shop.md', line: 5, before: open, after: done });
   expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Tasks\n\n${open}\n`);
+  expect(existsSync(join(dir, 'config', 'tokens'))).toBe(false);
 
-  // A bad call: no id, two ids, a date beside the token.
-  for (const args of [[], ['t000001', 't000002'], ['t000001', '--date', '2026-12-14', '--token', printed.token]]) {
+  // A bad call: no id, two ids, --yes twice.
+  for (const args of [[], ['t000001', 't000002'], ['t000001', '--yes', '--yes']]) {
     expect(run(dir, ['task', 'tick', ...args]).status).toBe(2);
   }
-  const ticked = run(dir, ['task', 'tick', 't000001', '--token', printed.token]);
+  const ticked = run(dir, ['task', 'tick', 't000001', '--date', '2026-12-14', '--yes']);
   expect([ticked.stdout, ticked.stderr, ticked.status]).toEqual([
     `${JSON.stringify({ note: 'projects/shop.md', id: 't000001', line: 5, text: done })}\n`, '', 0,
   ]);
   expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Tasks\n\n${done}\n`);
-  const again = run(dir, ['task', 'tick', 't000001', '--token', printed.token]);
-  expect([again.stdout, again.stderr, again.status]).toEqual([
-    '', 'sb task tick: refused: the token is unknown or was used; preview the change again\n', 1,
-  ]);
-  const closed = run(dir, ['task', 'tick', 't000001']);
-  expect([closed.stdout, closed.stderr, closed.status]).toEqual(['', 'sb task tick: projects/shop.md:5 is no open task: done\n', 1]);
+  for (const args of [[], ['--yes']]) {
+    const closed = run(dir, ['task', 'tick', 't000001', ...args]);
+    expect([closed.stdout, closed.stderr, closed.status]).toEqual(['', 'sb task tick: projects/shop.md:5 is no open task: done\n', 1]);
+  }
   expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Tasks\n\n${done}\n`);
 });
 
-test('decision supersede: prints the preview and token as JSON, writes nothing; the token supersedes the line once', () => {
+test('task tick and decision supersede with --yes: a note that changes while the edit waits for the vault lock exits 1', async () => {
+  const dir = home();
+  const shop = join(dir, 'vault', 'projects', 'shop.md');
+  const text = '# Shop\n\n## Tasks\n\n- [ ] Send the invoice (source: chat) ^t000001\n\n## Decisions\n\n' +
+    '- 2026-12-01 Keep the old checkout [status:: accepted] (source: chat) ^d000001\n';
+  const changed = `${text}\nA line of the user.\n`;
+  for (const args of [['task', 'tick', 't000001', '--yes'],
+    ['decision', 'supersede', 'd000001', '--date', '2026-12-14', '--text', 'Move', '--source', 'chat', '--yes']]) {
+    writeFileSync(shop, text);
+    const result = await whileLocked(join(dir, 'config'), envOf(dir), args, () => writeFileSync(shop, changed));
+    expect([result.stdout, result.stderr, result.status]).toEqual(['', `sb ${args.slice(0, 2).join(' ')}: projects/shop.md changed after it was read; read it again\n`, 1]);
+    expect(note(dir, 'projects/shop.md')).toBe(changed);
+  }
+});
+
+test('decision supersede preview then yes: the preview prints as JSON and writes nothing; with --yes the supersede writes', () => {
   const dir = home();
   const old = '- 2026-12-01 Keep the old checkout [status:: accepted] (source: chat) ^d000001';
   const kept = '- 2026-12-01 Keep the old checkout [status:: superseded] (source: chat) ^d000001';
@@ -221,29 +234,29 @@ test('decision supersede: prints the preview and token as JSON, writes nothing; 
   const input = ['--date', '2026-12-14', '--text', 'Move to the new checkout', '--source', 'chat'];
   const preview = run(dir, ['decision', 'supersede', '^d000001', ...input]);
   expect([preview.stderr, preview.status]).toEqual(['', 0]);
-  const printed = JSON.parse(preview.stdout);
-  expect(printed).toEqual({
-    id: 'd000001', note: 'projects/shop.md', line: 5, before: old, after: kept, new: { line: 6, text: line }, token: printed.token,
+  expect(JSON.parse(preview.stdout)).toEqual({
+    id: 'd000001', note: 'projects/shop.md', line: 5, before: old, after: kept, new: { line: 6, text: line },
   });
-  expect(printed.token).toMatch(/^[0-9a-f]{32}$/);
   expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Decisions\n\n${old}\n`);
+  expect(existsSync(join(dir, 'config', 'tokens'))).toBe(false);
 
   // A bad call: no id, two ids, no text, an option given twice.
   for (const args of [[...input], ['d000001', 'd000002', ...input], ['d000001', '--date', '2026-12-14', '--source', 'chat'],
     ['d000001', ...input, '--source', 'mail']]) {
     expect(run(dir, ['decision', 'supersede', ...args]).status).toBe(2);
   }
-  const applied = run(dir, ['decision', 'supersede', 'd000001', ...input, '--token', printed.token]);
+  const applied = run(dir, ['decision', 'supersede', 'd000001', ...input, '--yes']);
   const d = JSON.parse(applied.stdout || '{}').id;
   expect(d).toMatch(/^d[0-9a-z]{6}$/);
   expect([applied.stdout, applied.stderr, applied.status]).toEqual([
     `${JSON.stringify({ note: 'projects/shop.md', id: d, line: 6, text: `${line} ^${d}`, supersedes: { id: 'd000001', line: 5, text: kept } })}\n`, '', 0,
   ]);
   expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Decisions\n\n${kept}\n${line} ^${d}\n`);
-  const again = run(dir, ['decision', 'supersede', 'd000001', ...input, '--token', printed.token]);
+  const again = run(dir, ['decision', 'supersede', 'd000001', ...input, '--yes']);
   expect([again.stdout, again.stderr, again.status]).toEqual([
-    '', 'sb decision supersede: refused: the token is unknown or was used; preview the change again\n', 1,
-  ]);  // A text that starts with a dash is a value, as in `sb decision add`.
+    '', 'sb decision supersede: projects/shop.md:5 is no accepted decision the core can supersede: its status is not accepted once\n', 1,
+  ]);
+  // A text that starts with a dash is a value, as in `sb decision add`.
   const dash = run(dir, ['decision', 'supersede', d, '--date', '2026-12-15', '--text', '-20% budget', '--source', 'chat']);
   expect([dash.stderr, dash.status]).toEqual(['', 0]);
   expect(JSON.parse(dash.stdout).new.text).toBe(`- 2026-12-15 -20% budget [status:: accepted] [supersedes:: ^${d}] (source: chat)`);

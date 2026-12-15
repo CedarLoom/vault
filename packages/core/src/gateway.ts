@@ -299,8 +299,7 @@ async function lock(home: string, wait: number) {
 
 const blank = (line: string) => line.trim() === '';
 
-// The vault's real path, after a check that the config folder, which holds the lock, the audit log and the tokens,
-// lies outside it.
+// The vault's real path, after a check that the config folder, which holds the lock and the audit log, lies outside it.
 export function outsideVault(home: string, vault: string) {
   const root = realpathSync(vault);
   const config = realpathSync(home);
@@ -1274,14 +1273,13 @@ export async function fill(home: string, snapshot: Snapshot, given: string, line
 }
 
 // A tick of one line: its block id, 1-based line number and text before and after, each with its line ending, and its
-// state before (`open` or `doing`). `check` throws for a token that no longer allows it; `redeem` uses the token up.
+// state before (`open` or `doing`). `check` throws for a tick that is no longer the one computed before the lock.
 export type Tick = {
-  id: string; line: number; before: string; after: string; from: string; check: () => void; redeem: () => void;
+  id: string; line: number; before: string; after: string; from: string; check: () => void;
 };
 
 // Replaces the line `line` of the snapshot's note, which must be `before` and hold ` ^<id>`, by `after`: every other
-// byte of the note stays. Under the lock, `check` runs before the journal and `redeem` right before the note write,
-// so a token ticks at most once; a write that fails after it leaves the note as it was and the token used. One
+// byte of the note stays. Under the lock, `check` runs before the journal, so what is written is what was checked. One
 // `item.state_changed` event from `from` to `done` follows the batch. The note follows the people policy's refusal of a
 // note (people.ts), without a rewrite or a `consent` key: the tick changes its line only. The screen reads the line
 // after the tick. The rest is the batch's (batch); a dry run runs `check` and writes nothing.
@@ -1289,7 +1287,7 @@ export async function tick(home: string, snapshot: Snapshot, change: Tick, optio
   checkClient(options.client);
   const note = snapshot.path;
   const file = locate(snapshot.vault, note);
-  const { id, line, before, after, from, check, redeem } = change;
+  const { id, line, before, after, from, check } = change;
   const text = after.replace(/\r?\n$/, '');
   const [added] = await batch(home, snapshot.vault, note, 'tick',
     (root) => noteRefusal(policyPaths(root, note, file, realpathSync.native(file)), policy(home)) ?? [text],
@@ -1308,11 +1306,7 @@ export async function tick(home: string, snapshot: Snapshot, change: Tick, optio
       const changed = [...lines.slice(0, line - 1), after, ...lines.slice(line)].join('');
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
       return [{
-        path, text: changed, added: [{ id, line, text }],
-        put: () => {
-          redeem();
-          replace(file, note, changed, now.stat);
-        },
+        path, text: changed, added: [{ id, line, text }], put: () => replace(file, note, changed, now.stat),
       }];
     },
     (_, at) => [{ type: 'item.state_changed', id, from, to: 'done', note, client: options.client, at }]);
@@ -1320,18 +1314,16 @@ export async function tick(home: string, snapshot: Snapshot, change: Tick, optio
 }
 
 // A supersede of one decision line: its block id, 1-based line number and text before and after, each with its line
-// ending; the new decision line as given and as the people policy writes it, which its preview showed. `check` throws
-// for a token that no longer allows it; `redeem` uses the token up.
+// ending; the new decision line as given and as the people policy writes it, as computed before the lock. `check`
+// throws for a supersede that is no longer the one computed before the lock.
 export type Supersede = {
   id: string; line: number; before: string; after: string; text: string; written: string; check: () => void;
-  redeem: () => void;
 };
 
 // Replaces the line `line` of the snapshot's note, which must be `before` and hold ` ^<id>`, by `after`, and adds the
 // new decision line under the note's first `## Decisions` with a new block id: every other byte of the note stays,
 // apart from the `consent` key a people note gets. It returns the old line, then the new one, each with its line
-// number after the write. Under the lock, `check` runs before the journal and `redeem` right before the note write, so
-// a token supersedes at most once; a write that fails after it leaves the note as it was and the token used. One
+// number after the write. Under the lock, `check` runs before the journal, so what is written is what was checked. One
 // `decision.superseded` event follows the batch. The new line follows the people policy as an append's does, and the
 // screen reads the old line after the edit and the new line as given and as written. Throws ConflictError, and writes
 // nothing, when the policy writes the new line otherwise than `written`. The rest is the batch's (batch); a dry run runs
@@ -1340,7 +1332,7 @@ export async function supersede(home: string, snapshot: Snapshot, change: Supers
   checkClient(options.client);
   const note = snapshot.path;
   const file = locate(snapshot.vault, note);
-  const { id, line, before, after, text, written, check, redeem } = change;
+  const { id, line, before, after, text, written, check } = change;
   const edited = after.replace(/\r?\n$/, '');
   let item: Addition = { kind: 'decision', text };
   let consent: string | undefined;
@@ -1360,7 +1352,7 @@ export async function supersede(home: string, snapshot: Snapshot, change: Supers
       if (!ends(before) || !ends(after.replace(/\r?\n$/, '')) || /[\r\n]/.test(edited) || !edited.isWellFormed()) {
         throw new Error(`a supersede changes one line that holds ^${id}`);
       }
-      if (item.text !== written) throw new ConflictError('the people notes changed after the preview; preview it again');
+      if (item.text !== written) throw new ConflictError('the people notes changed after they were read; run it again');
       validate(item);
     },
     (write) => {
@@ -1377,11 +1369,7 @@ export async function supersede(home: string, snapshot: Snapshot, change: Supers
       const old = { id, line: next.line <= moved ? moved + 1 : moved, text: edited };
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
       return [{
-        path, text: final, added: [old, next],
-        put: () => {
-          redeem();
-          replace(file, note, final, now.stat);
-        },
+        path, text: final, added: [old, next], put: () => replace(file, note, final, now.stat),
       }];
     },
     (pair, at) => [{ type: 'decision.superseded', id, by: pair[1].id, note, client: options.client, at }]);
@@ -1399,13 +1387,13 @@ function remove(file: string, path: string, read: Stat) {
 // notes and mentions it counts.
 export type ForgetNote = { note: string; snapshot?: Snapshot; text: string | null; line?: string; notes: number; mentions: number };
 // A forget: its notes in the order they are written, the person note last; the new texts the screen reads; and its
-// token's guard, which checks the forget as previewed again.
+// guard, which checks under the lock that the forget is still the one computed before it.
 export type Forget = { notes: ForgetNote[]; texts: string[]; guard?: Guard };
 
 // Forgets a person: each note of the change as given, in one batch and one commit whose subject, audit line and
 // `person.forgotten` event hold the counts and no name or path. A note that changed after its snapshot refuses the
 // forget (ConflictError); a missing daily note is created, one that appeared meanwhile refuses it. The guard runs under
-// the lock and the token goes with the first write. The rest is the batch's (batch).
+// the lock. The rest is the batch's (batch).
 export async function forget(home: string, vault: string, change: Forget, options: Options) {
   checkClient(options.client);
   const { notes, texts, guard } = change;
@@ -1438,13 +1426,6 @@ export async function forget(home: string, vault: string, change: Forget, option
         const path = relative(where.root, file).split(sep).join('/');
         return { path, text, added, counts, put: () => putNew(where.folder, where.missing, file, text, 0o644, entry.note) };
       });
-      if (guard && list[0]) {
-        const put = list[0].put;
-        list[0].put = () => {
-          guard.redeem();
-          put();
-        };
-      }
       return list;
     },
     (_, at) => [{ type: 'person.forgotten', count: mentions, at }]);
@@ -1470,8 +1451,8 @@ export type NoteWrite = { note: string; fresh?: string } & (
   | { kind: 'front'; change: FrontChange }
   | { kind: 'home'; project: string }
 );
-// A confirmation token of a batch: `check` throws for a token that no longer allows it, `redeem` uses it up.
-export type Guard = { check: () => void; redeem: () => void };
+// The guard of a batch: `check`, under the lock, throws for a change that is no longer the one computed before it.
+export type Guard = { check: () => void };
 
 // The most lines of the weekly status, the five-minute limit of templates/core.md for the whole section.
 const WEEKLY_MAX = 20;
@@ -1643,9 +1624,8 @@ function checkWrite(write: NoteWrite) {
 // note it refuses refuses the batch; record, meeting, view and new note lines go in as the policy rewrites them, and a
 // people note they reach gets the `consent` key; a front matter change gets neither, as a tick. The screen reads each
 // write's new lines, as given and as rewritten. With `drop`, the daily run's batches leave out a line the screen finds
-// instead of refusing (drop below). `guard` checks a token under the lock before the journal and uses it up right before
-// the first note write. Returns the added lines with their notes, the notes it changed, and why a Home.md entry or a
-// line stayed out.
+// instead of refusing (drop below). `guard` checks the change under the lock before the journal. Returns the added
+// lines with their notes, the notes it changed, and why a Home.md entry or a line stayed out.
 // The rest is the batch's.
 export async function writeNotes(
   home: string, vault: string, op: 'view' | 'front' | Multi, given: NoteWrite[], options: Options & { guard?: Guard; drop?: boolean },
@@ -1800,18 +1780,7 @@ export async function writeNotes(
         list.push({ path, text: bytes, added, put: () => putNew(where.folder, where.missing, file, bytes, 0o644, note) });
       }
     }
-    if (options.guard) {
-      options.guard.check();
-      const firstStep = list[0];
-      const { redeem } = options.guard;
-      if (firstStep) {
-        const put = firstStep.put;
-        firstStep.put = () => {
-          redeem();
-          put();
-        };
-      }
-    }
+    options.guard?.check();
     return list;
   };
   // Leaves out each line of `base` whose text, as given or as the policy rewrote it in `writes`, the screen found.
@@ -1934,8 +1903,8 @@ export type Move = { from: string; date: string } | { from: string; back: string
 // or where the volume has none by an exclusive copy, before the source goes. Each folder of the target path must have
 // its real path inside the vault; a missing one is made. The batch, op `move`, has an audit line with the hash of both
 // paths, and no commit (`uncommitted: raw`): raw material stays out of git. It reads no text, so neither the people
-// policy nor the screen applies, and it emits no event. `guard` checks a token under the lock and uses it up right
-// before the move. The rest is the batch's.
+// policy nor the screen applies, and it emits no event. `guard` checks the move under the lock before the journal. The
+// rest is the batch's.
 export async function moveFile(home: string, vault: string, move: Move, options: Options & { guard?: Guard }) {
   checkClient(options.client);
   const { from } = move;
@@ -2022,12 +1991,7 @@ export async function moveFile(home: string, vault: string, move: Move, options:
       }
     };
     options.guard?.check();
-    const redeem = options.guard?.redeem;
-    const guarded = () => {
-      redeem?.();
-      put();
-    };
-    return [{ path: dest, text: '', added: [], put: guarded, keep: 'raw', moved: sha256(`${from}\0${dest}`) }];
+    return [{ path: dest, text: '', added: [], put, keep: 'raw', moved: sha256(`${from}\0${dest}`) }];
   }, () => []);
   return dest;
 }

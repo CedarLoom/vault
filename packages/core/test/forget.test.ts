@@ -1,12 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { forgetPerson, type ForgetInput, previewForget } from '../src/forget.ts';
-import { append, read, RuleError, type VaultEvent } from '../src/gateway.ts';
+import { append, ConflictError, read, RuleError, type VaultEvent } from '../src/gateway.ts';
 import { ShapeError } from '../src/ops.ts';
-import { TokenError } from '../src/token.ts';
 
 // A scratch config folder and vault per test, with the crm pack on, and a git identity of their own.
 let dir: string;
@@ -74,15 +73,16 @@ const metRiya = '- 2026-12-02 Met Riya Patel [project:: [[shop]]] (source: chat)
 const edits = [{ note: 'projects/shop.md', line: 12, text: metRiya }];
 const input = (more: Partial<ForgetInput> = {}): ForgetInput => ({ person, date, edits, ...more });
 
-test('forget token: no token, another vault state or other edits are refused; the token deletes and edits as previewed, once', async () => {
+test('forget: the preview writes nothing; a row that still needs a text refuses the forget; the forget deletes and edits as previewed', async () => {
   put('projects/shop.md', shop);
   put('projects/other.md', '# Other\n\n## Log\n- 2026-12-05 Sammy reviewed it (source: chat)\n');
   put(`daily/${date}.md`, `# ${date}\n\n## Log\n- ${date} Called Sam Lee (source: chat)\n`);
+  const before = tree();
   const first = await previewForget(home, vault, input({ edits: [] }), options);
   expect(first.needs).toEqual([{ note: 'projects/shop.md', line: 12, text: shop.split('\n')[11] }]);
-  expect(first.token).toBeUndefined();
+  await expect(forgetPerson(home, vault, input({ edits: [] }), options)).rejects.toThrow(ShapeError);
+  await expect(forgetPerson(home, vault, input({ edits: [] }), options)).rejects.toThrow('1 rows still need a text; give them with --edits');
   const preview = await previewForget(home, vault, input(), options);
-  expect(preview.token).toMatch(/^[0-9a-f]{32}$/);
   expect(preview.counts).toEqual({ notes: 4, mentions: 6 });
   expect(preview.delete.map(({ note, line, taken }) => `${note}:${line}${taken ? ' taken' : ''}`)).toEqual([
     `daily/${date}.md:4`, 'projects/other.md:4', 'projects/shop.md:10', 'projects/shop.md:11 taken', 'projects/shop.md:16',
@@ -90,19 +90,11 @@ test('forget token: no token, another vault state or other edits are refused; th
   ]);
   expect(preview.front).toEqual([{ note: 'projects/shop.md', line: 3, text: '  - "[[Sam Lee]]"' }]);
   expect(preview.kept.unsure).toEqual([{ note: 'projects/shop.md', line: 13, text: '- 2026-12-03 Sam said hello (source: chat)' }]);
-  const before = tree();
-  await expect(forgetPerson(home, vault, input(), 'f'.repeat(32), options)).rejects.toThrow(TokenError);
-  await expect(forgetPerson(home, vault, input({ edits: [{ ...edits[0], text: metRiya.replace('Met', 'Saw') }] }), preview.token!, options))
-    .rejects.toThrow(TokenError);
-  // A byte outside every planned row binds too.
-  put('projects/shop.md', shop.replace('keep', 'kept'));
-  await expect(forgetPerson(home, vault, input(), preview.token!, options)).rejects.toThrow(TokenError);
-  put('projects/shop.md', shop);
   expect(tree()).toEqual(before);
+  expect(readdirSync(home)).toEqual(['config.json']);
 
-  const again = await previewForget(home, vault, input(), options);
   const events: VaultEvent[] = [];
-  const result = await forgetPerson(home, vault, input(), again.token!, { ...options, onEvent: (event) => events.push(event) });
+  const result = await forgetPerson(home, vault, input(), { ...options, onEvent: (event) => events.push(event) });
   expect(result).toMatchObject({ notes: 4, mentions: 6, daily: { note: `daily/${date}.md` } });
   const id = result.daily.id;
   expect(existsSync(join(vault, person))).toBe(false);
@@ -113,9 +105,6 @@ test('forget token: no token, another vault state or other edits are refused; th
   expect(at('projects/other.md')).toBe('# Other\n\n## Log\n');
   expect(at(`daily/${date}.md`)).toBe(`# ${date}\n\n## Log\n- ${date} Forgot a person: 4 notes, 6 mentions (source: chat) ^${id}\n`);
   expect(events).toEqual([{ type: 'person.forgotten', count: 6, at: expect.any(String) }]);
-  await expect(forgetPerson(home, vault, input(), again.token!, options)).rejects.toThrow(TokenError);
-  // The first preview's grant went with the forget.
-  expect(readdirSync(join(home, 'tokens'))).toEqual([]);
 });
 
 test('forget edit: a row naming others needs a text or an explicit delete; a text that names the person or changes the row is refused', async () => {
@@ -147,10 +136,10 @@ test('forget edit: a row naming others needs a text or an explicit delete; a tex
   }
   rmSync(join(vault, 'projects/plain.md'));
   expect(tree()).toEqual(before);
-  // An explicit delete of a row naming others is shown and bound.
+  // An explicit delete of a row naming others is shown, and the row needs no text then.
   const deleted = await previewForget(home, vault, row(null), options);
   expect(deleted.delete.find((entry) => entry.line === 12)).toEqual({ note: 'projects/shop.md', line: 12, text: shop.split('\n')[11], taken: false, others: true });
-  expect(deleted.token).toMatch(/^[0-9a-f]{32}$/);
+  expect(deleted.needs).toEqual([]);
 });
 
 test('forget first name: first-name-only rows and a name another person note shares are unsure and kept, unless --first-name takes them', async () => {
@@ -165,8 +154,7 @@ test('forget first name: first-name-only rows and a name another person note sha
   expect(all.needs.map(({ line }) => line)).toEqual([4]);
   expect(all.delete.map(({ line }) => line)).toEqual([3, 5]);
   const drop = { person, date, firstName: true, edits: [{ note: 'projects/team.md', line: 4, text: null }] };
-  const token = (await previewForget(home, vault, drop, options)).token!;
-  await forgetPerson(home, vault, drop, token, options);
+  await forgetPerson(home, vault, drop, options);
   expect(at('projects/team.md')).toBe('# Team\n\n');
 });
 
@@ -187,7 +175,7 @@ test('forget kept: rules.md, inbox/ and archive/ files, other files and front ma
     { note: 'projects/pair.md', line: 2, text: 'people: Sam Lee, Riya Patel' },
   ]);
   const before = tree();
-  await forgetPerson(home, vault, { person, date }, preview.token!, options);
+  await forgetPerson(home, vault, { person, date }, options);
   const after = tree();
   for (const path of ['rules.md', 'inbox/mail.txt', 'inbox/other.txt', 'projects/meet.md', 'projects/pair.md', 'projects/Sam Lee interview.md', 'projects/Sam Lee photo.png']) {
     expect(after[path]).toBe(before[path]);
@@ -202,8 +190,7 @@ test('forget audit: one commit without a name or path deletes the note from the 
   git('commit', '-q', '-m', 'start');
   put('projects/staged.md', '# Staged\n');
   git('add', 'projects/staged.md');
-  const preview = await previewForget(home, vault, input(), options);
-  const result = await forgetPerson(home, vault, input(), preview.token!, options);
+  const result = await forgetPerson(home, vault, input(), options);
   const subject = git('log', '-1', '--format=%s').trim();
   expect(subject).toBe(`test: forget a person in 2 notes, 4 mentions, ${result.daily.id}`);
   expect(git('show', '--name-status', '--format=', 'HEAD').trim().split('\n').sort())
@@ -222,8 +209,7 @@ test('forget commits only its result: the person\'s uncommitted text and an untr
   // The person note is untracked; the project note has an uncommitted line naming the person.
   put('projects/shop.md', `${shop}- 2026-12-05 Sam Lee told me the secret plan (source: chat)\n`);
   const edit = [...edits, { note: 'projects/shop.md', line: 21, text: null }];
-  const preview = await previewForget(home, vault, input({ edits: edit }), options);
-  await forgetPerson(home, vault, input({ edits: edit }), preview.token!, options);
+  await forgetPerson(home, vault, input({ edits: edit }), options);
   expect(git('log', '--format=%s').trim().split('\n')).toHaveLength(2);
   expect(git('show', '--name-status', '--format=', 'HEAD').trim().split('\n').sort()).toEqual(['A\tdaily/2026-12-15.md', 'M\tprojects/shop.md']);
   const blobs = git('rev-list', '--all', '--objects').trim().split('\n').map((line) => line.split(' ')[0]);
@@ -255,9 +241,8 @@ test('forget consent: forget runs without the crm pack or its consent, and in ro
     config(data);
     const preview = await previewForget(home, vault, { person, date }, options);
     expect(preview.delete).toEqual([{ note: 'projects/team.md', line: 3, text: 'Sam Lee left.', taken: false, others: false }]);
-    expect(preview.token).toMatch(/^[0-9a-f]{32}$/);
   }
-  await forgetPerson(home, vault, { person, date }, (await previewForget(home, vault, { person, date }, options)).token!, options);
+  await forgetPerson(home, vault, { person, date }, options);
   expect(existsSync(join(vault, person))).toBe(false);
   expect(at('projects/team.md')).toBe('# Team\n\n');
 });
@@ -269,14 +254,12 @@ test('forget audit: an edit the rules screen refuses writes nothing but a blocke
   const before = tree();
   await expect(previewForget(home, vault, salary, options)).rejects.toThrow(RuleError);
   expect(tree()).toEqual(before);
-  expect(existsSync(join(home, 'tokens'))).toBe(false);
 });
 
 test('forget audit: a delete that fails after the edits landed commits those with their counts, and a pending journal is completed', async () => {
   put('projects/shop.md', shop);
-  const preview = await previewForget(home, vault, input(), options);
   chmodSync(join(vault, 'people'), 0o555);
-  await expect(forgetPerson(home, vault, input(), preview.token!, options)).rejects.toThrow(/^the forget: 2 of its notes were written but 1 of its notes stayed as they were: EACCES$/);
+  await expect(forgetPerson(home, vault, input(), options)).rejects.toThrow(/^the forget: 2 of its notes were written but 1 of its notes stayed as they were: EACCES$/);
   chmodSync(join(vault, 'people'), 0o755);
   expect(existsSync(join(vault, person))).toBe(true);
   expect(at('projects/shop.md')).not.toContain('Sam Lee shipped');
@@ -294,22 +277,25 @@ test('forget audit: a delete that fails after the edits landed commits those wit
   expect(existsSync(join(home, 'audit.pending'))).toBe(false);
 });
 
-test('forget token: the token of another person, or a note that changes between the preview and the forget, refuses it', async () => {
-  const riya = await previewForget(home, vault, { person: 'people/Riya Patel.md', date }, options);
-  await expect(forgetPerson(home, vault, { person, date }, riya.token!, options)).rejects.toThrow(TokenError);
+test('forget reads its plan again under the vault lock: a note that names the person while the forget waits refuses it', async () => {
   put('projects/shop.md', shop);
-  const preview = await previewForget(home, vault, input(), options);
-  put('projects/shop.md', `${shop}more\n`);
-  await expect(forgetPerson(home, vault, input(), preview.token!, options)).rejects.toThrow(TokenError);
+  const lock = join(home, 'vault.lock');
+  writeFileSync(lock, `${JSON.stringify({ pid: process.pid, host: hostname() })}\n`);
+  setTimeout(() => {
+    put('projects/late.md', '# Late\n\nSam Lee called.\n');
+    rmSync(lock);
+  }, 200);
+  await expect(forgetPerson(home, vault, input(), { ...options, wait: 5000 })).rejects.toThrow(ConflictError);
+  expect(at('projects/shop.md')).toBe(shop);
   expect(existsSync(join(vault, person))).toBe(true);
+  expect(existsSync(join(vault, `daily/${date}.md`))).toBe(false);
 });
 
 test('forget extent: a fence that opens a code block takes the block, and a text row its setext underline', async () => {
   put('projects/code.md', '# Code\n\n```Sam Lee\nx\n```\n\nRiya wrote.\n\nSam Lee\n=======\n\nafter\n');
   // A shorter fence inside a block closes nothing; a block right after another one's closer opens with its fence.
   put('projects/fences.md', '````Sam Lee\nx\n```\ny\n````\n```\na\n```\n```Sam Lee\nb\n```\n\n# After\nkept\n');
-  const preview = await previewForget(home, vault, { person, date }, options);
-  await forgetPerson(home, vault, { person, date }, preview.token!, options);
+  await forgetPerson(home, vault, { person, date }, options);
   expect(at('projects/code.md')).toBe('# Code\n\n\nRiya wrote.\n\n\nafter\n');
   expect(at('projects/fences.md')).toBe('```\na\n```\n\n# After\nkept\n');
 });
@@ -319,6 +305,6 @@ test.skipIf(!existsSync(tmpdir().toUpperCase()))('forget case: a People/ folder 
   renameSync(join(vault, 'people'), join(vault, 'People'));
   const preview = await previewForget(home, vault, { person, date }, options);
   expect(preview.delete).toEqual([]);
-  await forgetPerson(home, vault, { person, date }, preview.token!, options);
+  await forgetPerson(home, vault, { person, date }, options);
   expect(readdirSync(join(vault, 'People'))).toEqual(['Riya Patel.md']);
 });

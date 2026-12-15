@@ -533,7 +533,6 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
         changed = contentHash(readFileSync(join(vault, 'inbox', f.file))) !== f.hash;
         if (changed) throw new ConflictError(`inbox/${f.file} changed after the plan was checked, so it stays in inbox/ for a new plan`);
       },
-      redeem: () => {},
     };
     let dest;
     try {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
@@ -389,17 +389,16 @@ test('a yes writes its record and Done lines before its change: a daily note it 
   const { home, vault, templates, at, write } = scratch();
   write('projects/web.md', '---\nstatus: active\n---\n# web\n');
   const { id } = check(vault, { templates: [] }, templates).findings.find((f) => f.check === 'front-matter-missing' && f.ask)!;
-  const { token } = previewAnswer(home, vault, { templates: [] }, templates, id, '2026-12-14');
   chmodSync(at('daily'), 0o555);
   try {
-    await expect(answerYes(home, vault, { templates: [] }, templates, id, token, { client: 'test' })).rejects.toThrow();
+    await expect(answerYes(home, vault, { templates: [] }, templates, id, '2026-12-14', { client: 'test' })).rejects.toThrow();
   } finally {
     chmodSync(at('daily'), 0o755);
   }
   assert.equal(readFileSync(at('projects/web.md'), 'utf8'), '---\nstatus: active\n---\n# web\n');
 });
 
-test('undo goes on with the other moves when its first move back fails after the token is used', { skip: root }, async () => {
+test('undo goes on with the other moves when its first move back fails after its check passed', { skip: root }, async () => {
   const { home, vault, at } = scratch();
   const id = 'H-0000000f';
   mkdirSync(at('inbox/web'));
@@ -412,10 +411,9 @@ test('undo goes on with the other moves when its first move back fails after the
     `- Done ${id}: moved "inbox/b.txt" to "archive/2026-12-01/b.txt"`,
     `- Done ${id}: moved "inbox/web/a.txt" to "archive/2026-12-01/web/a.txt"`, '',
   ].join('\n'));
-  const { token } = previewUndo(home, vault, id, '2026-12-14');
   chmodSync(at('inbox/web'), 0o555);
   try {
-    await expect(undo(home, vault, id, token, { client: 'test' })).rejects.toThrow(/moved archive\/2026-12-01\/b\.txt back to inbox\/b\.txt; but not reversed/);
+    await expect(undo(home, vault, id, '2026-12-14', { client: 'test' })).rejects.toThrow(/moved archive\/2026-12-01\/b\.txt back to inbox\/b\.txt; but not reversed/);
   } finally {
     chmodSync(at('inbox/web'), 0o755);
   }
@@ -429,13 +427,13 @@ test('a Health heading with a block id holds the Done lines undo reads', () => {
   assert.deepEqual(previewUndo(home, vault, 'H-0000000e', '2026-12-14').steps, [{ moved: 'inbox/b.txt', to: 'archive/2026-12-01/b.txt' }]);
 });
 
-test('a no on a later day refuses the yes of an earlier preview', async () => {
+test('a no on a later day refuses a yes after it', async () => {
   const { home, vault, templates, at, write } = scratch();
   write('projects/web.md', '---\nstatus: active\n---\n# web\n');
   const { id } = check(vault, { templates: [] }, templates).findings.find((f) => f.check === 'front-matter-missing' && f.ask)!;
-  const { token } = previewAnswer(home, vault, { templates: [] }, templates, id, '2026-12-14');
+  previewAnswer(home, vault, { templates: [] }, templates, id, '2026-12-14');
   await answerNo(home, vault, { templates: [] }, templates, id, '2026-12-15', { client: 'test' });
-  await expect(answerYes(home, vault, { templates: [] }, templates, id, token, { client: 'test' })).rejects.toThrow(`refused: ${id} was answered no after its preview`);
+  await expect(answerYes(home, vault, { templates: [] }, templates, id, '2026-12-16', { client: 'test' })).rejects.toThrow(`refused: ${id} was answered no`);
   assert.equal(readFileSync(at('projects/web.md'), 'utf8'), '---\nstatus: active\n---\n# web\n');
 });
 
@@ -443,32 +441,42 @@ test('an archive move whose Done line has no place in the daily note leaves the 
   const { home, vault, templates, at, write } = scratch();
   write('inbox/a.txt', 'a');
   const { id } = check(vault, { templates: [] }, templates).findings.find((f) => f.check === 'inbox-old')!;
-  const { token } = previewAnswer(home, vault, { templates: [] }, templates, id, '2026-12-14');
   // An open fence: the Health block the record would go under is inside code.
   writeFileSync(at('daily/2026-12-14.md'), '# 2026-12-14\n\n```\n');
-  await expect(answerYes(home, vault, { templates: [] }, templates, id, token, { client: 'test' })).rejects.toThrow();
+  await expect(answerYes(home, vault, { templates: [] }, templates, id, '2026-12-14', { client: 'test' })).rejects.toThrow();
   assert.equal(readFileSync(at('inbox/a.txt'), 'utf8'), 'a');
   assert.equal(existsSync(at('archive')) && readdirSync(at('archive'), { recursive: true }).length > 0, false);
 });
 
-test('an archive move is refused when the file changed after the preview, even at the same size and time', async () => {
+// Holds the vault lock of `home` and runs `change` before it lets the lock go, so the change lands between an edit's
+// computation and its check under the lock.
+function holdLock(home: string, change: () => void) {
+  const lock = join(home, 'vault.lock');
+  writeFileSync(lock, `${JSON.stringify({ pid: process.pid, host: hostname() })}\n`);
+  setTimeout(() => {
+    change();
+    rmSync(lock);
+  }, 200);
+}
+
+test('an archive move is refused when the file changes while the yes waits for the lock, even at the same size and time', async () => {
   const { home, vault, templates, at, write } = scratch();
   write('inbox/a.txt', 'a');
   const { id } = check(vault, { templates: [] }, templates).findings.find((f) => f.check === 'inbox-old')!;
-  const { token } = previewAnswer(home, vault, { templates: [] }, templates, id, '2026-12-14');
-  write('inbox/a.txt', 'b');
-  await expect(answerYes(home, vault, { templates: [] }, templates, id, token, { client: 'test' })).rejects.toThrow('refused: the question changed after its preview; preview it again');
+  holdLock(home, () => write('inbox/a.txt', 'b'));
+  await expect(answerYes(home, vault, { templates: [] }, templates, id, '2026-12-14', { client: 'test', wait: 5000 }))
+    .rejects.toThrow(`the question ${id} changed after it was read; run it again`);
   assert.equal(readFileSync(at('inbox/a.txt'), 'utf8'), 'b');
 });
 
-test('undo is refused when the archived file changed after its preview', async () => {
+test('undo is refused when the archived file changes while it waits for the lock', async () => {
   const { home, vault, at } = scratch();
   mkdirSync(at('archive/2026-12-01'), { recursive: true });
   writeFileSync(at('archive/2026-12-01/b.txt'), 'b');
   writeFileSync(at('daily/2026-12-01.md'), ['# 2026-12-01', '', '## Review', '', '### Health', '', '- Done H-0000000d: moved "inbox/b.txt" to "archive/2026-12-01/b.txt"', ''].join('\n'));
-  const { token } = previewUndo(home, vault, 'H-0000000d', '2026-12-14');
-  writeFileSync(at('archive/2026-12-01/b.txt'), 'c');
-  await expect(undo(home, vault, 'H-0000000d', token, { client: 'test' })).rejects.toThrow('refused: the changes changed after the preview; preview it again');
+  holdLock(home, () => writeFileSync(at('archive/2026-12-01/b.txt'), 'c'));
+  await expect(undo(home, vault, 'H-0000000d', '2026-12-14', { client: 'test', wait: 5000 }))
+    .rejects.toThrow('the changes of H-0000000d changed after they were read; run it again');
   assert.equal(readFileSync(at('archive/2026-12-01/b.txt'), 'utf8'), 'c');
   assert.equal(existsSync(at('inbox/b.txt')), false);
 });
@@ -478,7 +486,6 @@ test('undo reverses the change of a merge that landed and passes over the one th
   writeFileSync(at('projects/web.md'), '---\nstatus: active\npeople: []\n---\n# web\n');
   writeFileSync(at('daily/2026-12-01.md'), ['# 2026-12-01', '', '## Review', '', '### Health', '',
     '- Done H-0000000c: added "people: []" to "projects/web.md"', '- Done H-0000000c: added "source: chat" to "projects/web.md"', ''].join('\n'));
-  const { token } = previewUndo(home, vault, 'H-0000000c', '2026-12-14');
-  assert.deepEqual(await undo(home, vault, 'H-0000000c', token, { client: 'test' }), ['reversed in projects/web.md', 'recorded H-0000000c: no in daily/2026-12-14.md']);
+  assert.deepEqual(await undo(home, vault, 'H-0000000c', '2026-12-14', { client: 'test' }), ['reversed in projects/web.md', 'recorded H-0000000c: no in daily/2026-12-14.md']);
   assert.equal(readFileSync(at('projects/web.md'), 'utf8'), '---\nstatus: active\n---\n# web\n');
 });

@@ -1,8 +1,8 @@
 // The record operations of the write gateway: each writes one line in its kind's shape of docs/architecture/data-model.md
 // §2 under its heading, through append, and skips a line whose twin the note holds. A derived note and the review
 // criteria of goals.md go through create and fill; a task is ticked through tick, and a decision superseded through
-// supersede, each with the token of its preview.
-import { existsSync, realpathSync, statSync } from 'node:fs';
+// supersede, each after its preview and checked again under the vault lock.
+import { existsSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { Achievement, Commitment, Decision, Goals, IsoDate, Log, Meeting, Task } from '@second-brain/schema';
 import {
@@ -16,7 +16,6 @@ import { notePaths } from './paths.ts';
 import { asWritten, noteLines } from './people.ts';
 import { type Item, normalized, records } from './records.ts';
 import { rules, screen } from './screen.ts';
-import { bindOf, grantOf, issue, redeem, TokenError } from './token.ts';
 
 // A new task. Each value is one line; a date is YYYY-MM-DD; `reopens` is the block id of the closed task, without caret.
 export type TaskInput = { text: string; source: string; due?: string; created?: string; ref?: string; reopens?: string };
@@ -422,8 +421,8 @@ export function findItem(vault: string, id: string) {
 // the id, which no unreadable note may hide, is an open or doing task under `## Tasks` of a note outside inbox/ and
 // archive/ that the agent wrote, with its `(source: ...)`, and without a completion or cancelled date. The line after
 // it has `x` in its checkbox and ` [completion:: <date>]` right before its source; no other byte changes. Throws
-// ShapeError, as nothing may be ticked. `bind` hashes the vault's real path, the note path, line number and the line
-// before and after, so a token of one vault ticks no line of another.
+// ShapeError, as nothing may be ticked. `change` joins the note path, line number and the line before and after by NUL,
+// so the tick computed under the lock can be compared with the one computed before it.
 // The one line of the vault's notes that holds `^<id>`, for an in-place edit `op` of a line of `kind`, which no
 // unreadable note may hide: a top-level line of that kind, ending with the id, in a note outside inbox/ and archive/,
 // that the agent wrote, with its `(source: ...)`. Throws ShapeError for any other. Its snapshot, record, line with its
@@ -455,7 +454,7 @@ function editable(vault: string, id: string, op: string, kind: 'task' | 'decisio
 }
 
 function tickOf(vault: string, id: string, date: string) {
-  const { snapshot, item, before, parts, where, root } = editable(vault, id, 'tick', 'task');
+  const { snapshot, item, before, parts, where } = editable(vault, id, 'tick', 'task');
   if (!IsoDate.safeParse(date).success) throw new ShapeError(`a tick's date is a date YYYY-MM-DD: ${date}`);
   const from = item.record.state;
   if (from !== 'open' && from !== 'doing') throw new ShapeError(`${where} is no open task: ${from ?? 'no checkbox'}`);
@@ -467,9 +466,7 @@ function tickOf(vault: string, id: string, date: string) {
   if (back === undefined || back.source !== parts.source || back.id !== id || JSON.stringify(back.fields.completion) !== JSON.stringify([date])) {
     throw new ShapeError(`${where} would not read back ticked`);
   }
-  return {
-    snapshot, line: item.line, before, after, from, bind: bindOf([root, snapshot.path, String(item.line), before, after]),
-  };
+  return { snapshot, line: item.line, before, after, from, change: [snapshot.path, String(item.line), before, after].join('\0') };
 }
 
 // Throws ShapeError when the ticked line, read back, breaks the task schema, such as by a due date that is no date: the
@@ -488,56 +485,36 @@ function checkTicked(after: string) {
   }
 }
 
-// The vault's real path, after outsideVault, when the config folder's `tokens/`, where the grants lie (token.ts), is not
-// the vault: else a preview would write its grant into the vault.
-export function tokensOutside(home: string, vault: string) {
-  const root = outsideVault(home, vault);
-  const tokens = statSync(join(home, 'tokens'), { throwIfNoEntry: false });
-  const top = statSync(root);
-  if (tokens && tokens.dev === top.dev && tokens.ino === top.ino) {
-    throw new Error(`the vault ${vault} is the tokens folder of the config folder ${home}`);
-  }
-  return root;
-}
-
 // A line without its line ending, as a preview shows it.
 const bare = (text: string) => text.replace(/\r?\n$/, '');
 
-// A tick as its preview shows it: the line before and after, without line ending, and the token that allows it.
-export type TickPreview = { id: string; note: string; line: number; before: string; after: string; token: string };
+// A tick as its preview shows it: the line before and after, without line ending.
+export type TickPreview = { id: string; note: string; line: number; before: string; after: string };
 
-// `task tick <id>` without a token: the preview of the tick of the task line `^<id>` on `date` (tickOf) and a token for
-// it, stored in the config folder `home` (token.ts). The ticked line passes the task schema (checkTicked). It writes
-// nothing to the vault.
+// `task tick <id>` without `--yes`: the preview of the tick of the task line `^<id>` on `date` (tickOf). The ticked
+// line passes the task schema (checkTicked). It writes nothing.
 export function previewTick(home: string, vault: string, id: string, date: string): TickPreview {
-  tokensOutside(home, vault);
-  const { snapshot, line, before, after, bind } = tickOf(vault, id, date);
+  outsideVault(home, vault);
+  const { snapshot, line, before, after } = tickOf(vault, id, date);
   checkTicked(after);
-  const token = issue(home, { op: 'tick', id, date, bind });
-  return { id, note: snapshot.path, line, before: bare(before), after: bare(after), token };
+  return { id, note: snapshot.path, line, before: bare(before), after: bare(after) };
 }
 
-// `task tick <id> --token <token>`: ticks the task line `^<id>` as the token's preview showed it, through tick, and
-// uses the token up. Throws TokenError, and writes nothing, for a token that is missing, used, of another line, or
-// whose line changed after the preview; ShapeError when the line can no longer be ticked (tickOf) or the ticked line
-// breaks the task schema (checkTicked). Under the lock, after the screen, the checks of tickOf run again over the whole
-// vault, so a note that came to hold the id while the tick waited refuses it; a refusal there keeps the token. The rest
-// is tick's.
-export async function tickTask(home: string, vault: string, id: string, token: string, options: Options): Promise<Result> {
-  tokensOutside(home, vault);
-  const grant = grantOf(home, token);
-  if (grant.op !== 'tick' || grant.id !== id) throw new TokenError(`refused: the token is not for a tick of ^${id}`);
-  const { snapshot, line, before, after, from, bind } = tickOf(vault, id, grant.date);
-  const changed = new TokenError('refused: the line changed after its preview; preview it again');
-  if (bind !== grant.bind) throw changed;
+// `task tick <id> --yes`: ticks the task line `^<id>` on `date` as the vault is when it runs, through tick. Throws
+// ShapeError when the line cannot be ticked (tickOf) or the ticked line breaks the task schema (checkTicked). Under the
+// lock, after the screen, the checks of tickOf run again over the whole vault, so a note that came to hold the id while
+// the tick waited refuses it, and a tick other than the one computed before the lock throws ConflictError; either
+// writes nothing. The rest is tick's.
+export async function tickTask(home: string, vault: string, id: string, date: string, options: Options): Promise<Result> {
+  outsideVault(home, vault);
+  const { snapshot, line, before, after, from, change } = tickOf(vault, id, date);
   const added = await tick(home, snapshot, {
     id, line, before, after, from,
     check: () => {
-      const now = tickOf(vault, id, grant.date);
-      if (now.bind !== bind || grantOf(home, token).bind !== bind) throw changed;
+      const now = tickOf(vault, id, date);
+      if (now.change !== change) throw new ConflictError(`${snapshot.path}:${line} changed after it was read; run it again`);
       checkTicked(now.after);
     },
-    redeem: () => redeem(home, token),
   }, options);
   return options.dryRun ? { note: snapshot.path, dryRun: true, line, text: added.text } : { note: snapshot.path, ...added };
 }
@@ -548,9 +525,8 @@ export async function tickTask(home: string, vault: string, id: string, token: s
 // not before the old one's, which a decision without a date does not check. The line after it holds
 // `[status:: superseded]` in place of its one `[status:: accepted]`; no other byte changes. The new line is the
 // decision line of `input` with `[supersedes:: ^<id>]` after its status, and `written` that line as the people policy
-// writes it (people.ts), or `refused` its refusal. Throws ShapeError, as nothing may be superseded. `bind` hashes the
-// vault's real path, the note path, line number, the line before and after, the new line as given and as written, and
-// the note's text.
+// writes it (people.ts), or `refused` its refusal. Throws ShapeError, as nothing may be superseded. `change` joins by
+// NUL the note path, line number, the line before and after, the new line as given and as written, and the note's text.
 // The new line's shape check, whose errors can quote the text, is `draft.verify`, which runs after the screen.
 function supersedeOf(home: string, vault: string, id: string, input: DecisionInput) {
   const { snapshot, item, before, parts, where, root } = editable(vault, id, 'supersede', 'decision');
@@ -570,16 +546,15 @@ function supersedeOf(home: string, vault: string, id: string, input: DecisionInp
   const written = asWritten(home, root, [draft.line]);
   const base = { snapshot, line: item.line, before, after, draft };
   if (!Array.isArray(written)) return { ...base, refused: written };
-  // The whole note, so the new line lands where the preview put it.
-  const bind = bindOf([root, snapshot.path, String(item.line), before, after, draft.line, written[0], snapshot.text]);
-  return { ...base, refused: undefined, written: written[0], bind };
+  // The whole note, so the new line lands where the computation before the lock put it.
+  const change = [snapshot.path, String(item.line), before, after, draft.line, written[0], snapshot.text].join('\0');
+  return { ...base, refused: undefined, written: written[0], change };
 }
 
 // A supersede as its preview shows it: the old line's number in the note now, the old line before and after, and the
-// new line as written with its line number in the note after the write, each without line ending and block id, and
-// the token that allows it.
+// new line as written with its line number in the note after the write, each without line ending and block id.
 export type SupersedePreview = {
-  id: string; note: string; line: number; before: string; after: string; new: { line: number; text: string }; token: string;
+  id: string; note: string; line: number; before: string; after: string; new: { line: number; text: string };
 };
 // A supersede as written: the new line, and the old line after the edit, each with its line number in the note after
 // the write; for a dry run the new line without its block id.
@@ -589,58 +564,50 @@ export type SupersedeResult =
 
 const withoutId = (text: string) => text.replace(/ \^[0-9a-z]{7}$/, '');
 
-// `decision supersede <id>` without a token: the preview of the supersede of the decision line `^<id>` by a new decision
-// of `input` (supersedeOf), and a token for it, stored in the config folder `home` (token.ts). It runs the supersede's
-// checks as a dry run, the people policy, the screen and the new line's shape included, so a refused preview issues no
-// token; a refusal throws RuleError without an audit line. It writes nothing to the vault.
+// `decision supersede <id>` without `--yes`: the preview of the supersede of the decision line `^<id>` by a new
+// decision of `input` (supersedeOf). It runs the supersede's checks as a dry run, the people policy, the screen and the
+// new line's shape included; a refusal throws RuleError without an audit line. It writes nothing.
 export async function previewSupersede(
   home: string, vault: string, id: string, input: DecisionInput, options: Options,
 ): Promise<SupersedePreview> {
-  tokensOutside(home, vault);
+  outsideVault(home, vault);
   const of = supersedeOf(home, vault, id, input);
   if (of.refused) throw new RuleError(of.refused.rule, of.refused.reason);
-  const { snapshot, line, before, after, draft, written, bind } = of;
+  const { snapshot, line, before, after, draft, written, change } = of;
   const [, next] = await supersede(home, snapshot, {
     id, line, before, after, text: draft.line, written,
     check: () => {
       const now = supersedeOf(home, vault, id, input);
-      if (now.refused || now.bind !== bind) throw new ConflictError(`${snapshot.path}:${line} changed while it was read; preview it again`);
+      if (now.refused || now.change !== change) throw new ConflictError(`${snapshot.path}:${line} changed while it was read; preview it again`);
       draft.verify(written);
     },
-    redeem: () => {
-      throw new Error('a preview writes nothing');
-    },
   }, { ...options, dryRun: true });
-  const token = issue(home, { op: 'supersede', id, date: input.date, bind });
-  return { id, note: snapshot.path, line, before: bare(before), after: bare(after), new: { line: next.line, text: withoutId(next.text) }, token };
+  return { id, note: snapshot.path, line, before: bare(before), after: bare(after), new: { line: next.line, text: withoutId(next.text) } };
 }
 
-// `decision supersede <id> --token <token>`: supersedes the decision line `^<id>` as the token's preview showed it,
-// with the same `input`, through supersede, and uses the token up. Throws TokenError, and writes nothing, for a token
-// that is missing, used, of another line, or whose line or new line changed after the preview; ShapeError when the line
-// can no longer be superseded (supersedeOf) or the new line breaks its shape. A people policy refusal goes to the
-// supersede, which records it by an audit line and an event and keeps the token. Under the lock, after the screen, the
-// checks of supersedeOf run again over the whole vault, so a note that came to hold the id while the supersede waited
-// refuses it; a refusal there keeps the token. The rest is supersede's.
+// `decision supersede <id> --yes`: supersedes the decision line `^<id>` by a new decision of `input` as the vault is
+// when it runs, through supersede. Throws ShapeError when the line cannot be superseded (supersedeOf) or the new line
+// breaks its shape. A people policy refusal goes to the supersede, which records it by an audit line and an event.
+// Under the lock, after the screen, the checks of supersedeOf run again over the whole vault, so a note that came to
+// hold the id while the supersede waited refuses it, and a supersede other than the one computed before the lock
+// throws ConflictError; either writes nothing. The rest is supersede's.
 export async function supersedeDecision(
-  home: string, vault: string, id: string, token: string, input: DecisionInput, options: Options,
+  home: string, vault: string, id: string, input: DecisionInput, options: Options,
 ): Promise<SupersedeResult> {
-  tokensOutside(home, vault);
-  const grant = grantOf(home, token);
-  if (grant.op !== 'supersede' || grant.id !== id) throw new TokenError(`refused: the token is not for a supersede of ^${id}`);
+  outsideVault(home, vault);
   const of = supersedeOf(home, vault, id, input);
-  const changed = new TokenError('refused: the decision or its new line changed after the preview; preview it again');
-  if (!of.refused && of.bind !== grant.bind) throw changed;
   const { snapshot, line, before, after, draft } = of;
+  const change = of.refused ? undefined : of.change;
   const written = of.refused ? draft.line : of.written;
   const [old, next] = await supersede(home, snapshot, {
     id, line, before, after, text: draft.line, written,
     check: () => {
       const now = supersedeOf(home, vault, id, input);
-      if (now.refused || now.bind !== grant.bind || grantOf(home, token).bind !== grant.bind) throw changed;
+      if (now.refused || now.change !== change) {
+        throw new ConflictError(`${snapshot.path}:${line} or its new line changed after it was read; run it again`);
+      }
       draft.verify(written);
     },
-    redeem: () => redeem(home, token),
   }, options);
   const supersedes = { id: old.id, line: old.line, text: old.text };
   return options.dryRun ?

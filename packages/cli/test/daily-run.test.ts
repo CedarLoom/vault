@@ -35,10 +35,10 @@ function scratch(templates: string[] = [], thresholds = {}) {
   writeFileSync(join(home, '.config/second-brain/config.json'), JSON.stringify({ vault: '~/brain', thresholds, templates, ...(templates.includes('crm') && { consent: { crm: '2020-01-01' } }) }));
   const vault = join(home, 'brain');
   const planFile = join(home, 'plan.json');
-  // A yes and an undo take the token their preview prints.
+  // A yes and an undo run with --yes after their preview, as an agent runs them after the user's yes.
   const confirmed = (args: string[]) => {
     const preview = sbRun(args);
-    return preview.status === 0 ? sbRun([...args, '--token', JSON.parse(preview.stdout).token]) : preview;
+    return preview.status === 0 ? sbRun([...args, '--yes']) : preview;
   };
   const health = () => sbRun(['health', '--dir', plugin]);
   const answer = (id: string, value: 'yes' | 'no') => (value === 'no' ? sbRun(['answer', id, 'no', '--dir', plugin]) : confirmed(['answer', id, 'yes', '--dir', plugin]));

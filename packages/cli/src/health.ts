@@ -3,16 +3,16 @@
 //                                                  one JSON line, one summary line, then one line per optional tool of
 //                                                  tools.json, present or missing, as information only
 //   sb answer <id> no --dir <dir>                  records the answer no to the Health question <id> in today's note
-//   sb answer <id> yes --dir <dir>                 previews the changes of a yes: prints them as JSON with a token; writes nothing
-//   sb answer <id> yes --dir <dir> --token <t>     makes the changes as that preview showed them and records the answer
-//   sb undo <id>                                   previews the reversal of the changes with the id: prints it as JSON with a token
-//   sb undo <id> --token <t>                       reverses them as that preview showed and records the answer no
-// A token works once. Exit 0 on success, 1 when the core refuses by a rule or the token, 2 on a bad call or another error.
+//   sb answer <id> yes --dir <dir>                 previews the changes of a yes: prints them as JSON; writes nothing
+//   sb answer <id> yes --dir <dir> --yes           makes the changes, as the vault is then, and records the answer
+//   sb undo <id>                                   previews the reversal of the changes with the id: prints it as JSON
+//   sb undo <id> --yes                             reverses them, as the vault is then, and records the answer no
+// Exit 0 on success, 1 when the core refuses by a rule or a change after it was read, 2 on a bad call or another error.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  answerNo, answerYes, check, localDate, previewAnswer, previewUndo, readManifest, RuleError, summary, TokenError, tools, undo,
+  answerNo, answerYes, check, ConflictError, localDate, previewAnswer, previewUndo, readManifest, RuleError, summary, tools, undo,
 } from '@second-brain/core';
 import { configFile, configHome, loadConfig } from './config.ts';
 
@@ -27,7 +27,7 @@ function configured() {
 }
 
 // Runs the command's work and prints its lines; undefined is a bad call.
-const command = (name: string, usage: string, options: Record<string, { type: 'string' }>, work: (positionals: string[], values: Record<string, string | undefined>) => Promise<string[] | undefined> | string[] | undefined) =>
+const command = (name: string, usage: string, options: Record<string, { type: 'string' | 'boolean' }>, work: (positionals: string[], values: Record<string, string | boolean | undefined>) => Promise<string[] | undefined> | string[] | undefined) =>
   async (args: string[]) => {
     let parsed;
     try {
@@ -38,10 +38,10 @@ const command = (name: string, usage: string, options: Record<string, { type: 's
     const names = parsed?.tokens.flatMap((token) => (token.kind === 'option' ? [token.name] : [])) ?? [];
     let out;
     try {
-      out = parsed && new Set(names).size === names.length ? await work(parsed.positionals, parsed.values as Record<string, string | undefined>) : undefined;
+      out = parsed && new Set(names).size === names.length ? await work(parsed.positionals, parsed.values) : undefined;
     } catch (error) {
       console.error(`sb ${name}: ${(error as Error).message}`);
-      return error instanceof RuleError || error instanceof TokenError ? 1 : 2;
+      return error instanceof RuleError || error instanceof ConflictError ? 1 : 2;
     }
     if (out === undefined) {
       console.error(usage);
@@ -52,29 +52,29 @@ const command = (name: string, usage: string, options: Record<string, { type: 's
   };
 
 const health = command('health', 'usage: sb health --dir <plugin folder>', { dir: { type: 'string' } }, (positionals, { dir }) => {
-  if (positionals.length > 0 || dir === undefined) return undefined;
+  if (positionals.length > 0 || typeof dir !== 'string') return undefined;
   const config = configured();
   const r = check(config.vault, config, join(dir, 'templates'));
   return [JSON.stringify(r), summary(r), ...tools(readManifest(dir)).map((t) => `Optional tool: ${t.name} ${t.present ? 'present' : `missing, install: ${t.install}`}`)];
 });
 
-const answer = command('answer', 'usage: sb answer <id> yes|no --dir <plugin folder> [--token <token>]', { dir: { type: 'string' }, token: { type: 'string' } },
-  async (positionals, { dir, token }) => {
+const answer = command('answer', 'usage: sb answer <id> yes|no --dir <plugin folder> [--yes]', { dir: { type: 'string' }, yes: { type: 'boolean' } },
+  async (positionals, { dir, yes }) => {
     const [id, value, ...rest] = positionals;
-    if (rest.length > 0 || dir === undefined || id === undefined || (value !== 'yes' && value !== 'no') || (value === 'no' && token !== undefined)) return undefined;
+    if (rest.length > 0 || typeof dir !== 'string' || id === undefined || (value !== 'yes' && value !== 'no') || (value === 'no' && yes)) return undefined;
     const config = configured();
     const templates = join(dir, 'templates');
     if (value === 'no') return answerNo(configHome(), config.vault, config, templates, id, localDate(), { client });
-    if (token === undefined) return [JSON.stringify(previewAnswer(configHome(), config.vault, config, templates, id, localDate()))];
-    return answerYes(configHome(), config.vault, config, templates, id, token, { client });
+    if (!yes) return [JSON.stringify(previewAnswer(configHome(), config.vault, config, templates, id, localDate()))];
+    return answerYes(configHome(), config.vault, config, templates, id, localDate(), { client });
   });
 
-const undoCommand = command('undo', 'usage: sb undo <id> [--token <token>]', { token: { type: 'string' } }, async (positionals, { token }) => {
+const undoCommand = command('undo', 'usage: sb undo <id> [--yes]', { yes: { type: 'boolean' } }, async (positionals, { yes }) => {
   const [id, ...rest] = positionals;
   if (rest.length > 0 || id === undefined) return undefined;
   const { vault } = configured();
-  if (token === undefined) return [JSON.stringify(previewUndo(configHome(), vault, id, localDate()))];
-  return undo(configHome(), vault, id, token, { client });
+  if (!yes) return [JSON.stringify(previewUndo(configHome(), vault, id, localDate()))];
+  return undo(configHome(), vault, id, localDate(), { client });
 });
 
 export const healthCommands: [string, (args: string[]) => Promise<number>][] = [['health', health], ['answer', answer], ['undo', undoCommand]];

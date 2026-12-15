@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { whileLocked } from './held.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
@@ -27,7 +28,7 @@ function vaultOf(config: Record<string, unknown>) {
   writeFileSync(join(vault, 'inbox/fresh.txt'), 'new');
   const env = { PATH: process.env.PATH, HOME: home, SECOND_BRAIN_HOME: join(home, 'config'), ...(process.env.TZ && { TZ: process.env.TZ }) };
   const run = (...args: string[]) => spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
-  return { home, vault, run };
+  return { home, vault, env, run };
 }
 const files = (dir: string) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(dir, join(e.parentPath, e.name))).sort();
 // Every file of the vault with its bytes.
@@ -51,33 +52,33 @@ test('health golden: sb health prints the result of the health script, with each
   expect(run('health').status).toBe(2);
 });
 
-test('answer then undo: a merge made with the token of its preview, then reversed with its own, leaves every note as it was', () => {
-  const { vault, run } = vaultOf({ templates: ['crm'], thresholds: { noteLines: 20 }, consent: { crm: '2020-01-01' } });
+test('answer then undo, preview then yes: a merge made with --yes after its preview, then reversed, leaves every note as it was', () => {
+  const { home, vault, run } = vaultOf({ templates: ['crm'], thresholds: { noteLines: 20 }, consent: { crm: '2020-01-01' } });
   const before = tree(vault);
   const id = 'H-fde185c5';
-  // answer without token: the preview prints the changes and a token and writes nothing.
+  // answer without --yes: the preview prints the changes and writes nothing.
   const preview = run('answer', id, 'yes', '--dir', repo);
   expect(preview.status, preview.stderr).toBe(0);
-  const { changes, token } = JSON.parse(preview.stdout);
-  expect(changes).toEqual([
+  expect(JSON.parse(preview.stdout)).toEqual({ id, date: today(), changes: [
     { op: 'change', path: 'people/Sam Lee.md', from: 'aliases: [Sammy]', to: 'aliases: ["Sammy", "sam-lee"]' },
     { op: 'add', path: 'people/sam-lee.md', line: 'merged_into: "[[Sam Lee]]"' },
-  ]);
+  ] });
   expect(tree(vault)).toEqual(before);
+  expect(existsSync(join(home, 'config/tokens'))).toBe(false);
 
-  const yes = run('answer', id, 'yes', '--dir', repo, '--token', token);
+  const yes = run('answer', id, 'yes', '--dir', repo, '--yes');
   expect(yes.status, yes.stderr).toBe(0);
   expect(readFileSync(join(vault, 'people/Sam Lee.md'), 'utf8')).toContain('aliases: ["Sammy", "sam-lee"]\n');
   expect(readFileSync(join(vault, 'people/sam-lee.md'), 'utf8')).toMatch(/^---\nmerged_into: "\[\[Sam Lee\]\]"\n---\n/);
-  // The token works once.
-  expect(run('answer', id, 'yes', '--dir', repo, '--token', token).status).toBe(1);
 
-  // undo without token: a preview that writes nothing.
+  // undo without --yes: a preview that writes nothing.
   const after = tree(vault);
   const undoPreview = run('undo', id);
   expect(undoPreview.status, undoPreview.stderr).toBe(0);
+  expect(JSON.parse(undoPreview.stdout).steps).toHaveLength(2);
   expect(tree(vault)).toEqual(after);
-  const undone = run('undo', id, '--token', JSON.parse(undoPreview.stdout).token);
+  expect(existsSync(join(home, 'config/tokens'))).toBe(false);
+  const undone = run('undo', id, '--yes');
   expect(undone.status, undone.stderr).toBe(0);
 
   const day = `daily/${today()}.md`;
@@ -93,27 +94,29 @@ test('answer then undo: a merge made with the token of its preview, then reverse
   ].join('\n'));
 });
 
-test('stale token: a token of another question, or of a question whose change differs now, is refused and changes nothing', () => {
-  const { vault, run } = vaultOf({ templates: ['crm'], thresholds: { noteLines: 20 }, consent: { crm: '2020-01-01' } });
-  const alias = JSON.parse(run('answer', 'H-ff8a70a1', 'yes', '--dir', repo).stdout).token;
-  const other = run('answer', 'H-5064258b', 'yes', '--dir', repo, '--token', alias);
-  expect(other).toMatchObject({ status: 1, stderr: 'sb answer: refused: the token is not for an answer to H-5064258b\n' });
-  // The same question, whose aliases row changed after the preview.
-  const file = join(vault, 'people/Sam Lee.md');
-  writeFileSync(file, readFileSync(file, 'utf8').replace('aliases: [Sammy]', 'aliases: [Sammy, Samuel]'));
+test('answer yes and undo with --yes exit 1 on a ConflictError: a question answered no, and changes that grow while undo waits for the lock', async () => {
+  const { home, vault, env, run } = vaultOf({ templates: ['crm'], thresholds: { noteLines: 20 }, consent: { crm: '2020-01-01' } });
+  expect(run('answer', 'H-5064258b', 'no', '--dir', repo).status).toBe(0);
   const before = tree(vault);
-  const stale = run('answer', 'H-ff8a70a1', 'yes', '--dir', repo, '--token', alias);
-  expect(stale).toMatchObject({ status: 1, stderr: 'sb answer: refused: the question changed after its preview; preview it again\n' });
+  expect(run('answer', 'H-5064258b', 'yes', '--dir', repo, '--yes')).toMatchObject({ status: 1, stderr: 'sb answer: refused: H-5064258b was answered no\n' });
   expect(tree(vault)).toEqual(before);
+
+  const id = 'H-fde185c5';
+  expect(run('answer', id, 'yes', '--dir', repo, '--yes').status).toBe(0);
+  const day = join(vault, `daily/${today()}.md`);
+  const undone = await whileLocked(join(home, 'config'), env, ['undo', id, '--yes'],
+    () => appendFileSync(day, `- Done ${id}: added "status: active" to "people/sam-lee.md"\n`));
+  expect(undone).toMatchObject({ status: 1, stderr: `sb undo: the changes of ${id} changed after they were read; run it again\n` });
+  expect(readFileSync(join(vault, 'people/sam-lee.md'), 'utf8')).toMatch(/^---\nmerged_into: "\[\[Sam Lee\]\]"\n---\n/);
 });
 
-test('answer no records the answer without a token, and the question is closed for good', () => {
+test('answer no records the answer without a preview, and the question is closed for good', () => {
   const { vault, run } = vaultOf({ templates: ['crm'], thresholds: { noteLines: 20 } });
   const no = run('answer', 'H-5064258b', 'no', '--dir', repo);
   expect(no).toMatchObject({ status: 0, stdout: `recorded H-5064258b: no in daily/${today()}.md\n` });
   expect(readFileSync(join(vault, `daily/${today()}.md`), 'utf8')).toBe(`# ${today()}\n\n## Review\n\n### Health\n\n- H-5064258b: no\n`);
   expect(run('answer', 'H-5064258b', 'yes', '--dir', repo)).toMatchObject({ status: 2, stderr: 'sb answer: H-5064258b is no open question\n' });
-  expect(run('answer', 'H-5064258b', 'no', '--dir', repo, '--token', 'x').status).toBe(2);
+  expect(run('answer', 'H-5064258b', 'no', '--dir', repo, '--yes').status).toBe(2);
 });
 
 test('sb health lists each optional tool as information, not as a finding', () => {

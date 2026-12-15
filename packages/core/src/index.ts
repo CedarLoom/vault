@@ -26,7 +26,6 @@ export { policy } from './people.ts';
 export { audit, screenInbox } from './rules.ts';
 export { type Item, normalized, outsideFields, records, type Shape, unfenced } from './records.ts';
 export { coreFields, type Field, type Pack, packs } from './templates.ts';
-export { TokenError } from './token.ts';
 export { install, type Manifest, readManifest, tools } from './tools.ts';
 export {
   checkVaultPath, ensureVault, expandHome, isHost, isSessionId, realPath, type Session, vaultFiles, vaultFolders, writePointer,

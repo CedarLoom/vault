@@ -16,7 +16,7 @@ function run(dir: string, args: string[], input = '') {
   return spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8', input });
 }
 
-test('forget preview: prints as JSON and holds the token back until the rows naming others get a text; the token forgets once', () => {
+test('forget preview then yes: the preview prints as JSON and writes nothing; --yes refuses while a row naming others needs a text, then forgets', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sb-forget-'));
   scratch.push(dir);
   const vault = join(dir, 'vault');
@@ -32,25 +32,28 @@ test('forget preview: prints as JSON and holds the token back until the rows nam
   const first = run(dir, ['forget', 'people/Sam Lee.md']);
   expect([first.stderr, first.status]).toEqual(['', 0]);
   const preview = JSON.parse(first.stdout);
-  expect(preview.token).toBeUndefined();
   expect(preview.needs).toEqual([{ note: 'projects/shop.md', line: 4, text: '- Lunch with Sam Lee and Riya Patel (source: chat)' }]);
   expect(preview.counts).toEqual({ notes: 2, mentions: 1 });
   expect(readFileSync(join(vault, 'projects', 'shop.md'), 'utf8')).toBe(before);
+  expect(existsSync(join(dir, 'config', 'tokens'))).toBe(false);
+  // --yes while a row still needs a text: refused, nothing written.
+  const early = run(dir, ['forget', 'people/Sam Lee.md', '--yes']);
+  expect([early.stdout, early.stderr, early.status]).toEqual(['', 'sb forget: 1 rows still need a text; give them with --edits\n', 1]);
+  expect(readFileSync(join(vault, 'projects', 'shop.md'), 'utf8')).toBe(before);
+  expect(existsSync(join(vault, 'people', 'Sam Lee.md'))).toBe(true);
 
   const edits = JSON.stringify([{ note: 'projects/shop.md', line: 4, text: '- Lunch with Riya Patel (source: chat)' }]);
   const second = run(dir, ['forget', 'people/Sam Lee.md', '--edits'], edits);
   expect([second.stderr, second.status]).toEqual(['', 0]);
-  const { token } = JSON.parse(second.stdout);
-  expect(token).toEqual(expect.any(String));
+  expect(JSON.parse(second.stdout).needs).toEqual([]);
+  expect(readFileSync(join(vault, 'projects', 'shop.md'), 'utf8')).toBe(before);
 
-  const done = run(dir, ['forget', 'people/Sam Lee.md', '--edits', '--token', token], edits);
+  const done = run(dir, ['forget', 'people/Sam Lee.md', '--edits', '--yes'], edits);
   expect([done.stderr, done.status]).toEqual(['', 0]);
   expect(JSON.parse(done.stdout)).toMatchObject({ notes: 2, mentions: 2 });
   expect(existsSync(join(vault, 'people', 'Sam Lee.md'))).toBe(false);
   expect(readFileSync(join(vault, 'projects', 'shop.md'), 'utf8')).toBe('# Shop\n\n- Lunch with Riya Patel (source: chat)\n- Ship it (source: chat)\n');
 
-  const again = run(dir, ['forget', 'people/Sam Lee.md', '--edits', '--token', token], edits);
-  expect(again.status).toBe(1);
   expect(run(dir, ['forget']).status).toBe(2);
   expect(run(dir, ['forget', 'people/Riya Patel.md', '--edits'], '{}').status).toBe(1);
   expect(run(dir, ['forget', 'people/Riya Patel.md', '--edits'], 'x').status).toBe(2);

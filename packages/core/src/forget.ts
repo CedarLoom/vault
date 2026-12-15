@@ -5,18 +5,17 @@
 // the person's entry of a `people:` front matter list goes; and today's daily note gets one line with the counts.
 // Rows that name the person only by the first name, or by a name another person note shares, are unsure and kept,
 // unless `firstName` takes them too. rules.md, inbox/, archive/ and other files are listed and kept. The
-// preview issues a token bound to every note's bytes and text after; the forget takes it once, through the gateway.
+// forget reads the plan again under the vault lock and writes only when every note's bytes and text after are the same.
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { frontMatter } from './front.ts';
-import { ConflictError, forget as forgetBatch, type ForgetNote, type Options, read, type Snapshot } from './gateway.ts';
+import { ConflictError, forget as forgetBatch, type ForgetNote, type Options, outsideVault, read, type Snapshot } from './gateway.ts';
 import { fieldSpans, parseLine } from './line.ts';
 import { rows } from './note.ts';
-import { ShapeError, tokensOutside } from './ops.ts';
+import { ShapeError } from './ops.ts';
 import { notePaths } from './paths.ts';
 import { decode, key, labels, personNotes, words } from './people.ts';
-import { bindOf, dropGrants, grantOf, issue, redeem, TokenError } from './token.ts';
 import { isDate } from './values.ts';
 
 // A row the caller gives a new text for, or null to delete it, by its note and 1-based line number in the preview.
@@ -26,7 +25,7 @@ export type ForgetInput = { person: string; date: string; firstName?: boolean; e
 export type Row = { note: string; line: number; text: string };
 // What a forget changes and keeps. `delete` holds each row it deletes, `taken` when a heading or list row above takes
 // it and `others` when it names another person; `edit` each row it rewrites; `needs` the rows that name another person
-// and still need a text or an explicit delete, which hold the token back; `front` the front matter rows it removes.
+// and still need a text or an explicit delete, which hold the forget back; `front` the front matter rows it removes.
 export type ForgetPreview = {
   person: string; names: string[];
   delete: (Row & { taken: boolean; others: boolean })[];
@@ -155,14 +154,14 @@ function extent(lines: string[], kinds: ReturnType<typeof rows>['kinds'], start:
 }
 
 type Plan = {
-  preview: ForgetPreview; notes: ForgetNote[]; texts: string[]; bind: string; root: string;
+  preview: ForgetPreview; notes: ForgetNote[]; texts: string[]; change: string; root: string;
 };
 
 // The plan of the forget, read from the vault now. Throws ShapeError for a call the forget refuses, ConflictError when
 // a note changed while it was read, and an error for a note it cannot read.
 function plan(home: string, vault: string, input: ForgetInput): Plan {
   const { person, date, firstName = false, edits = [] } = input;
-  const root = tokensOutside(home, vault);
+  const root = outsideVault(home, vault);
   if (!isDate(date)) throw new ShapeError(`a forget takes a date as YYYY-MM-DD: ${date}`);
   const parts = /^people\/(?:([^/]+)\/)?([^/]+)\.md$/.exec(person);
   if (!parts || (parts[1] === undefined && labels.includes(parts[2]))) throw new ShapeError(`a forget takes a person note of people/: ${person}`);
@@ -285,12 +284,12 @@ function plan(home: string, vault: string, input: ForgetInput): Plan {
     const after = out.filter((_, k) => !gone.has(k)).join('');
     if (note === `daily/${date}.md`) {
       daily = { snapshot: read(vault, note), text: after, mentions };
-      if (daily.snapshot.text !== text) throw new ConflictError(`${note} changed while it was read; preview again`);
+      if (daily.snapshot.text !== text) throw new ConflictError(`${note} changed while it was read; run it again`);
       continue;
     }
     if (after === text) continue;
     const now = read(vault, note);
-    if (now.text !== text) throw new ConflictError(`${note} changed while it was read; preview again`);
+    if (now.text !== text) throw new ConflictError(`${note} changed while it was read; run it again`);
     changed.push({ note, snapshot: now, text: after, notes: 1, mentions });
   }
   for (const at of byRow.keys()) {
@@ -312,10 +311,10 @@ function plan(home: string, vault: string, input: ForgetInput): Plan {
   preview.daily = { note: dailyNote.note, line, create: !daily };
   texts.push(line);
   const all = [...changed, dailyNote, { note: person, snapshot, text: null, notes: 1, mentions: 0 }];
-  const bind = bindOf([root, date, firstName ? 'first-name' : '', ...all.flatMap((entry) => [
+  const change = [date, firstName ? 'first-name' : '', ...all.flatMap((entry) => [
     entry.note, entry.snapshot ? sha256(entry.snapshot.text) : '\0new', entry.text ?? '\0gone', entry.line ?? '',
-  ])]);
-  return { preview, notes: all, texts, bind, root };
+  ])].join('\0');
+  return { preview, notes: all, texts, change, root };
 }
 
 // The files whose path names the person, surely or not, the person note aside, and the files of inbox/ and archive/
@@ -344,32 +343,27 @@ function files(root: string, sure: (text: string) => boolean, maybe: (text: stri
   return found.sort();
 }
 
-// `sb forget <person>` without a token: the preview of the forget (plan), and, when no row still needs a text, a token
-// for it after a dry run of its batch, so the screen and the gateway's checks run first. Earlier unused forget tokens go.
+// `sb forget <person>` without `--yes`: the preview of the forget (plan), after a dry run of its batch when no row
+// still needs a text, so the screen and the gateway's checks run first. It writes nothing.
 export async function previewForget(home: string, vault: string, input: ForgetInput, options: Options) {
-  const { preview, notes, texts, bind } = plan(home, vault, input);
-  if (preview.needs.length > 0) return { ...preview, token: undefined };
+  const { preview, notes, texts } = plan(home, vault, input);
+  if (preview.needs.length > 0) return preview;
   await forgetBatch(home, vault, { notes, texts }, { ...options, dryRun: true });
-  dropGrants(home, 'forget');
-  return { ...preview, token: issue(home, { op: 'forget', id: 'person', date: input.date, bind }) };
+  return preview;
 }
 
-// `sb forget <person> --token <token>`: forgets the person as the token's preview showed it, with the same input. The
-// plan is read again under the vault lock and must bind as the preview did; else TokenError, and nothing is written.
-// Returns the counts and the daily line. A preview drops the earlier forget tokens, so none is left unused.
-export async function forgetPerson(home: string, vault: string, input: ForgetInput, token: string, options: Options) {
-  const grant = grantOf(home, token);
-  const matches = (bind: string) => grant.op === 'forget' && grant.id === 'person' && grant.date === input.date && grant.bind === bind;
+// `sb forget <person> --yes`: forgets the person as the vault is when it runs, by the same input as its preview. Throws ShapeError while a
+// row still needs a text. The plan is read again under the vault lock and must be the one computed before it; else
+// ConflictError, and nothing is written. Returns the counts and the daily line.
+export async function forgetPerson(home: string, vault: string, input: ForgetInput, options: Options) {
   const first = plan(home, vault, input);
-  if (first.preview.needs.length > 0 || !matches(first.bind)) throw new TokenError('refused: the token is for another forget, or the vault changed after its preview; preview it again');
+  if (first.preview.needs.length > 0) throw new ShapeError(`${first.preview.needs.length} rows still need a text; give them with --edits`);
   const added = await forgetBatch(home, vault, {
     notes: first.notes, texts: first.texts,
     guard: {
       check: () => {
-        grantOf(home, token);
-        if (!matches(plan(home, vault, input).bind)) throw new TokenError('refused: the vault changed after the preview; preview it again');
+        if (plan(home, vault, input).change !== first.change) throw new ConflictError('the vault changed after it was read; run the forget again');
       },
-      redeem: () => redeem(home, token),
     },
   }, options);
   return { ...first.preview.counts, daily: { note: first.preview.daily.note, ...added[0] } };

@@ -16,11 +16,11 @@
 ## Repo rules
 
 - Only `packages/core` writes the vault: new code writes through it, and the CLI, MCP server, HTTP server, hooks and skills call its functions. The hooks and skills that write the vault today do so until they move into the core ([ADR-002](docs/adr/002-one-write-gateway.md)).
-- Writes through the core are additive. Tick, supersede, alias, forget and health fixes are the only in-place edits, each behind a `preview` and a confirmation token, apart from the block ids `sb migrate vault` adds to agent lines, behind its `--dry-run` and its backup archive.
+- Writes through the core are additive. Tick, supersede, alias, forget and health fixes are the only in-place edits, each behind a `preview` and `--yes`, apart from the block ids `sb migrate vault` adds to agent lines, behind its `--dry-run` and its backup archive.
 - The archive moves of inbox files, by `sb daily apply`, a Health answer and its undo, run under the vault lock with an audit line and no commit, and never replace a file.
 - Critical:
   - A change to where an existing vault write lands: which file, or where in it.
-  - A change that adds or alters a move, a delete or an in-place edit in the vault, or weakens its preview or confirmation token. The vault holds the user's notes. A write that replaces its file through a temp file and a rename is that write, not a move or a delete.
+  - A change that adds or alters a move, a delete or an in-place edit in the vault, or weakens its preview or `--yes`. The vault holds the user's notes. A write that replaces its file through a temp file and a rename is that write, not a move or a delete.
   - A change to the people policy: the consent check and forget.
   - A change to the write guard: parsing, validation, the lock, block ids, the source check, the audit entry, the batch commit to the vault's git repository and the `PreToolUse` guard hook.
   - A change to which rule the rules screen applies, to an inbox file or a write.

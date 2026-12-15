@@ -1,16 +1,15 @@
 // The brain's hygiene check: finds decay in the vault without a model and changes nothing (check). The daily run
 // (daily.ts) runs it, makes the fixes that need no yes and writes `### Health` (healthStep); the user answers a
-// question there with `sb answer` and reverses its change with `sb undo`, each behind a confirmation token.
+// question there with `sb answer` and reverses its change with `sb undo`, each behind a preview and `--yes`.
 import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { type Front, type FrontChange, frontMatter, unquote } from './front.ts';
-import { type Guard, moveFile, type NoteWrite, type Options, outsideVault, writeNotes } from './gateway.ts';
+import { ConflictError, type Guard, moveFile, type NoteWrite, type Options, outsideVault, writeNotes } from './gateway.ts';
 import { inboxFiles, localDate } from './inbox.ts';
 import { rules as readRules, type Rule } from './screen.ts';
 import { bare, levels } from './sections.ts';
 import { coreFields, packs } from './templates.ts';
-import { bindOf, grantOf, issue, redeem, TokenError } from './token.ts';
 import { DUE, isDate, uncomment } from './values.ts';
 
 const THRESHOLDS = { inboxDays: 7, staleProjectDays: 90, undatedTaskDays: 90, overdueTaskDays: 30, quietPersonDays: 180, noteLines: 1000 };
@@ -678,7 +677,7 @@ function question(vault: string, config: HealthConfig, templates: string, id: st
   if (!f?.ask || !f.change) throw new Error(`${id} is no open question`);
   return f.change;
 }
-// The hash of a file's bytes, read without following a link: a move's token binds the file its preview showed. A
+// The hash of a file's bytes, read without following a link: a move's change holds the file it was computed with. A
 // missing file has none; the move then refuses it.
 function fileHash(vault: string, path: string) {
   let fd;
@@ -695,50 +694,43 @@ function fileHash(vault: string, path: string) {
     closeSync(fd);
   }
 }
-const answerBind = (root: string, vault: string, id: string, changes: Change[]) =>
-  bindOf([root, id, q(changes), ...changes.flatMap((c) => (c.op === 'move' ? [fileHash(vault, c.from)] : []))]);
+// The changes and the bytes of each file a change moves, joined by NUL, so a yes makes the changes it computed.
+const answerChange = (vault: string, id: string, changes: Change[]) =>
+  [id, q(changes), ...changes.flatMap((c) => (c.op === 'move' ? [fileHash(vault, c.from)] : []))].join('\0');
 
-// The changes a yes to the open question makes, and a token for them (token.ts), issued in the config folder `home`.
-// It writes nothing to the vault.
+// The changes a yes to the open question makes. It writes nothing.
 export function previewAnswer(home: string, vault: string, config: HealthConfig, templates: string, id: string, date: string) {
-  const root = outsideVault(home, vault);
-  const changes = question(vault, config, templates, id, date);
-  return { id, date, changes, token: issue(home, { op: 'answer', id, date, bind: answerBind(root, vault, id, changes) }) };
+  outsideVault(home, vault);
+  return { id, date, changes: question(vault, config, templates, id, date) };
 }
 
-// Records the answer no to the open question under `### Health` of the day's note: an additive view line, no token.
+// Records the answer no to the open question under `### Health` of the day's note: an additive view line, no preview.
 export async function answerNo(home: string, vault: string, config: HealthConfig, templates: string, id: string, date: string, options: Options) {
   question(vault, config, templates, id, date);
   await writeNotes(home, vault, 'view', [healthWrite(date, [`- ${id}: no`])], options);
   return [`recorded ${id}: no in ${dailyOf(date)}`];
 }
 
-// The answer yes with the token of its preview: makes the question's changes as the preview showed them and records
-// the answer with a Done line per change, the undo data, under `### Health` of the day the preview named. A move is its
-// own batch, followed by the record; front matter changes and the record are one batch, op `answer`, so one commit.
-// Throws TokenError, and changes nothing, for a token that is missing, used, of another question, or whose changes
-// differ now; the check runs again under the lock.
-export async function answerYes(home: string, vault: string, config: HealthConfig, templates: string, id: string, token: string, options: Options) {
-  const root = outsideVault(home, vault);
-  const grant = grantOf(home, token);
-  if (grant.op !== 'answer' || grant.id !== id) throw new TokenError(`refused: the token is not for an answer to ${id}`);
-  const { date } = grant;
-  const changed = new TokenError('refused: the question changed after its preview; preview it again');
-  const no = new TokenError(`refused: ${id} was answered no after its preview`);
+// The answer yes, with `--yes`: makes the question's changes as the vault is then and records the answer with a
+// Done line per change, the undo data, under `### Health` of `date`. A move is its own batch, followed by the record;
+// front matter changes and the record are one batch, op `answer`, so one commit. Throws ConflictError, and changes
+// nothing, for a question answered no or whose changes under the lock differ from those computed before it.
+export async function answerYes(home: string, vault: string, config: HealthConfig, templates: string, id: string, date: string, options: Options) {
+  outsideVault(home, vault);
+  const changed = new ConflictError(`the question ${id} changed after it was read; run it again`);
+  const no = new ConflictError(`refused: ${id} was answered no`);
   if (answeredNo(vault, id)) throw no;
   const changes = question(vault, config, templates, id, date);
-  const bind = answerBind(root, vault, id, changes);
-  if (bind !== grant.bind) throw changed;
+  const change = answerChange(vault, id, changes);
   // Whether each note an add goes into had no front matter, which makes its Done line a whole block: checked again
   // under the lock, so the undo data fits the note the batch edits.
   const blocks = new Map<string, boolean>();
   const guard: Guard = {
     check: () => {
       if (answeredNo(vault, id)) throw no;
-      if (answerBind(root, vault, id, question(vault, config, templates, id, date)) !== bind || grantOf(home, token).bind !== bind) throw changed;
+      if (answerChange(vault, id, question(vault, config, templates, id, date)) !== change) throw changed;
       for (const [path, block] of blocks) if ((frontMatter(readFileSync(join(vault, path), 'utf8').split('\n')) === null) !== block) throw changed;
     },
-    redeem: () => redeem(home, token),
   };
   const record = [`- ${id}: yes`];
   const move = changes.find((c) => c.op === 'move');
@@ -865,45 +857,36 @@ function landed(vault: string, step: Step) {
   return !holds(step.from) || holds(step.to);
 }
 
-// The steps and the bytes of each file a step moves back, so a token moves back the files its preview showed.
-const undoBind = (root: string, vault: string, id: string, steps: Step[]) =>
-  bindOf([root, id, q(steps), ...steps.flatMap((step) => ('moved' in step ? [fileHash(vault, step.to)] : []))]);
+// The steps and the bytes of each file a step moves back, joined by NUL, so an undo moves back the files it computed.
+const undoChange = (vault: string, id: string, steps: Step[]) =>
+  [id, q(steps), ...steps.flatMap((step) => ('moved' in step ? [fileHash(vault, step.to)] : []))].join('\0');
 
-// The reversal of each change with the id, newest first, and a token for it. It writes nothing to the vault.
+// The reversal of each change with the id, newest first. It writes nothing.
 export function previewUndo(home: string, vault: string, id: string, date: string) {
-  const root = outsideVault(home, vault);
-  const steps = undoSteps(vault, id);
-  return { id, date, steps, token: issue(home, { op: 'undo', id, date, bind: undoBind(root, vault, id, steps) }) };
+  outsideVault(home, vault);
+  return { id, date, steps: undoSteps(vault, id) };
 }
 
-// Reverses each change with the id, with the token of its preview, and records the answer no, so the change is not
-// made again. The front matter reversals and the record are one batch, op `undo`; a move back is its own batch, and a
-// move that fails is reported while the others still run. A front matter row whose text changed since refuses the
-// batch. Throws TokenError, and changes nothing, for a token that is missing, used, of another id, or whose steps
-// differ now.
-export async function undo(home: string, vault: string, id: string, token: string, options: Options) {
-  const root = outsideVault(home, vault);
-  const grant = grantOf(home, token);
-  if (grant.op !== 'undo' || grant.id !== id) throw new TokenError(`refused: the token is not for the undo of ${id}`);
-  const { date } = grant;
-  const changed = new TokenError('refused: the changes changed after the preview; preview it again');
+// Reverses each change with the id, with `--yes`, and records the answer no under `### Health` of `date`, so the change
+// is not made again. The front matter reversals and the record are one batch, op `undo`; a move back is its own batch,
+// and a move that fails is reported while the others still run. A front matter row whose text changed since refuses
+// the batch. Throws ConflictError, and changes nothing, when the steps under the lock differ from those computed before
+// it.
+export async function undo(home: string, vault: string, id: string, date: string, options: Options) {
+  outsideVault(home, vault);
+  const changed = new ConflictError(`the changes of ${id} changed after they were read; run it again`);
   const steps = undoSteps(vault, id);
-  const bind = undoBind(root, vault, id, steps);
-  if (bind !== grant.bind) throw changed;
-  // The bytes of each file to move back, as the bind just checked them.
+  const change = undoChange(vault, id, steps);
+  // The bytes of each file to move back, as the change just holds them.
   const hashes = new Map(steps.flatMap((step) => ('moved' in step ? [[step.to, fileHash(vault, step.to)]] : [])));
-  // The token is used up by the first batch that gets to write, even one that fails after; later batches only check
-  // that the file they move back is the one the preview showed.
-  let redeemed = false;
+  // The first batch that passes its check under the lock may write, which changes the steps; later batches only check
+  // that the file they move back is the one computed.
+  let firstDone = false;
   const guard = (file?: { path: string; hash: string }): Guard => ({
     check: () => {
       if (file && fileHash(vault, file.path) !== file.hash) throw changed;
-      if (!redeemed && (undoBind(root, vault, id, undoSteps(vault, id)) !== bind || grantOf(home, token).bind !== bind)) throw changed;
-    },
-    redeem: () => {
-      if (redeemed) return;
-      redeem(home, token);
-      redeemed = true;
+      if (!firstDone && undoChange(vault, id, undoSteps(vault, id)) !== change) throw changed;
+      firstDone = true;
     },
   });
   const record = [`- ${id}: no`];

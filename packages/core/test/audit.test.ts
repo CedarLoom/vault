@@ -8,7 +8,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { type NoteWrite, writeNotes } from '../src/gateway.ts';
-import { type Addition, append, previewSupersede, previewTick, read, supersedeDecision, tickTask, type VaultEvent } from '../src/index.ts';
+import { type Addition, append, read, supersedeDecision, tickTask, type VaultEvent } from '../src/index.ts';
 
 // A test sets `fault.writeSync` or `fault.renameSync` to stand in for the gateway's, `real` being node's, and
 // `fault.openSync` to run before each openSync.
@@ -652,12 +652,9 @@ test.each(['', 'CLI', '-cli', 'cli\nx', 'a'.repeat(65)])('refuses the client %j'
 // A task the core wrote, open and ticked on 2026-12-14.
 const task = '- [ ] Send the invoices (source: chat) ^t000001\n';
 const tickedTask = '- [x] Send the invoices [completion:: 2026-12-14] (source: chat) ^t000001\n';
-async function tickIt() {
-  const { token } = previewTick(home, vault, 't000001', '2026-12-14');
-  return tickTask(home, vault, 't000001', token, { client: 'cli' });
-}
+const tickIt = () => tickTask(home, vault, 't000001', '2026-12-14', { client: 'cli' });
 
-test('tick: one audit line with its id, one commit that changes only the line, and no token left', async () => {
+test('tick: one audit line with its id and one commit that changes only the line', async () => {
   writeFileSync(note, `${plain}\n## Tasks\n\n${task}`);
   const start = repository();
   await tickIt();
@@ -668,8 +665,7 @@ test('tick: one audit line with its id, one commit that changes only the line, a
   expect(git(vault, 'log', '-1', '--format=%s')).toBe('cli: tick t000001 in projects/billing.md\n');
   expect(git(vault, 'show', 'HEAD:projects/billing.md')).toBe(`${plain}\n## Tasks\n\n${tickedTask}`);
   expect(git(vault, 'status', '--porcelain')).toBe('');
-  expect(readdirSync(home).sort()).toEqual(['audit.jsonl', 'tokens']);
-  expect(readdirSync(join(home, 'tokens'))).toEqual([]);
+  expect(readdirSync(home).sort()).toEqual(['audit.jsonl']);
 });
 
 const pendingTick = (extra: object) => ({ pending: { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'tick', ids: ['t000001'], ...extra } });
@@ -679,8 +675,7 @@ test('journal: a pending tick whose bytes the note holds is logged without a com
   writeFileSync(note, text);
   const hash = createHash('sha256').update(`${path}\0${text}`).digest('hex');
   writeFileSync(journal(), JSON.stringify(pendingTick({ head: null, uncommitted: 'no-repository', written: hash })));
-  const { token } = previewTick(home, vault, 't000002', '2026-12-14');
-  await tickTask(home, vault, 't000002', token, { client: 'cli' });
+  await tickTask(home, vault, 't000002', '2026-12-14', { client: 'cli' });
   expect(JSON.parse(auditLines()[0])).toEqual({ at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'tick', ids: ['t000001'], commit: null, uncommitted: 'no-repository' });
   expect(JSON.parse(auditLines()[1])).toMatchObject({ op: 'tick', ids: ['t000002'] });
   expect(existsSync(journal())).toBe(false);
@@ -714,14 +709,11 @@ test('journal: a pending tick takes its commit by the subject, also when the log
 const decision = '- 2026-12-01 Keep the old checkout [status:: accepted] (source: chat) ^d000001\n';
 const keptDecision = '- 2026-12-01 Keep the old checkout [status:: superseded] (source: chat) ^d000001\n';
 const successor = { date: '2026-12-14', text: 'Move to the new checkout', source: 'chat' };
-async function supersedeIt() {
-  const { token } = await previewSupersede(home, vault, 'd000001', successor, { client: 'cli' });
-  return supersedeDecision(home, vault, 'd000001', token, successor, { client: 'cli' });
-}
+const supersedeIt = () => supersedeDecision(home, vault, 'd000001', successor, { client: 'cli' });
 const pendingSupersede = (extra: object) =>
   ({ pending: { at: '2026-12-12T09:00:00.000Z', client: 'cli', op: 'supersede', ids: ['d000001', 'd000009'], ...extra } });
 
-test('supersede: one audit line with the old id and the new one, one commit that changes only the note, and no token left', async () => {
+test('supersede: one audit line with the old id and the new one and one commit that changes only the note', async () => {
   writeFileSync(note, `${plain}\n## Decisions\n\n${decision}`);
   const start = repository();
   const result = await supersedeIt();
@@ -731,7 +723,6 @@ test('supersede: one audit line with the old id and the new one, one commit that
   expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cli: supersede d000001 by ${result.id} in projects/billing.md\n`);
   expect(git(vault, 'show', 'HEAD:projects/billing.md')).toBe(`${plain}\n## Decisions\n\n${keptDecision}${result.text}\n`);
   expect(git(vault, 'status', '--porcelain')).toBe('');
-  expect(readdirSync(join(home, 'tokens'))).toEqual([]);
 });
 
 test('journal: a pending supersede whose bytes the note holds is logged without a commit', async () => {

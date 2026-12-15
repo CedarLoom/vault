@@ -72,9 +72,9 @@ function usage(kind: string) {
     const flag = `--${name} <${name}>${multiple ? '...' : ''}`;
     return required.includes(name) ? flag : `[${flag}]`;
   });
-  const tick = kind === 'task' ? '\n       sb task tick <id> [--date <YYYY-MM-DD>] | sb task tick <id> --token <token>' : '';
+  const tick = kind === 'task' ? '\n       sb task tick <id> [--date <YYYY-MM-DD>] [--yes]' : '';
   const supersede = kind === 'decision' ?
-    '\n       sb decision supersede <id> --date <date> --text <text> --source <source> [--ref <ref>] [--token <token>]' : '';
+    '\n       sb decision supersede <id> --date <date> --text <text> --source <source> [--ref <ref>] [--yes]' : '';
   return `usage: sb ${kind} add --note <path> ${flags.join(' ')} [--json]${tick}${supersede}`;
 }
 
