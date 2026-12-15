@@ -54,11 +54,6 @@ function initialized(config = '.config/second-brain') {
   return { vault: join(home, 'second-brain'), plugin, run };
 }
 
-// The crontab line for ~/second-brain and ~/.config/second-brain, as README shows it.
-const cron = '0 7 * * * cd "$HOME/second-brain" && PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" ' +
-  'SECOND_BRAIN_HOME="$HOME/.config/second-brain" claude -p "/second-brain:daily" --permission-mode acceptEdits ' +
-  '--add-dir "$HOME/.config/second-brain" --allowedTools "Bash(sb *)" Read >> /tmp/second-brain-daily.log 2>&1';
-
 test('sb check runs every check also after the day\'s run recorded its Health block', () => {
   const { vault, plugin, run } = initialized();
   mkdirSync(join(vault, 'research'), { recursive: true });
@@ -72,7 +67,7 @@ test('sb check runs every check also after the day\'s run recorded its Health bl
   expect(r.stdout).not.toMatch(/^Not checked: weekly/m);
 });
 
-test('sb check prints a schema finding, a health finding, the tools and the Scheduler line, and exits 1', () => {
+test('sb check prints a schema finding, a health finding and the tools without a Scheduler line, and exits 1', () => {
   const { vault, plugin, run } = initialized();
   writeFileSync(join(vault, 'daily/2026-12-01.md'), '# 2026-12-01\n\n## Tasks\n\n- [ ] Pay the bill [due:: 2099-02-30] (source: chat)\n');
   writeFileSync(join(vault, 'inbox/scan.pdf'), 'pdf');
@@ -84,47 +79,65 @@ test('sb check prints a schema finding, a health finding, the tools and the Sche
     'inbox/scan.pdf inbox-old 2020-01-01',
     '3 notes checked (monthly), 1 findings.',
     'Optional tool: Fake missing, install: fake-installer --cask fake',
-    `Scheduler: ${cron}`,
+    'Uncommitted: not checked: not a git repository',
     '',
   ].join('\n'), '', 1]);
   expect(files(vault)).toEqual(before);
 });
 
-test('sb check on a clean vault made by sb init exits 0, and README shows its Scheduler line', () => {
+test('sb check on a clean vault made by sb init exits 0 without a Scheduler line', () => {
   const { plugin, run } = initialized();
   const r = run('check', '--dir', plugin);
   expect([r.stdout, r.stderr, r.status]).toEqual([[
     '2 notes checked (monthly), 0 findings.',
     'Optional tool: Fake missing, install: fake-installer --cask fake',
-    `Scheduler: ${cron}`,
+    'Uncommitted: not checked: not a git repository',
     '',
   ].join('\n'), '', 0]);
-  const readme = readFileSync(join(repo, 'README.md'), 'utf8');
-  expect(readme).toContain(`\n\`\`\`text\n${cron}\n\`\`\`\n`);
 });
 
-test('sb check reports a Scheduler line a crontab cannot hold without changing the exit code, in text and JSON', () => {
-  const { plugin, run } = initialized('conf%ig');
-  const text = run('check', '--dir', plugin);
-  expect([text.stdout.trimEnd().split('\n').at(-1), text.stderr, text.status])
-    .toEqual([`Scheduler: not available: a crontab line cannot hold this folder: ${JSON.stringify(join(plugin, '../conf%ig'))}`, '', 0]);
-  const json = run('check', '--dir', plugin, '--json');
-  expect(json.status, json.stderr).toBe(0);
-  expect(JSON.parse(json.stdout).scheduler).toEqual({ line: null, error: `a crontab line cannot hold this folder: ${JSON.stringify(join(plugin, '../conf%ig'))}` });
-});
+test('sb check reports uncommitted vault changes in text and JSON, omits the line when clean, and keeps exit 0', () => {
+  const home = folder();
+  const vault = join(home, 'vault');
+  const plugin = join(home, 'plugin');
+  mkdirSync(join(plugin, 'templates'), { recursive: true });
+  cpSync(join(repo, 'templates/core.md'), join(plugin, 'templates/core.md'));
+  const fake = { detect: { paths: ['~/Apps/Fake.app'], commands: ['fake-obsidian'] }, install: ['fake-installer', '--cask', 'fake'], verify: ['fake-verify'] };
+  writeFileSync(join(plugin, 'tools.json'), JSON.stringify({ obsidian: { name: 'Fake', purpose: 'A test tool', download: 'https://example.com/fake', darwin: fake, linux: fake } }));
+  const env = {
+    PATH: process.env.PATH, HOME: home, SECOND_BRAIN_HOME: join(home, 'config'),
+    GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com',
+    ...(process.env.TZ && { TZ: process.env.TZ }),
+  };
+  const run = (...args: string[]) => spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
+  expect(run('init', '--vault', vault).status).toBe(0);
 
-test('on macOS sb check prints the privacy warning on stderr in text and as scheduler.warning in JSON', { skip: process.platform !== 'darwin' }, () => {
-  const { vault, plugin, run } = initialized();
-  const home = join(vault, '..');
-  mkdirSync(join(home, 'Documents'));
-  cpSync(vault, join(home, 'Documents/vault'), { recursive: true });
-  writeFileSync(join(home, '.config/second-brain/config.json'), JSON.stringify({ vault: '~/Documents/vault' }));
-  const warning = 'the vault is under ~/Documents: macOS privacy protection blocks scheduled jobs there, so a scheduled daily run could not read or write it';
-  const line = cron.replace('"$HOME/second-brain"', '"$HOME/Documents/vault"');
-  const text = run('check', '--dir', plugin);
-  expect([text.stdout.trimEnd().split('\n').at(-1), text.stderr, text.status]).toEqual([`Scheduler: ${line}`, `${warning}\n`, 0]);
-  const json = run('check', '--dir', plugin, '--json');
-  expect([JSON.parse(json.stdout).scheduler, json.stderr, json.status]).toEqual([{ line, warning }, '', 0]);
+  // Clean git vault: no Uncommitted: line, exit 0.
+  const cleanText = run('check', '--dir', plugin);
+  expect([cleanText.stdout, cleanText.stderr, cleanText.status]).toEqual([[
+    '2 notes checked (monthly), 0 findings.',
+    'Optional tool: Fake missing, install: https://example.com/fake',
+    '',
+  ].join('\n'), '', 0]);
+  const cleanJson = run('check', '--dir', plugin, '--json');
+  expect([JSON.parse(cleanJson.stdout).uncommitted, cleanJson.status]).toEqual([{ ok: true, paths: [] }, 0]);
+
+  // Add an untracked note and modify a tracked note: one Uncommitted: line, exit 0 (not a finding).
+  writeFileSync(join(vault, 'goals.md'), '# Goals\n\nUpdated by hand.\n');
+  writeFileSync(join(vault, 'daily/2026-12-16.md'), '# 2026-12-16\n');
+  const dirtyText = run('check', '--dir', plugin);
+  expect([dirtyText.stdout, dirtyText.stderr, dirtyText.status]).toEqual([[
+    '3 notes checked (monthly), 0 findings.',
+    'Optional tool: Fake missing, install: https://example.com/fake',
+    'Uncommitted: 2 (daily/2026-12-16.md, goals.md)',
+    '',
+  ].join('\n'), '', 0]);
+  const dirtyJson = run('check', '--dir', plugin, '--json');
+  expect([JSON.parse(dirtyJson.stdout).uncommitted, dirtyJson.status]).toEqual([
+    { ok: true, paths: ['daily/2026-12-16.md', 'goals.md'] },
+    0,
+  ]);
 });
 
 test('sb check --json on the golden health vault: the four keys, the health golden without questions, exit 1', () => {
@@ -137,7 +150,8 @@ test('sb check --json on the golden health vault: the four keys, the health gold
   const r = check(vault, ['--dir', repo, '--json'], { thresholds: { noteLines: 20 } });
   expect([r.stderr, r.status]).toEqual(['', 1]);
   const out = JSON.parse(r.stdout);
-  expect(Object.keys(out)).toEqual(['validate', 'health', 'tools', 'scheduler']);
+  expect(Object.keys(out)).toEqual(['validate', 'health', 'tools', 'uncommitted']);
+  expect(out.uncommitted).toEqual({ ok: false, reason: 'not a git repository' });
   expect(out.health).toEqual({ ...JSON.parse(readFileSync(join(tests, 'golden/health.json'), 'utf8')), date: today() });
   expect(out.health.findings.filter((f: object) => 'ask' in f || 'change' in f)).toEqual([]);
   // A broken block is a validate parse finding and a health front-matter-broken finding both.
@@ -145,9 +159,6 @@ test('sb check --json on the golden health vault: the four keys, the health gold
     'people/Riya.md:4 schema', 'poc/list.md:1 parse', 'poc/rule.md:1 parse', 'projects/billing.md:2 schema', 'research/broken.md:1 parse',
   ]);
   expect(out.tools.map((t: { id: string }) => t.id)).toEqual(['obsidian']);
-  expect(out.scheduler).toEqual({ line: `0 7 * * * cd "${vault}" && PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" ` +
-    'SECOND_BRAIN_HOME="$HOME/config" claude -p "/second-brain:daily" --permission-mode acceptEdits --add-dir "$HOME/config" ' +
-    '--allowedTools "Bash(sb *)" Read >> /tmp/second-brain-daily.log 2>&1' });
 });
 
 test('validate golden: the validate findings of sb check on each golden vault and the fixture vault', () => {

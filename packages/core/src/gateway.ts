@@ -16,7 +16,7 @@ import {
 import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { commit, first, prepare } from './git.ts';
+import { commit, first, GIT_TIMEOUT_MS, prepare } from './git.ts';
 import { type Kind, kinds, type View, views } from './kinds.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
@@ -72,7 +72,7 @@ export class RuleError extends Error {
 const WAIT_MS = 10_000;
 const POLL_MS = 10;
 // How long each git call under the vault lock may run (Options.gitTimeout).
-const GIT_TIMEOUT_MS = 60_000;
+// The write gateway uses git.ts's default timeout for each git call under the lock.
 const ID_LENGTH = 6;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 

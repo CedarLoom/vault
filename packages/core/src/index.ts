@@ -2,7 +2,7 @@ export {
   type Added, type Addition, append, ConflictError, LockError, type Options, read, RuleError, type Snapshot,
   startRepository, type VaultEvent,
 } from './gateway.ts';
-export { gitStatus } from './git.ts';
+export { GIT_TIMEOUT_MS, gitStatus, type Uncommitted, uncommitted } from './git.ts';
 export { applyPlan, applyWeekly, duplicates, transcripts } from './daily.ts';
 export { type Day, day } from './day.ts';
 export { check, type Finding, type HealthConfig, type Report, summary } from './health.ts';
