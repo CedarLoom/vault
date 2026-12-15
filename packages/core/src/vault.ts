@@ -46,7 +46,8 @@ export function realPath(path: string): string {
 
 // On macOS, folds a path to NFC lowercase with /System/Volumes/Data stripped, so comparisons match what APFS and its
 // firmlinks treat as the same folder.
-// shortcut: compares case-insensitively as APFS does by default (~/documents is ~/Documents); a case-sensitive volume gets a needless refusal.
+// shortcut: compares case-insensitively as APFS does by default (~/documents is ~/Documents); on a case-sensitive volume
+// a folder such as ~/documents gets a needless privacy warning, and the home check folds case too.
 const fold = (path: string) => (process.platform === 'darwin'
   ? path.normalize('NFC').toLowerCase().replace(/^\/system\/volumes\/data(?=\/|$)/, '') || sep
   : path);
@@ -60,7 +61,7 @@ const atOrAbove = (dir: string, target: string) => {
 };
 
 // The absolute path of the vault, or an error with the reason it is refused: a relative path, the home folder or one
-// above it, and on macOS a folder under ~/Desktop or ~/Documents (docs/agents/macos-privacy.md).
+// above it.
 export function checkVaultPath(raw: unknown) {
   if (typeof raw !== 'string' || !raw.trim()) throw new Error('the vault path must be a non-empty string');
   const path = expandHome(raw.trim());
@@ -71,15 +72,21 @@ export function checkVaultPath(raw: unknown) {
   if (atOrAbove(real, pathKey(home)) || atOrAbove(fold(vault), fold(home)) || atOrAbove(real, pathKey(dirname(home)))) {
     throw new Error(`the vault must be a folder of its own, not your home folder or one above it: ${raw}`);
   }
-  if (process.platform === 'darwin') {
-    for (const name of ['Desktop', 'Documents']) {
-      const blocked = pathKey(join(homedir(), name));
-      if (real === blocked || real.startsWith(blocked + sep)) {
-        throw new Error(`the vault may not be under ~/${name}: macOS privacy protection blocks scheduled jobs there, so they could not read or write the vault`);
-      }
+  return vault;
+}
+
+// On macOS, the warning for a vault under ~/Desktop or ~/Documents, which works in a session but not in a scheduled
+// run (docs/agents/macos-privacy.md); else undefined.
+export function privacyWarning(path: string) {
+  if (process.platform !== 'darwin') return undefined;
+  const real = pathKey(resolve(expandHome(path)));
+  for (const name of ['Desktop', 'Documents']) {
+    const blocked = pathKey(join(homedir(), name));
+    if (real === blocked || real.startsWith(blocked + sep)) {
+      return `the vault is under ~/${name}: macOS privacy protection blocks scheduled jobs there, so a scheduled daily run could not read or write it`;
     }
   }
-  return vault;
+  return undefined;
 }
 
 // Creates the vault's missing folders and starter files; never overwrites one that exists. Only `create` makes the vault

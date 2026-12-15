@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -176,6 +176,20 @@ test('doctor: prints the crontab line of the daily run with its config folder, a
       'claude -p "/second-brain:daily" --permission-mode acceptEdits --add-dir "$HOME/config" --allowedTools "Bash(sb *)" Read ' +
       '>> /tmp/second-brain-daily.log 2>&1\n',
     '', 0,
+  ]);
+});
+
+test('on macOS sb doctor prints the privacy warning', { skip: process.platform !== 'darwin' }, () => {
+  const dir = home();
+  mkdirSync(join(dir, 'Documents'));
+  writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault: '~/Documents/vault' }));
+  cpSync(join(dir, 'vault'), join(dir, 'Documents/vault'), { recursive: true });
+  const result = run(dir, ['doctor']);
+  expect([result.stdout, result.stderr, result.status]).toEqual([
+    '0 7 * * * cd "$HOME/Documents/vault" && PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" SECOND_BRAIN_HOME="$HOME/config" ' +
+      'claude -p "/second-brain:daily" --permission-mode acceptEdits --add-dir "$HOME/config" --allowedTools "Bash(sb *)" Read ' +
+      '>> /tmp/second-brain-daily.log 2>&1\n',
+    'the vault is under ~/Documents: macOS privacy protection blocks scheduled jobs there, so a scheduled daily run could not read or write it\n', 0,
   ]);
 });
 

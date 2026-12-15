@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  checkVaultPath, ensureVault, gitStatus, notePaths, packs, read, type Snapshot, startRepository,
+  checkVaultPath, ensureVault, gitStatus, notePaths, packs, privacyWarning, read, type Snapshot, startRepository,
 } from '@second-brain/core';
 import type { Config } from '@second-brain/schema';
 import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
@@ -79,6 +79,8 @@ const init = command('init', 'usage: sb init --vault <path> [--git]', async (arg
   // On stderr: stdout stays the vault path.
   console.error(await repository(vault, nested));
   if (config === null) writeFileSync(configFile(), configJson({ vault, thresholds: {}, templates: [] }), { flag: 'wx' });
+  const warning = privacyWarning(vault);
+  if (warning) console.error(warning);
   return vault;
 });
 

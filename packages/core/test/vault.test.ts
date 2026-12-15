@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { checkVaultPath, ensureVault, writePointer } from '../src/index.ts';
+import { checkVaultPath, ensureVault, privacyWarning, writePointer } from '../src/index.ts';
 
 // A scratch HOME per test, so ~ and the home folder checks never reach the real ones.
 let home: string;
@@ -15,15 +15,22 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-test('on macOS the vault is refused under ~/Desktop and ~/Documents, also through a symlink', { skip: process.platform !== 'darwin' }, () => {
+test('on macOS the privacy warning names a vault under ~/Desktop or ~/Documents, which checkVaultPath returns', { skip: process.platform !== 'darwin' }, () => {
   mkdirSync(join(home, 'Documents'));
   symlinkSync(join(home, 'Documents'), join(home, 'docs'));
   symlinkSync(join(home, 'Documents/missing'), join(home, 'dangling'));
   const data = `/System/Volumes/Data${home}`;
-  for (const vault of ['~/Desktop/brain', '~/Documents', '~/documents/brain', '~/docs/brain', '~/dangling', `${data}/Documents/brain`, `${data.toLowerCase()}/desktop`]) {
-    expect(() => checkVaultPath(vault), vault).toThrow(/macOS privacy protection blocks scheduled jobs/);
+  const warning = (name: string) => `the vault is under ~/${name}: macOS privacy protection blocks scheduled jobs there, so a scheduled daily run could not read or write it`;
+  for (const [vault, path, name] of [
+    ['~/Desktop/brain', join(home, 'Desktop/brain'), 'Desktop'], ['~/Documents', join(home, 'Documents'), 'Documents'],
+    ['~/documents/brain', join(home, 'documents/brain'), 'Documents'], ['~/docs/brain', join(home, 'docs/brain'), 'Documents'],
+    ['~/dangling', join(home, 'dangling'), 'Documents'], [`${data}/Documents/brain`, `${data}/Documents/brain`, 'Documents'],
+    [`${data.toLowerCase()}/desktop`, `${data.toLowerCase()}/desktop`, 'Desktop'],
+  ]) {
+    expect(privacyWarning(vault), vault).toBe(warning(name));
+    expect(checkVaultPath(vault), vault).toBe(path);
   }
-  expect(checkVaultPath('~/Desktopper')).toBe(join(home, 'Desktopper'));
+  expect([privacyWarning('~/Desktopper'), checkVaultPath('~/Desktopper')]).toEqual([undefined, join(home, 'Desktopper')]);
 });
 
 test('a relative vault path and the home folder or one above it are refused', () => {

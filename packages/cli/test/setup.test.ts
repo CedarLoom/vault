@@ -92,6 +92,17 @@ test('setup commands: init, ensure and templates create the vault and switch the
   expect(config()).toEqual({ vault, templates: ['where'], consent: { crm: '2026-01-02' } });
 });
 
+test('on macOS sb init prints the privacy warning and sets up the vault', { skip: process.platform !== 'darwin' }, () => {
+  const { home, run, config } = setup();
+  const vault = join(home, 'Documents/brain');
+  const init = run(['init', '--vault', '~/Documents/brain']);
+  expect(init.stderr).toMatch(new RegExp('^git: started the repository at [0-9a-f]{40}\n' +
+    'the vault is under ~/Documents: macOS privacy protection blocks scheduled jobs there, so a scheduled daily run could not read or write it\n$'));
+  expect([init.status, init.stdout]).toEqual([0, `${vault}\n`]);
+  expect(config()).toEqual({ vault, thresholds: {}, templates: [] });
+  expect(readdirSync(vault).sort()).toEqual(['.git', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md']);
+});
+
 test('init takes no second vault and leaves no config behind a vault it cannot create; a bad config stops ensure', () => {
   const { home, run, file } = setup();
   const other = join(home, 'private-config');

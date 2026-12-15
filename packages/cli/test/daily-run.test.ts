@@ -1212,15 +1212,15 @@ test('sb daily refuses a config with a bad value, so a typo never turns the dash
   }
 });
 
-test('on macOS sb daily refuses a vault under ~/Documents, also through a symlink', { skip: process.platform !== 'darwin' }, () => {
+test('on macOS sb daily runs in a vault under ~/Documents, also through a symlink, and prints no privacy warning', { skip: process.platform !== 'darwin' }, () => {
   for (const vault of ['~/Documents/brain', '~/documents/brain', '~/docs/brain']) {
     const { home, daily } = scratch();
-    mkdirSync(join(home, 'Documents'));
+    cpSync(join(home, 'brain'), join(home, 'Documents/brain'), { recursive: true });
     symlinkSync(join(home, 'Documents'), join(home, 'docs'));
     const file = join(home, '.config/second-brain/config.json');
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), vault }));
     const r = daily('transcripts');
-    assert.equal(r.status, 2, vault);
-    assert.match(r.stderr, /macOS privacy protection blocks scheduled jobs/, vault);
+    assert.equal(r.status, 0, `${vault}: ${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /privacy/, vault);
   }
 });
