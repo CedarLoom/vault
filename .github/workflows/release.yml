@@ -87,3 +87,17 @@ jobs:
             exit 0
           fi
           npm publish ./packages/cli --provenance
+
+  # Names the release "<repository> v<version>" and rewrites its notes as one flat list (LandinHaus/handbook decision
+  # 0020). A job of its own, so a failed rename reruns alone and holds back nothing else.
+  finish:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: LandinHaus/workflows/actions/finish-release@6fe14e791cbdc68042392a4b56dddb51f34a96ba # v0.10.0
+        with:
+          tag: ${{ needs.release-please.outputs.tag_name }}
