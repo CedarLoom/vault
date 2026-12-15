@@ -1,16 +1,31 @@
 // The vault folder: where it may lie, its starter folders and files, and the session pointers the hooks leave in its
 // inbox/. Each write here creates what is missing and overwrites nothing.
-import { type Dirent, existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
+import { type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { locateNew, type NoteWrite, type Options, writeNotes } from './gateway.ts';
 
-export const vaultFolders = ['inbox', 'archive', 'projects', 'people', 'daily', 'research'];
+// The fixed folders: the daily run files into them, under the headings of templates/core.md. Every other folder is the
+// user's.
+export const fixedFolders = ['inbox', 'archive', 'projects', 'people', 'daily'];
+export const vaultFolders = [...fixedFolders, 'research'];
 export const vaultFiles: Record<string, string> = {
   'goals.md': '# Goals\n\nWhat you want to achieve at work, and who should see it.\n',
   'rules.md': '# Rules\n\nWhat may and may not go into this vault.\n\n## Your rules\n',
 };
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
+
+// Writes the file only when it is missing; returns whether it did.
+export function createMissing(path: string, data: string | Buffer) {
+  try {
+    writeFileSync(path, data, { flag: 'wx' });
+    return true;
+  } catch (error) {
+    if (code(error) !== 'EEXIST') throw error;
+    return false;
+  }
+}
 
 // ~ and ~/... as below the home folder; any other path as written.
 export const expandHome = (path: string) => (path === '~' || path.startsWith('~/') ? join(homedir(), path.slice(1)) : path);
@@ -97,14 +112,61 @@ export function ensureVault(vault: string, config: string, create = false) {
     throw new Error(`the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in ${config}, or run sb init with it to create an empty vault there`);
   }
   for (const folder of vaultFolders) mkdirSync(join(vault, folder), { recursive: true });
-  for (const [name, text] of Object.entries(vaultFiles)) {
-    try {
-      writeFileSync(join(vault, name), text, { flag: 'wx' });
-    } catch (error) {
-      if (code(error) !== 'EEXIST') throw error;
-    }
-  }
+  for (const [name, text] of Object.entries(vaultFiles)) createMissing(join(vault, name), text);
   return vault;
+}
+
+// The starters of the plugin folder `dir`: each folder of its starters/, by id, with the paths of its notes, sorted.
+export function starters(dir: string) {
+  const root = join(dir, 'starters');
+  return readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
+    .map((id) => ({
+      id,
+      notes: (readdirSync(join(root, id), { recursive: true }) as string[]).filter((path) => path.endsWith('.md')).map((path) => path.split(sep).join('/')).sort(),
+    }));
+}
+
+// Creates the notes of the starter `id` of the plugin folder `dir` that are missing in the vault, each `<from>=<to>` of
+// `names` renaming a note or folder of the starter, in one `starter` batch of the write gateway (writeNotes), and
+// returns one line per note, created or kept, with its path as it lands on disk. `home` is the config folder. Every path
+// is checked before the batch: a note goes into no fixed folder and no dot folder, also through a symbolic link, lies
+// inside the vault, has folders only on its way, and lands where no other note of the starter or vault file does.
+export async function createStarter(home: string, vault: string, dir: string, id: string, names: string[], options: Options) {
+  const starter = starters(dir).find((entry) => entry.id === id);
+  if (starter === undefined) throw new Error(`no starter "${id}" in ${join(dir, 'starters')}`);
+  const under = (path: string, from: string) => path === from || path.startsWith(`${from}/`);
+  const renames = names.map((name) => {
+    const [from, to, ...rest] = name.split('=');
+    if (rest.length > 0 || !to || !starter.notes.some((note) => under(note, from))) {
+      throw new Error(`not <from>=<to> with a note or folder of the starter "${id}" as <from>: ${name}`);
+    }
+    return [from, to];
+  });
+  // shortcut: folds case as APFS does by default, so Inbox/ is refused also on a case-sensitive volume; fold by volume
+  // when a user needs such a folder.
+  const taken = new Set([...Object.keys(vaultFiles), 'Home.md'].map((name) => name.toLowerCase()));
+  const plan = starter.notes.map((note) => {
+    const matched = renames.filter(([from]) => under(note, from));
+    if (matched.length > 1) throw new Error(`more than one rename matches ${note}: ${matched.map((pair) => pair.join('=')).join(', ')}`);
+    const [from, to] = matched[0] ?? ['', ''];
+    const path = to + note.slice(from.length);
+    const parts = path.split('/');
+    const refused = new Error(`not a note path inside the vault and outside its fixed folders: ${path}`);
+    if (!path.endsWith('.md') || /[\\\0]/.test(path) || parts.some((part) => part === '' || part.startsWith('.')) ||
+      fixedFolders.includes(parts[0].toLowerCase())) throw refused;
+    // The real folders, so a symbolic link into a fixed or dot folder is refused too; throws for a file on the way.
+    const { root, folder, missing, name } = locateNew(vault, path);
+    const real = relative(root, join(folder, ...missing, name)).split(sep);
+    if (fixedFolders.includes(real[0].toLowerCase()) || real.some((part) => part.startsWith('.'))) throw refused;
+    const landed = real.join('/');
+    if (taken.has(landed.toLowerCase())) throw new Error(`${path} lands on ${landed}, a vault file or another note of the starter`);
+    taken.add(landed.toLowerCase());
+    const exists = missing.length === 0 && lstatSync(join(folder, name), { throwIfNoEntry: false }) !== undefined;
+    return { landed, exists, text: readFileSync(join(dir, 'starters', id, note), 'utf8') };
+  });
+  const writes = plan.filter((note) => !note.exists).map(({ landed, text }): NoteWrite => ({ note: landed, kind: 'create', text }));
+  const { changed } = await writeNotes(home, vault, 'starter', writes, options);
+  return plan.map(({ landed }) => `${changed.includes(landed) ? 'created' : 'kept'} ${landed}`).join('\n');
 }
 
 // A session id and a host name go into file names, so they may hold no path.

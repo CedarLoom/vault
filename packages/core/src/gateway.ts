@@ -42,10 +42,10 @@ export type Options = {
   client: string; wait?: number; gitTimeout?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean;
 };
 // The kinds of batch: lines added under their headings, a decision line superseded by a new one, a view written, an
-// inbox file moved, a person forgotten, or a batch of several notes: a daily plan.
+// inbox file moved, a person forgotten, or a batch of several notes: a daily plan or the notes of a starter.
 type Op = 'append' | 'supersede' | 'view' | 'move' | 'forget' | Multi;
-type Multi = 'plan';
-const isMulti = (op: unknown): op is Multi => op === 'plan';
+type Multi = 'plan' | 'starter';
+const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'starter';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
 type Stat = { dev: bigint; ino: bigint; mode: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 // A note as read: `path` is relative to `vault`, with `/` between its parts.
@@ -107,7 +107,7 @@ function locate(vault: string, path: string) {
 // folders below it that do not, and the file name, by noteParts. Each folder that exists must have its real path inside
 // the vault's. A folder is taken by its name on disk, so on a file system that ignores case, `career/` that is
 // `Career/` on disk lands in the repository as `Career/`, not as a second folder.
-function locateNew(vault: string, path: string) {
+export function locateNew(vault: string, path: string) {
   const parts = noteParts(vault, path);
   const root = realpathSync(vault);
   let folder = root;

@@ -4,7 +4,7 @@ What every template shares: the vault places, note shapes, fields, values, headi
 
 ## Places
 
-A pack names no other folder or top-level file.
+A pack names no other folder or top-level file. The first five folders below and the headings of Headings are fixed: the daily run files into them. Every other folder and heading in the vault is the user's, such as those of a starter the setup creates.
 
 - `inbox/`: what comes in, waiting to be sorted: at its top, in one folder per project named like its project note in `projects/`, or in `general/` when no project fits.
 - `archive/`: what is done or no longer needed.

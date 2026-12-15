@@ -9,12 +9,17 @@
 //   sb templates --dir <folder> [add <id>]   lists the template packs of the plugin's templates folder, or switches
 //                                        one on
 //   sb templates remove <id>             switches a pack off, also one without a pack file
+//   sb starter --dir <plugin folder> [add <id> [<from>=<to>...]]
+//                                        lists the starters of the plugin folder's starters/, one per line with its notes,
+//                                        or creates the missing notes of one in the vault, a note or folder renamed by
+//                                        each <from>=<to>
 // Each prints its result. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  checkVaultPath, ensureVault, gitStatus, notePaths, packs, privacyWarning, read, type Snapshot, startRepository,
+  checkVaultPath, createStarter, ensureVault, gitStatus, notePaths, packs, privacyWarning, read, type Snapshot, startRepository,
+  starters,
 } from '@second-brain/core';
 import { type Config, Profile } from '@second-brain/schema';
 import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
@@ -140,4 +145,11 @@ const templates = command('templates', 'usage: sb templates --dir <folder> [add 
   });
 });
 
-export const setupCommands: [string, Command][] = [['ensure', ensure], ['init', init], ['templates', templates]];
+const starter = command('starter', 'usage: sb starter --dir <plugin folder> [add <id> [<from>=<to>...]]', async (args) => {
+  const [flag, dir, action, id, ...names] = args;
+  if (flag !== '--dir' || dir === undefined || (action !== undefined && (action !== 'add' || id === undefined))) return undefined;
+  if (action === undefined) return starters(dir).map((entry) => `${entry.id}\t${entry.notes.join(', ')}`).join('\n');
+  return await createStarter(configHome(), ensureVault(configured().vault, configFile()), dir, id, names, { client: 'sb' });
+});
+
+export const setupCommands: [string, Command][] = [['ensure', ensure], ['init', init], ['starter', starter], ['templates', templates]];

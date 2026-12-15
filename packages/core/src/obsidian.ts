@@ -6,6 +6,7 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSyn
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Manifest, Plugin } from './tools.ts';
+import { createMissing } from './vault.ts';
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
@@ -56,17 +57,6 @@ export async function openVault(vault: string) {
 }
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
-
-// Writes the file only when it is missing; returns whether it did.
-function createMissing(path: string, data: string | Buffer) {
-  try {
-    writeFileSync(path, data, { flag: 'wx' });
-    return true;
-  } catch (error) {
-    if (code(error) !== 'EEXIST') throw error;
-    return false;
-  }
-}
 
 // The JSON of a file, or null when it is missing or does not parse.
 function readJson(path: string) {
