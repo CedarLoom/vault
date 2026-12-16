@@ -88,7 +88,7 @@ test.each([
   expect(note()).toBe(plain);
 });
 
-test('a Slack webhook path refuses regardless of host prefix', async () => {
+test('a Slack webhook path refuses regardless of host prefix, while ordinary service paths pass', async () => {
   rmSync(join(vault, 'rules.md'));
   const pathPart = `/services/T0QX7WZ3K/B0RT2VM5N/${tail.slice(0, 24)}`;
   expect(screen([], [pathPart])?.rule).toBe('secret: Slack webhook');
@@ -97,6 +97,8 @@ test('a Slack webhook path refuses regardless of host prefix', async () => {
     expect(error.rule).toBe('secret: Slack webhook');
     expect(note()).toBe(plain);
   }
+  const added = await append(brain, home, read(vault, path), [line('Checked /services/TLS/BACKUP/status')], { client: 'cli' });
+  expect(added).toHaveLength(1);
 });
 
 // R7: a refusal and a screen drop are reported by their rule alone, never the text.
