@@ -54,18 +54,20 @@ export const secrets: [string, RegExp][] = [
 
 // Likely contact details of a person, by kind, which a vault that keeps no personal data refuses. A git remote is no
 // email address: the user of a URL, as in ssh://git@host/repo, nor an address followed by a colon and a path, as in
-// git@host:org/repo or git@host:repo.git. A phone number holds a country code and at least 7 digits, an area code in
-// brackets other than a year, a local number of at least 9 digits that starts with 0, or the 3-3-4 digits of North America,
+// git@host:org/repo or git@host:repo.git. A phone number holds a country code, also in brackets, and at least 7 digits,
+// an area code in brackets other than a year, a local number of at least 9 digits that starts with 0, or the 3-3-4
+// digits of North America, also after a 1,
 // and may end a sentence or a file name; a date, a version, a page range, a signed count or a UUID is none.
 export const contacts: [string, RegExp][] = [
   ['email address', /(?<![\w.%+-])(?<!\/\/)[\w.%+-]+@[a-z\d-]+(?:\.[a-z\d-]+)*\.[a-z]{2,}(?![\w-])(?!\.\w)(?!:[\w.~-]*(?:\/|\.git\b))/i],
   ['phone number', new RegExp([
     // Not a signed date, as in +5 2026-12-16.
-    String.raw`(?<![\w+.-])(?:\+(?!\d{1,3}[ .-]?\d{4}-\d\d-\d\d(?!\d))(?=(?:[ .()-]{0,2}\d){7})(?:\d{9,15}|\d{1,3}(?:[ .-]?\(\d{1,4}\) ?\d{1,5})?(?:[ .-]\d{1,5}){1,6})`,
+    String.raw`(?<![\w+.-])(?:\+(?!\d{1,3}[ .-]?\d{4}-\d\d-\d\d(?!\d))(?=(?:[ .()-]{0,2}\d){7})(?:\d{9,15}|\d{1,3}(?:[ .-]?\(\d{1,4}\) ?\d{1,10})?(?:[ .-]\d{1,10}){1,6})`,
+    String.raw`\(\+(?=(?:[ .()-]{0,2}\d){7})\d{1,3}\) ?\d{1,10}(?:[ .-]\d{1,10}){0,5}`,
     String.raw`\((?!(?:19|20)\d\d\))\d{2,5}\) ?\d{3,4}[ .-]?\d{3,4}`,
-    // Not a pair of 24-hour times, as in 0900-1700.
-    String.raw`(?![01]\d[0-5]\d[ /-][0-2]\d[0-5]\d(?!\d))(?=(?:[ /-]?\d){9})0\d{1,4}(?:[ /-]\d{2,8}){1,5}`,
-    String.raw`\d{3}[-. ]\d{3}[-. ]\d{4})(?![\w-])(?!\.\d)`,
+    // Not a pair of 24-hour times, as in 0900-1700, nor the thousands of an amount, as in 1 000 000 000.
+    String.raw`(?<!\d )(?![01]\d[0-5]\d[ /-][0-2]\d[0-5]\d(?!\d))(?=(?:[ /-]?\d){9})0\d{1,4}(?:[ /-]\d{2,8}){1,5}`,
+    String.raw`(?:1[-. ])?\d{3}[-. ]\d{3}[-. ]\d{4})(?![\w-])(?!\.\d)`,
   ].join('|'))],
 ];
 
