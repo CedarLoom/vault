@@ -178,9 +178,11 @@ test('decision supersede owner: --owner writes [owner:: <name>] on the new line,
   const preview = run(dir, ['decision', 'supersede', 'd000001', ...input]);
   expect([preview.stderr, preview.status]).toEqual(['', 0]);
   expect(JSON.parse(preview.stdout).new).toEqual({ line: 6, text: line });
-  // An owner that would not read back as one field is refused, and nothing is written.
-  const bad = run(dir, ['decision', 'supersede', 'd000001', ...input.slice(0, -1), 'Ana] [status:: rejected']);
-  expect(bad.status).toBe(1);
+  // A blank owner, or one that would not read back as one field, is refused under --yes, and nothing is written.
+  for (const owner of ['', '   ', 'Ana] [status:: rejected']) {
+    expect(run(dir, ['decision', 'supersede', 'd000001', ...input.slice(0, -1), owner, '--yes']).status).toBe(1);
+  }
+  expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Decisions\n\n${old}\n`);
   expect(run(dir, ['decision', 'supersede', 'd000001', ...input, '--owner', 'Bo']).status).toBe(2);
   const applied = run(dir, ['decision', 'supersede', 'd000001', ...input, '--yes']);
   expect([applied.stderr, applied.status]).toEqual(['', 0]);

@@ -1,11 +1,11 @@
 // `cvault decision supersede <id> --date <date> --text <text> --source <source> [--ref <ref>] [--owner <name>]`:
 // previews the supersede of the decision line with the block id `<id>`, with or without its caret, in the configured
-// vault, by a new decision of the options, and prints as JSON its note, the old line's number in the note now, the old line before and after, the
-// new line as the batch writes it with its line number in the note after the write. It writes nothing. The same with
-// `--yes` supersedes the line as the vault is when it runs, through packages/core, and prints as JSON the new line's `id`,
-// `note`, `line` and `text` and the old line after the edit as `supersedes`, each line number in the note after the
-// write. Exit 0 on success, 1 when the core refuses the supersede by its line, a rule or a change after it was read, 2
-// on a bad call or another error.
+// vault, by a new decision of the options, and prints as JSON its note, the old line's number in the note now, the old
+// line before and after, the new line as the batch writes it with its line number in the note after the write. It
+// writes nothing. The same with `--yes` supersedes the line as the vault is when it runs, through packages/core, and
+// prints as JSON the new line's `id`, `note`, `line` and `text` and the old line after the edit as `supersedes`, each
+// line number in the note after the write. Exit 0 on success, 1 when the core refuses the supersede by its line, a rule
+// or a change after it was read, 2 on a bad call or another error.
 import { parseArgs } from 'node:util';
 import { ConflictError, previewSupersede, RuleError, ShapeError, supersedeDecision } from '@vault/core';
 import { joinDashValues } from './args.ts';
