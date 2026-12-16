@@ -36,7 +36,7 @@ export type VaultEvent =
   | { type: `${string}.superseded`; id: string; by: string; note: string; client: string; at: string }
   | { type: 'person.forgotten'; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
-// The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit and the events.
+// The writer of a batch, such as `cli` or `hermes-home`: named in the commit and the events.
 // `dryRun` runs every check of the batch and returns its lines without writing anything. `gitTimeout` is how long, in
 // ms, each git call under the vault lock may run before it is stopped and fails.
 export type Options = {

@@ -5,7 +5,6 @@ import { dailyCommands } from './daily.ts';
 import { forgetCommands } from './forget.ts';
 import { get } from './get.ts';
 import { inboxCommands } from './inbox.ts';
-import { mcp } from './mcp.ts';
 import { obsidianCommand } from './obsidian.ts';
 import { queryCommands } from './queries.ts';
 import { rulesCommands } from './rules.ts';
@@ -22,7 +21,7 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 // The commands of `sb`, by name: a new command registers here.
 const commands = new Map<string, Command>([
   ...addCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...dailyCommands, ...forgetCommands, ['check', checkCommand], ['decision', decisionCommand], ['get', get],
-  ['mcp', (args) => mcp(args, version)], ['obsidian', obsidianCommand], ['search', search], ['session', session],
+  ['obsidian', obsidianCommand], ['search', search], ['session', session],
 ]);
 
 export async function run(argv: string[]): Promise<number> {

@@ -26,14 +26,12 @@
     "prepack": "pnpm --filter @cedarloom/second-brain... build"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@second-brain/core": "workspace:*",
     "@second-brain/index": "workspace:*",
-    "@second-brain/mcp": "workspace:*",
     "@second-brain/schema": "workspace:*",
     "rolldown": "1.5.0"
   }
