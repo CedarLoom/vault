@@ -23,7 +23,8 @@ jobs:
     environment: release
     timeout-minutes: 10
     # A later push never cancels a running run. It can replace a pending one, the release merge's included: the later
-    # run then creates the tag and the Release from the merged release pull request, so the job npm checks out the tag.
+    # run then creates the tag and the Release from the merged release pull request, and the job npm checks out the
+    # tagged commit.
     concurrency:
       group: ${{ github.workflow }}-release-please
       cancel-in-progress: false
