@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { writeNotes } from '../../src/core/gateway.ts';
-import { rules as readRules } from '../../src/core/screen.ts';
+import { rules as readRules, screen } from '../../src/core/screen.ts';
 import { type Addition, append, read, RuleError } from '../../src/core/index.ts';
 import { brain } from './shipped.ts';
 
@@ -86,6 +86,20 @@ test.each([
   expect(error.rule).toBe(`secret: ${kind}`);
   expect(error.message).toBe(`refused: a line holds a likely ${kind}`);
   expect(note()).toBe(plain);
+});
+
+test('a Slack webhook refuses at a host boundary, not inside another host name', async () => {
+  rmSync(join(vault, 'rules.md'));
+  const hook = `hooks.slack.com/services/T0QX7WZ3K/B0RT2VM5N/${tail.slice(0, 24)}`;
+  expect(screen([], [hook])?.rule).toBe('secret: Slack webhook');
+  for (const text of [hook, `https://${hook}`]) {
+    const error = await refused([line(text)]);
+    expect(error.rule).toBe('secret: Slack webhook');
+    expect(note()).toBe(plain);
+  }
+  const safe = [line(`https://not-${hook}`), line(`https://sub.${hook}`)];
+  const added = await append(brain, home, read(vault, path), safe, { client: 'cli' });
+  expect(added).toHaveLength(2);
 });
 
 // R7: a refusal and a screen drop are reported by their rule alone, never the text.
