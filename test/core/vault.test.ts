@@ -166,7 +166,7 @@ test('createStarter checks every path before the first write: a fixed or dot fol
     cpSync(plugin, other, { recursive: true });
     writeFileSync(join(other, 'starters/work/home.md'), '# Home\n');
     await expect(createStarter(config, vault, other, 'work', { client: 'cvault' }))
-      .rejects.toThrow('home.md lands on home.md, a root file of the schema or of obsidian/, or another note of the starter');
+      .rejects.toThrow('home.md lands on home.md, a root file of the schema, a file of obsidian/ or another note of the starter');
   } finally {
     rmSync(other, { recursive: true, force: true });
   }
