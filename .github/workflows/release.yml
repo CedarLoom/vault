@@ -134,11 +134,13 @@ jobs:
             echo "Git tag ${TAG} points to unsupported object type" >&2
             exit 1
           fi
-          if [[ ! "$GITHUB_SHA" =~ $sha_re ]]; then
-            echo "Invalid GITHUB_SHA" >&2
+          main_info=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq 'if type == "object" then [.ref, .object.type, .object.sha] | @tsv else empty end')
+          IFS=$'\t' read -r main_ref main_type main_sha <<< "$main_info"
+          if [[ "$main_ref" != "refs/heads/main" || "$main_type" != "commit" || ! "$main_sha" =~ $sha_re ]]; then
+            echo "Unable to resolve refs/heads/main in ${GITHUB_REPOSITORY}" >&2
             exit 1
           fi
-          cmp_status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${commit_sha}...${GITHUB_SHA}" --jq 'if type == "object" then .status else empty end')
+          cmp_status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${commit_sha}...${main_sha}" --jq 'if type == "object" then .status else empty end')
           if [[ "$cmp_status" != "identical" && "$cmp_status" != "ahead" ]]; then
             echo "Tag ${TAG} commit ${commit_sha} is not on main (${cmp_status:-unknown})" >&2
             exit 1
@@ -146,7 +148,7 @@ jobs:
           printf 'tag=%s\nversion=%s\ncommit=%s\n' "$TAG" "$VERSION" "$commit_sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ steps.target.outputs.tag }}
+          ref: ${{ steps.target.outputs.commit }}
           persist-credentials: false
       - name: Verify package version
         shell: bash

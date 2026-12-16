@@ -186,7 +186,7 @@ test('release.yml declares dispatch tag input, release environment, grouped job 
     jobIf(npm),
     "!cancelled() && github.repository == 'CedarLoom/vault' && github.ref == 'refs/heads/main' && ( (needs.release-please.result == 'success' && needs.release-please.outputs.release_created == 'true') || (needs.release-please.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.tag != '') )",
   );
-  assert.match(npm, /ref: refs\/tags\/\$\{\{ steps\.target\.outputs\.tag \}\}/);
+  assert.match(npm, /ref: \$\{\{ steps\.target\.outputs\.commit \}\}/);
 
   const targetIdx = npm.indexOf('id: target');
   const checkoutIdx = npm.indexOf('uses: actions/checkout@');
@@ -226,6 +226,7 @@ test('Resolve and validate release tag accepts lightweight and annotated tags on
   const rpSha = '1111111111111111111111111111111111111111';
 
   writeGhStub(binDir, {
+    'repos/CedarLoom/vault/git/ref/heads/main': { status: 200, body: { ref: 'refs/heads/main', object: { type: 'commit', sha: mainSha } } },
     // Lightweight tag at main HEAD (identical).
     'repos/CedarLoom/vault/git/ref/tags/v0.1.0': { status: 200, body: { ref: 'refs/tags/v0.1.0', object: { type: 'commit', sha: mainSha } } },
     'repos/CedarLoom/vault/releases/tags/v0.1.0': { status: 200, body: { tag_name: 'v0.1.0', draft: false, prerelease: false } },
@@ -265,10 +266,10 @@ test('Resolve and validate release tag accepts lightweight and annotated tags on
     const outFile = join(dir, `out-${Math.random().toString(36).slice(2)}`);
     writeFileSync(outFile, '');
     const r = spawnSync('bash', ['-c', script], {
+      cwd: dir,
       env: {
         PATH: `${binDir}:${process.env.PATH ?? ''}`,
         GITHUB_REPOSITORY: 'CedarLoom/vault',
-        GITHUB_SHA: mainSha,
         GITHUB_OUTPUT: outFile,
         EVENT_NAME: 'workflow_dispatch',
         DISPATCH_TAG: '',
@@ -344,7 +345,7 @@ test('Verify package version checks both checked-out HEAD SHA and packages/cli/p
   mkdirSync(join(dir, 'packages/cli'), { recursive: true });
   writeFileSync(join(dir, 'packages/cli/package.json'), JSON.stringify({ name: '@cedarloom/vault', version: '0.1.0' }));
   const gitEnv = {
-    ...process.env,
+    PATH: process.env.PATH ?? '',
     HOME: dir,
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_AUTHOR_NAME: 'Test',
