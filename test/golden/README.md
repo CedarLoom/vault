@@ -18,11 +18,11 @@ Copies of `skills/<skill>/evals/files` in CedarLoom/second-brain, at commit 2a94
 
 ## Script parity
 
-Written by the health and daily scripts before their port into the core, so `cvault check` and `cvault daily apply` are checked against the scripts' output. The Health findings have since lost their questions: `health.json` holds no `ask`, `change` or front matter fix, and `daily/after/daily/DATE.md` no `Ask` line. `DATE` stands for the day of the run; every fixture file but `inbox/fresh.txt` of the health vault was last changed on 2020-01-01 at noon.
+`daily/` was written by the daily script before its port into the core, so `cvault daily apply` is checked against the script's output; its Health line counts the findings of today's check. `health.json` is the output of the check that reads the vault's `schema.json`, reviewed by hand. `DATE` stands for the day of the run; every fixture file but `inbox/fresh.txt` of the health vault was last changed on 2020-01-01 at noon.
 
 | Path | What |
 |------|------|
 | `health/` | the vault of the health check's test of each kind of decay, without `inbox/fresh.txt` and `inbox/.DS_Store`, which the test writes |
-| `health.json` | the check's JSON on `health/`, as `cvault check --json` prints it under `health` |
+| `health.json` | the findings, unreadable and notChecked of `cvault check --json` on `health/` |
 | `daily/before/`, `daily/plan.json`, `daily/config.json` | the vault, the plan and the config keys of one daily run |
 | `daily/after/` | the vault after the run |

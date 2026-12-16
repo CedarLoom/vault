@@ -1,56 +1,47 @@
 [
   {
-    "kind": "parse",
-    "note": "fixtures/validate/daily/2026-12-01.md",
-    "line": 1,
-    "message": "front matter: the front matter opened on line 1 has no closing ---"
+    "check": "front-matter-broken",
+    "path": "fixtures/validate/daily/2026-12-01.md",
+    "detail": ""
   },
   {
-    "kind": "schema",
-    "note": "fixtures/validate/projects/shop.md",
-    "line": 2,
-    "message": "front matter status: Invalid option: expected one of \"active\"|\"paused\"|\"done\""
+    "check": "front-matter-value",
+    "path": "fixtures/validate/projects/shop.md",
+    "detail": "status: shipped"
   },
   {
-    "kind": "parse",
-    "note": "fixtures/validate/projects/shop.md",
-    "line": 8,
-    "message": "a line under ## Tasks has no checkbox, such as - [ ]"
+    "check": "record",
+    "path": "fixtures/validate/projects/shop.md",
+    "detail": "line 8: a line under ## Tasks has no checkbox, such as - [ ]"
   },
   {
-    "kind": "schema",
-    "note": "fixtures/validate/projects/shop.md",
-    "line": 13,
-    "message": "commitment fields: a commitment names whom the user owes or waits for"
+    "check": "record",
+    "path": "fixtures/validate/projects/shop.md",
+    "detail": "line 13: a commitment needs one of the fields owe, wait"
   },
   {
-    "kind": "parse",
-    "note": "fixtures/validate/projects/shop.md",
-    "line": 17,
-    "message": "a line under ## Log starts with no YYYY-MM-DD date"
+    "check": "record",
+    "path": "fixtures/validate/projects/shop.md",
+    "detail": "line 17: a line under ## Log starts with no YYYY-MM-DD date"
   },
   {
-    "kind": "schema",
-    "note": "fixtures/validate/projects/shop/design.md",
-    "line": 2,
-    "message": "front matter date: Invalid ISO date"
+    "check": "front-matter-value",
+    "path": "fixtures/validate/projects/shop/design.md",
+    "detail": "date: next week"
   },
   {
-    "kind": "parse",
-    "note": "fixtures/validate/research/fees.md",
-    "line": 6,
-    "message": "a line under ## Claims holds text beside its fields"
+    "check": "record",
+    "path": "fixtures/validate/research/fees.md",
+    "detail": "line 6: a line under ## Claims holds text beside its fields"
   },
   {
-    "kind": "schema",
-    "note": "golden/second-brain/ask/vault/projects/web-shop.md",
-    "line": 7,
-    "message": "decision fields.status: Invalid option: expected one of \"accepted\"|\"superseded\""
+    "check": "record",
+    "path": "golden/second-brain/ask/vault/projects/web-shop.md",
+    "detail": "line 7: a decision needs the field status"
   },
   {
-    "kind": "schema",
-    "note": "golden/second-brain/ask/vault/projects/web-shop.md",
-    "line": 8,
-    "message": "decision fields.status: Invalid option: expected one of \"accepted\"|\"superseded\""
+    "check": "record",
+    "path": "golden/second-brain/ask/vault/projects/web-shop.md",
+    "detail": "line 8: a decision needs the field status"
   }
 ]

@@ -1,13 +1,187 @@
 {
   "type": "second-brain",
-  "version": 1,
+  "version": 2,
+  "folders": {
+    "inbox": {},
+    "archive": {},
+    "projects": {},
+    "people": {
+      "noSymlink": true,
+      "forgettable": true
+    },
+    "daily": {},
+    "research": {}
+  },
+  "files": {
+    "goals.md": "# Goals\n\nWhat you want to achieve at work, and who should see it.\n",
+    "rules.md": "# Rules\n\nWhat may and may not go into this vault.\n\n## Your rules\n"
+  },
+  "context": [
+    "rules.md",
+    "goals.md"
+  ],
+  "properties": {
+    "date": "date",
+    "people": "list",
+    "project": "text",
+    "source": "text",
+    "status": "text",
+    "aliases": "list",
+    "org": "text",
+    "role": "text",
+    "relation": "text",
+    "repos": "list",
+    "keywords": "list",
+    "refs": "list",
+    "merged_into": "text"
+  },
+  "notes": {
+    "project": {
+      "path": "^projects/([^/]+)(?:/\\1)?\\.md$",
+      "values": {
+        "status": [
+          "active",
+          "paused",
+          "done"
+        ]
+      }
+    },
+    "person": {
+      "path": "^people/(?:[^/]+/)?[^/]+\\.md$",
+      "values": {
+        "relation": [
+          "manager",
+          "report",
+          "peer",
+          "stakeholder",
+          "external"
+        ]
+      }
+    },
+    "daily": {
+      "path": "^daily/\\d{4}-\\d{2}-\\d{2}\\.md$"
+    },
+    "research": {
+      "path": "^research/(?:.+/)?[^/]+\\.md$",
+      "staleDays": 90,
+      "linked": true
+    }
+  },
   "kinds": {
-    "task": { "prefix": "t", "heading": "Tasks", "form": "checkbox" },
-    "commitment": { "prefix": "c", "heading": "Commitments", "form": "checkbox" },
-    "decision": { "prefix": "d", "heading": "Decisions", "form": "optionally dated" },
-    "log": { "prefix": "l", "heading": "Log", "form": "dated" },
-    "achievement": { "prefix": "a", "heading": "Wins", "form": "dated" },
-    "claim": { "prefix": "k", "heading": "Claims", "form": "fields" },
+    "task": {
+      "prefix": "t",
+      "heading": "Tasks",
+      "form": "checkbox",
+      "fields": {
+        "due": "date",
+        "created": "date",
+        "completion": "date",
+        "cancelled": "date",
+        "ref": "text",
+        "reopens": "text",
+        "project": "text"
+      }
+    },
+    "commitment": {
+      "prefix": "c",
+      "heading": "Commitments",
+      "form": "checkbox",
+      "fields": {
+        "owe": "text",
+        "wait": "text",
+        "due": "date",
+        "completion": "date",
+        "project": "text"
+      },
+      "required": [
+        [
+          "owe",
+          "wait"
+        ]
+      ]
+    },
+    "decision": {
+      "prefix": "d",
+      "heading": "Decisions",
+      "form": "optionally dated",
+      "fields": {
+        "status": [
+          "accepted",
+          "superseded"
+        ],
+        "supersedes": "text",
+        "ref": "text",
+        "owner": "text"
+      },
+      "required": [
+        "status"
+      ]
+    },
+    "log": {
+      "prefix": "l",
+      "heading": "Log",
+      "form": "dated",
+      "fields": {
+        "project": "text"
+      }
+    },
+    "achievement": {
+      "prefix": "a",
+      "heading": "Wins",
+      "form": "dated",
+      "fields": {
+        "kind": [
+          "delivery",
+          "collaboration",
+          "docs",
+          "company",
+          "learned"
+        ],
+        "effect": "text",
+        "part": "text",
+        "seen": "list",
+        "scope": [
+          "self",
+          "team",
+          "org",
+          "company"
+        ],
+        "evidence": [
+          "measured",
+          "observed",
+          "claimed"
+        ],
+        "criterion": "list",
+        "goal": "text",
+        "project": "text"
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "claim": {
+      "prefix": "k",
+      "heading": "Claims",
+      "form": "fields",
+      "fields": {
+        "claim": "text",
+        "status": [
+          "hypothesis",
+          "supported",
+          "refuted",
+          "outdated"
+        ],
+        "confidence": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "src": "text"
+      },
+      "required": [
+        "claim"
+      ]
+    },
     "meeting": {
       "prefix": "m",
       "heading": "Meetings",
@@ -22,23 +196,41 @@
   },
   "views": {
     "Review": {
-      "notes": { "path": "^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$", "date": true, "label": "a daily note, daily/<YYYY-MM-DD>.md" },
+      "notes": {
+        "path": "^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$",
+        "date": true,
+        "label": "a daily note, daily/<YYYY-MM-DD>.md"
+      },
       "line": "^(|### [^\\s#].*|- .*)$",
-      "place": { "at": "end" }
+      "place": {
+        "at": "end"
+      }
     },
     "Health": {
-      "notes": { "path": "^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$", "date": true, "label": "a daily note, daily/<YYYY-MM-DD>.md" },
+      "notes": {
+        "path": "^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$",
+        "date": true,
+        "label": "a daily note, daily/<YYYY-MM-DD>.md"
+      },
       "line": "^- .*$",
-      "place": { "under": ["## Review", "### Health"] }
+      "place": {
+        "under": [
+          "## Review",
+          "### Health"
+        ]
+      }
     },
     "Working with": {
-      "notes": { "path": "^people/(?:[^/]+/)?[^/]+\\.md$", "label": "a people note" },
+      "notes": {
+        "path": "^people/(?:[^/]+/)?[^/]+\\.md$",
+        "label": "a people note"
+      },
       "line": "^- (?!\\[.\\]).*\\(source: .+\\)$",
-      "place": { "under": ["## Working with"] }
+      "place": {
+        "under": [
+          "## Working with"
+        ]
+      }
     }
-  },
-  "fields": ["criterion", "seen"],
-  "folders": {
-    "people": { "noSymlink": true, "forgettable": true }
   }
 }

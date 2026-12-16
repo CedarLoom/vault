@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'vitest';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const vt = (name) => spawnSync(process.execPath, ['.github/scripts/vt.mjs', 'packages/cli', name], { cwd: root, encoding: 'utf8' });
+const vt = (name) => spawnSync(process.execPath, ['.github/scripts/vt.mjs', 'test/cli', name], { cwd: root, encoding: 'utf8' });
 
 test('vt passes a matching test', () => {
   assert.equal(vt('prints the version').status, 0);
