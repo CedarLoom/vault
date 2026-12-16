@@ -1,0 +1,27 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '37 4 * * 3'
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    if: github.repository == 'CedarLoom/vault' && github.event.repository.visibility == 'public'
+    uses: LandinHaus/workflows/.github/workflows/codeql.yml@03c846446f0cb835b9bcba0bf3ae56f07d11a2ad # v0.7.1
+    with:
+      languages: '["actions", "javascript-typescript"]'
+      queries: security-and-quality
+    permissions:
+      contents: read
+      security-events: write
+      actions: read

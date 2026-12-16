@@ -1,0 +1,47 @@
+# Version updates for the `uses:` pins (SHA plus version comment) and the npm dependencies of the workspace's
+# package.json files.
+# Not covered: node-version, pinned by hand in the workflows, and the tool versions pinned in the reusable workflows of
+# CedarLoom/.github and LandinHaus/workflows. Each version update waits until the release is 3 days old (cooldown): a
+# release withdrawn within that time never reaches a version-update pull request. Security updates of the actions are
+# not delayed (the cooldown applies to version updates only); npm security updates wait 3 days too, as
+# `minimumReleaseAge` in pnpm-workspace.yaml holds every npm release back.
+# Each group takes minor and patch updates only: a major opens its own pull request per dependency, so it gets its own
+# review and a failing major does not hold back the patches, unless five version-update pull requests of the entry are
+# open: GitHub's default limit then holds back new ones, the group included, until one is merged or closed.
+# Security updates are grouped the same way, in the *-security groups.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    commit-message: { prefix: chore, include: scope }
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        patterns: ['*']
+        update-types: [minor, patch]
+      actions-security:
+        applies-to: security-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    commit-message: { prefix: chore, include: scope }
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    # The Node.js types stay on the major of the engines minimum in package.json.
+    ignore:
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+    groups:
+      npm:
+        patterns: ['*']
+        update-types: [minor, patch]
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']
+        update-types: [minor, patch]

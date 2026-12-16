@@ -1,0 +1,14 @@
+From: Lena Park <lena.park@example.com>
+To: Alex Kim <alex.kim@example.com>
+Date: Wed, 09 Dec 2026 11:05:00 +0100
+Subject: Double charges at checkout
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+
+Hi Alex,
+
+the web shop checkout charged a customer twice for one order: Jana Novak (jana.novak@example.org), order 48213, on 2026-12-07. Support refunded the second charge by hand.
+
+Please find out why the checkout captures the payment twice and fix it by 2026-12-14.
+
+Lena

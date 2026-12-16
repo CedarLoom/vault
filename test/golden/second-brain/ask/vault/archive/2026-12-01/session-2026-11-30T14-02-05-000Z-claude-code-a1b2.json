@@ -1,0 +1,7 @@
+{
+  "agent": "claude-code",
+  "project": "web-shop",
+  "session_id": "a1b2",
+  "transcript_path": "/home/user/.agent/sessions/a1b2.jsonl",
+  "ended_at": "2026-11-30T14:02:05.000Z"
+}

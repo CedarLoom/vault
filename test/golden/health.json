@@ -1,0 +1,159 @@
+{
+  "date": "DATE",
+  "cadence": "monthly",
+  "notes": 13,
+  "inbox": 2,
+  "counts": {
+    "inbox-processed": 0,
+    "inbox-old": 1,
+    "conflict-copy": 0,
+    "front-matter-broken": 4,
+    "front-matter-missing": 2,
+    "front-matter-value": 2,
+    "duplicate": 1,
+    "alias-twice": 1,
+    "person-unknown": 1,
+    "project-stale": 1,
+    "task-undated": 2,
+    "task-overdue": 1,
+    "task-twice": 1,
+    "note-long": 1,
+    "person-quiet": 3
+  },
+  "unreadable": [],
+  "notChecked": [],
+  "previous": {},
+  "streaks": [],
+  "findings": [
+    {
+      "id": "H-bf621042",
+      "check": "inbox-old",
+      "path": "inbox/scan.pdf",
+      "detail": "2020-01-01"
+    },
+    {
+      "id": "H-e08afbaa",
+      "check": "front-matter-missing",
+      "path": "daily/2020-01-05.md",
+      "detail": "date"
+    },
+    {
+      "id": "H-bbf3b31d",
+      "check": "front-matter-value",
+      "path": "people/Riya.md",
+      "detail": "relation: Peer"
+    },
+    {
+      "id": "H-b40d9149",
+      "check": "front-matter-broken",
+      "path": "poc/list.md",
+      "detail": ""
+    },
+    {
+      "id": "H-00fe6e01",
+      "check": "front-matter-broken",
+      "path": "poc/rule.md",
+      "detail": ""
+    },
+    {
+      "id": "H-6827923f",
+      "check": "front-matter-missing",
+      "path": "projects/billing.md",
+      "detail": "project"
+    },
+    {
+      "id": "H-d5786b62",
+      "check": "front-matter-value",
+      "path": "projects/billing.md",
+      "detail": "status: Active"
+    },
+    {
+      "id": "H-31f722a4",
+      "check": "front-matter-broken",
+      "path": "research/broken.md",
+      "detail": ""
+    },
+    {
+      "id": "H-3307c82f",
+      "check": "front-matter-broken",
+      "path": "research/flow.md",
+      "detail": ""
+    },
+    {
+      "id": "H-fde185c5",
+      "check": "duplicate",
+      "path": "people/sam-lee.md",
+      "detail": "people/Sam Lee.md"
+    },
+    {
+      "id": "H-170427a2",
+      "check": "alias-twice",
+      "path": "people/Sam Lee.md",
+      "detail": "Sammy projects/web-shop.md"
+    },
+    {
+      "id": "H-ff8a70a1",
+      "check": "person-unknown",
+      "path": "people/Sam Lee.md",
+      "detail": "Sam"
+    },
+    {
+      "id": "H-5064258b",
+      "check": "project-stale",
+      "path": "projects/web-shop.md",
+      "detail": ""
+    },
+    {
+      "id": "H-0350083e",
+      "check": "task-undated",
+      "path": "daily/2020-01-05.md",
+      "detail": "Pay it back",
+      "heading": null
+    },
+    {
+      "id": "H-e8853086",
+      "check": "task-overdue",
+      "path": "projects/billing.md",
+      "detail": "Send the draft",
+      "heading": "Tasks"
+    },
+    {
+      "id": "H-8a5b3eb7",
+      "check": "task-undated",
+      "path": "projects/billing.md",
+      "detail": "Call Sam",
+      "heading": "Tasks"
+    },
+    {
+      "id": "H-ae41b17d",
+      "check": "task-twice",
+      "path": "projects/billing.md",
+      "detail": "Call Sam projects/web-shop.md",
+      "heading": "Tasks"
+    },
+    {
+      "id": "H-23bd5652",
+      "check": "note-long",
+      "path": "research/long.md",
+      "detail": ""
+    },
+    {
+      "id": "H-e34b51c2",
+      "check": "person-quiet",
+      "path": "people/Riya.md",
+      "detail": ""
+    },
+    {
+      "id": "H-d0e35857",
+      "check": "person-quiet",
+      "path": "people/Sam Lee.md",
+      "detail": ""
+    },
+    {
+      "id": "H-4a126983",
+      "check": "person-quiet",
+      "path": "people/sam-lee.md",
+      "detail": ""
+    }
+  ]
+}

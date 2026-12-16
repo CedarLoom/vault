@@ -1,0 +1,107 @@
+name: Release
+
+# Nothing releases until the owner merges the release pull request. release-please keeps one release pull request open
+# from the Conventional Commits on main (release-please-config.json: one version for every package under packages/).
+# Its merge creates the tag v<x.y.z> and the GitHub Release, and the job npm publishes the cvault command
+# (packages/cli) as @cedarloom/vault.
+#
+# The release pull request opens with a GitHub App token when one is configured, so that its required checks run without
+# approval (a pull request changed with GITHUB_TOKEN starts no runs until someone approves them). Without one the job
+# falls back to GITHUB_TOKEN, and a maintainer approves the runs on the release pull request.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release-please:
+    if: github.repository == 'CedarLoom/vault' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # The App's private key is a secret of this environment, which only runs on main.
+    environment: release
+    timeout-minutes: 10
+    # A later push never cancels a running run. It can replace a pending one, the release merge's included: the later
+    # run then creates the tag and the Release from the merged release pull request, so the job npm checks out the tag.
+    concurrency:
+      group: ${{ github.workflow }}-release-please
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+      version: ${{ steps.rp.outputs.version }}
+    steps:
+      - id: app-token
+        if: ${{ vars.RELEASE_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - id: rp
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+
+  # The release's cvault command to npm by trusted publishing: npm trades the job's OIDC token for a short-lived publish
+  # token and signs the provenance; no npm token is stored. npmjs.com must name this repository, release.yml and the
+  # `release` environment as the package's trusted publisher. The build step bundles schema, core and index into
+  # dist/cvault.js before npm publish reads package.json. After a failed publish, rerun failed jobs only: a rerun of all
+  # jobs finds the release made, and the job npm then skips.
+  npm:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true' && github.repository == 'CedarLoom/vault' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 10
+    concurrency:
+      group: ${{ github.workflow }}-npm-${{ github.sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # Node.js 26 ships npm 11, which trusted publishing needs (11.5.1 or later).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+      - name: Install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build
+        run: pnpm --filter @cedarloom/vault... build
+      - name: Publish @cedarloom/vault
+        env:
+          VERSION: ${{ needs.release-please.outputs.version }}
+        run: |
+          # A rerun after the publish finds the version on npm.
+          if npm view "@cedarloom/vault@$VERSION" version | grep -q .; then
+            echo "@cedarloom/vault $VERSION is on npm already"
+            exit 0
+          fi
+          npm publish ./packages/cli --provenance
+
+  # Names the release "<repository> v<version>" and rewrites its notes as one flat list (LandinHaus/handbook decision
+  # 0020). A job of its own, so a failed rename reruns alone and holds back nothing else.
+  finish:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: LandinHaus/workflows/actions/finish-release@6fe14e791cbdc68042392a4b56dddb51f34a96ba # v0.10.0
+        with:
+          tag: ${{ needs.release-please.outputs.tag_name }}
