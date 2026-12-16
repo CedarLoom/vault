@@ -5,7 +5,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import {
-  addAchievement, ConflictError, previewSupersede, read, RuleError, ShapeError, supersedeDecision,
+  addAchievement, addNote, ConflictError, previewSupersede, read, RuleError, ShapeError, supersedeDecision,
 } from '../../src/core/index.ts';
 import { withSchema } from './shipped.ts';
 
@@ -253,4 +253,13 @@ test('supersede checks the id again under the vault lock: a note that took the i
   await expect(supersedeDecision(home, vault, 'd000001', next, { client: 'test', wait: 5000 }))
     .rejects.toThrow('^d000001 stands on more than one line');
   expect(note()).toBe(decisions);
+});
+
+test('addNote note add dry run: checks the note and returns its kind, and writes nothing', async () => {
+  const text = '---\nsource: chat\n---\n# Agents\n';
+  expect(await addNote(home, vault, 'research/agents.md', text, { client: 'cli', dryRun: true })).toEqual({
+    note: 'research/agents.md', kind: 'research', ids: [], dryRun: true,
+  });
+  expect(readdirSync(vault)).toEqual(['projects', 'schema.json']);
+  await expect(addNote(home, vault, 'research/agents.md', '# Agents\n', { client: 'cli', dryRun: true })).rejects.toThrow(ShapeError);
 });

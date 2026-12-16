@@ -7,13 +7,16 @@ import { existsSync, lstatSync, readdirSync, readFileSync, type Stats, statSync 
 import { basename, join } from 'node:path';
 import { commitMoves, moveFile, type Options } from './gateway.ts';
 import { lastCommitted, uncommitted } from './git.ts';
-import { keepsNoPersonalData, noteKindOf, type Schema } from './schema.ts';
+import { keepsNoPersonalData, noteKindOf, type NoteKind, type Schema } from './schema.ts';
 import { contacts } from './screen.ts';
 import { inboxFiles, localDate } from './inbox.ts';
 import { type FrontMatter, parse } from './note.ts';
 import { recordIssues, records } from './records.ts';
 import { bare, levels } from './sections.ts';
 import { DUE, isDate } from './values.ts';
+
+// Front matter that YAML read.
+type FrontMatterData = Extract<FrontMatter, { data: unknown }>;
 
 const THRESHOLDS = { inboxDays: 7, undatedTaskDays: 90, overdueTaskDays: 30, noteLines: 1000 };
 const CHECKS = [
@@ -65,6 +68,26 @@ function fits(type: string, v: unknown) {
   if (type === 'checkbox') return typeof v === 'boolean';
   if (type === 'date') return isDate(v);
   return typeof v === 'string' && isDate(DATETIME.exec(v)?.[1]);
+}
+
+// An empty value, as Obsidian shows a property with none, is missing too.
+export const emptyValue = (v: unknown) => v == null || v === '' || (Array.isArray(v) && v.length === 0);
+
+// The front matter issues of a note of `kind`, none for a plain note: each property the kind needs and lacks, then each
+// value that breaks its property's type or the kind's values, or holds an unquoted [[link]].
+export function frontMatterIssues(schema: Schema, kind: NoteKind | undefined, { data, raw, links }: FrontMatterData) {
+  const issues: { check: 'front-matter-missing' | 'front-matter-value'; detail: string }[] = [];
+  for (const name of kind?.required ?? []) {
+    if (!Object.hasOwn(data, name) || emptyValue(data[name])) issues.push({ check: 'front-matter-missing', detail: name });
+  }
+  for (const [name, value] of Object.entries(data)) {
+    const type = Object.hasOwn(schema.properties, name) ? schema.properties[name] : undefined;
+    const allowed = kind && Object.hasOwn(kind.values, name) ? kind.values[name] : undefined;
+    const wrong = links.includes(name) || (type !== undefined && !fits(type, value)) ||
+      (allowed !== undefined && value !== null && !asList(value).every((one) => allowed.includes(one)));
+    if (wrong) issues.push({ check: 'front-matter-value', detail: `${name}: ${raw[name] ?? ''}` });
+  }
+  return issues;
 }
 
 // Every file in the vault as a path relative to it, and its notes: .md files outside inbox/ and archive/. Dot entries
@@ -209,18 +232,7 @@ export function check(vault: string, schema: Schema, { date = localDate(), filed
       find('front-matter-broken', n.path, '');
       continue;
     }
-    const { data, raw, links } = n.fm;
-    const kind = kindOf.get(n);
-    // An empty value, as Obsidian shows a property with none, is missing too.
-    const empty = (v: unknown) => v == null || v === '' || (Array.isArray(v) && v.length === 0);
-    for (const name of kind?.required ?? []) if (!Object.hasOwn(data, name) || empty(data[name])) find('front-matter-missing', n.path, name);
-    for (const [name, value] of Object.entries(data)) {
-      const type = Object.hasOwn(schema.properties, name) ? schema.properties[name] : undefined;
-      const allowed = kind && Object.hasOwn(kind.values, name) ? kind.values[name] : undefined;
-      const wrong = links.includes(name) || (type !== undefined && !fits(type, value)) ||
-        (allowed !== undefined && value !== null && !asList(value).every((one) => allowed.includes(one)));
-      if (wrong) find('front-matter-value', n.path, `${name}: ${raw[name] ?? ''}`);
-    }
+    for (const { check, detail } of frontMatterIssues(schema, kindOf.get(n), n.fm)) find(check, n.path, detail);
   }
 
   // Records: a line under a record heading without its kind's form, else each way it breaks its kind, by line number.

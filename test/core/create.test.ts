@@ -104,3 +104,12 @@ test('create dry run: no folder, file or commit', async () => {
   expect(existsSync(join(vault, 'projects'))).toBe(false);
   expect(readdirSync(home)).toEqual([]);
 });
+
+test('a note batch gives each record a block id and names its line, also with CRLF line endings', async () => {
+  const text = '---\r\nsource: chat\r\n---\r\n## Decisions\r\n\r\n- 2026-12-16 Use Y [status:: accepted] (source: chat)\r\n';
+  const { added } = await writeNotes(brain, home, vault, 'note', [{ note: 'research/crlf.md', kind: 'create', text }], { client: 'cli' });
+  const id = added[0]?.id ?? '';
+  expect(id).toMatch(/^d[0-9a-z]{6}$/);
+  expect(added).toEqual([{ id, note: 'research/crlf.md', line: 6, text: `- 2026-12-16 Use Y [status:: accepted] (source: chat) ^${id}` }]);
+  expect(readFileSync(join(vault, 'research', 'crlf.md'), 'utf8')).toBe(text.replace('(source: chat)\r\n', `(source: chat) ^${id}\r\n`));
+});

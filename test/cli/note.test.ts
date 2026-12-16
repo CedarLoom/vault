@@ -1,0 +1,128 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, expect, test } from 'vitest';
+import { schemaFile } from '../core/shipped.ts';
+
+const cvault = fileURLToPath(new URL('../../src/cli/cvault.ts', import.meta.url));
+
+const scratch: string[] = [];
+afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+// A HOME with a git vault of the shipped schema, plus a refused inbox/ whose notes are a kind, holding projects/shop.md,
+// and a config folder naming the vault.
+function home() {
+  const dir = mkdtempSync(join(tmpdir(), 'cvault-note-'));
+  scratch.push(dir);
+  const vault = join(dir, 'vault');
+  mkdirSync(join(vault, 'projects'), { recursive: true });
+  mkdirSync(join(vault, 'research'));
+  writeFileSync(join(vault, 'projects', 'shop.md'), '# Shop\n');
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
+  const schema = JSON.parse(readFileSync(schemaFile, 'utf8'));
+  schema.folders.inbox = { refuse: true };
+  schema.notes.raw = { path: '^inbox/[^/]+\\.md$' };
+  writeFileSync(join(vault, 'schema.json'), JSON.stringify(schema));
+  mkdirSync(join(dir, 'config'));
+  writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault }));
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'start']]) git(dir, args);
+  return dir;
+}
+
+const envOf = (dir: string) => ({
+  PATH: process.env.PATH, HOME: dir, CVAULT_HOME: join(dir, 'config'), GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'T',
+  GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com',
+});
+const git = (dir: string, args: string[]) => spawnSync('git', args, { cwd: join(dir, 'vault'), env: envOf(dir), encoding: 'utf8' }).stdout;
+const run = (dir: string, args: string[], input?: string | Buffer) =>
+  spawnSync(process.execPath, [cvault, ...args], { env: envOf(dir), encoding: 'utf8', input });
+// Every path of the vault but .git, so a refusal shows it wrote nothing.
+const tree = (dir: string) => (readdirSync(join(dir, 'vault'), { recursive: true }) as string[]).filter((p) => !p.startsWith('.git')).sort();
+
+const text = '---\nsource: "[[chat]]"\ntags: [ai]\n---\n# Agents\n\nNotes on agents.\n';
+
+test('cvault note add writes the note as given in one commit, from a file or stdin, its folders made', () => {
+  const dir = home();
+  writeFileSync(join(dir, 'note.md'), text);
+  const result = run(dir, ['note', 'add', 'research/agents.md', '--from', join(dir, 'note.md')]);
+  expect([result.stdout, result.stderr, result.status]).toEqual(['created research/agents.md\n', '', 0]);
+  expect(readFileSync(join(dir, 'vault', 'research', 'agents.md'), 'utf8')).toBe(text);
+  expect(git(dir, ['log', '-1', '--format=%s', '--name-only'])).toBe('cvault: note in research/agents.md\n\nresearch/agents.md\n');
+
+  const piped = run(dir, ['note', 'add', 'research/ai/models.md', '--from', '-', '--json'], text);
+  expect([piped.stdout, piped.stderr, piped.status]).toEqual([`${JSON.stringify({ note: 'research/ai/models.md', kind: 'research', ids: [] })}\n`, '', 0]);
+  expect(readFileSync(join(dir, 'vault', 'research', 'ai', 'models.md'), 'utf8')).toBe(text);
+  // A byte order mark stays, and a record with its source gets a block id from the core, which the commit names.
+  const marked = `\uFEFF${text}\n## Decisions\n\n- 2026-12-16 Use X [status:: accepted] (source: chat)\n`;
+  const decided = run(dir, ['note', 'add', 'research/marked.md', '--from', '-', '--json'], marked);
+  expect(decided.stderr).toBe('');
+  const [id] = JSON.parse(decided.stdout).ids;
+  expect(id).toMatch(/^d[0-9a-z]{6}$/);
+  expect(readFileSync(join(dir, 'vault', 'research', 'marked.md'), 'utf8')).toBe(marked.replace('(source: chat)\n', `(source: chat) ^${id}\n`));
+  expect(git(dir, ['log', '-1', '--format=%s'])).toBe(`cvault: note ${id} in research/marked.md\n`);
+  // With CRLF line endings, the id lands before the CR.
+  const crlf = '---\r\nsource: chat\r\n---\r\n## Decisions\r\n\r\n- 2026-12-16 Use Y [status:: accepted] (source: chat)\r\n';
+  const windows = JSON.parse(run(dir, ['note', 'add', 'research/crlf.md', '--from', '-', '--json'], crlf).stdout).ids[0];
+  expect(readFileSync(join(dir, 'vault', 'research', 'crlf.md'), 'utf8')).toBe(crlf.replace('(source: chat)\r\n', `(source: chat) ^${windows}\r\n`));
+  // A meeting heading gets its block id; its outcome lines, with their source, get none.
+  const day = '---\nsource: chat\n---\n# 2026-12-16\n\n## Meetings\n\n### 09:30 Sync\n\n- Ship it (source: chat)\n';
+  const met = run(dir, ['note', 'add', 'daily/2026-12-16.md', '--from', '-', '--json'], day);
+  const [meeting] = JSON.parse(met.stdout).ids;
+  expect([meeting, met.stderr]).toEqual([expect.stringMatching(/^m[0-9a-z]{6}$/), '']);
+  expect(readFileSync(join(dir, 'vault', 'daily', '2026-12-16.md'), 'utf8')).toBe(day.replace('### 09:30 Sync\n', `### 09:30 Sync ^${meeting}\n`));
+  expect(git(dir, ['status', '--porcelain'])).toBe('');
+});
+
+test('cvault note add refuses: an existing note, a link, a path outside, a refused folder, no kind, bad front matter, a rule', () => {
+  const dir = home();
+  writeFileSync(join(dir, 'vault', 'research', 'agents.md'), '# Mine\n');
+  git(dir, ['add', '.']);
+  git(dir, ['commit', '-q', '-m', 'mine']);
+  symlinkSync(join(dir, 'vault', 'projects'), join(dir, 'vault', 'research', 'linked'));
+  const before = tree(dir);
+  const head = git(dir, ['rev-parse', 'HEAD']);
+  const refuse = (path: string, input: string, status: number, message: RegExp) => {
+    const result = run(dir, ['note', 'add', path, '--from', '-'], input);
+    expect([result.stdout, result.status], path).toEqual(['', status]);
+    expect(result.stderr, path).toMatch(message);
+  };
+  refuse('research/agents.md', text, 1, /^cvault note add: research\/agents\.md exists, in this or another case: a new note never replaces one\n$/);
+  refuse('research/Agents.md', text, 1, /research\/Agents\.md exists, in this or another case/);
+  refuse('research/a\nb.md', text, 2, /not a note path inside the vault/);
+  refuse('research/linked/x.md', text, 2, /research\/linked is a symbolic link\n$/);
+  refuse('../x.md', text, 2, /not a note path inside the vault: \.\.\/x\.md\n$/);
+  refuse('research/../../x.md', text, 2, /not a note path inside the vault: research\/\.\.\/\.\.\/x\.md\n$/);
+  refuse('inbox/x.md', text, 2, /inbox\/x\.md lands in inbox\/, a folder the vault's schema\.json refuses writes to\n$/);
+  refuse('notes/x.md', text, 1, /notes\/x\.md matches no note kind of the vault's schema\.json/);
+  refuse('research/x.md', '# No front matter\n', 1, /a research note starts with front matter that holds its source\n$/);
+  refuse('research/x.md', '---\nsource: ""\n---\n# X\n', 1, /breaks its kind: missing source\n$/);
+  refuse('people/ann.md', '---\nsource: chat\nrelation: boss\n---\n# Ann\n', 1, /breaks its kind: wrong value relation: boss\n$/);
+  refuse('research/x.md', `${text}\nPaid from #payroll.\n`, 1, /No payroll/);
+  refuse('research/x.md', `${text}\n## Decisions\n\n- 2026-12-16 Use X [status:: accepted] (source: chat) ^d1a2b3c\n`, 1, /line 11 of the note breaks its kind decision: it holds a block id/);
+  refuse('research/x.md', `${text}\n## Decisions\n\n- 2026-12-16 Use X [status:: accepted]\n`, 1, /line 11 of the note breaks its kind decision: it holds no \(source: \.\.\.\)\n$/);
+  refuse('daily/2026-12-16.md', '---\nsource: chat\n---\n# 2026-12-16\n\n## Meetings\n\n### 09:30 Sync\n\n- Ship it\n', 1, /line 10 of the note, an outcome of a meeting, needs its \(source: \.\.\.\) and no block id\n$/);
+  refuse('daily/2026-12-16.md', '---\nsource: chat\n---\n# 2026-12-16\n\n## Meetings\n\n### 09:30 Sync\n\n```\n# x\n```\n- Ship it\n', 1, /line 13 of the note, an outcome of a meeting/);
+  const bad = run(dir, ['note', 'add', 'research/x.md', '--from', '-'], Buffer.from([0x2d, 0x2d, 0x2d, 0xff, 0x0a]));
+  expect([bad.stderr, bad.status]).toEqual(['cvault note add: stdin is not valid UTF-8\n', 2]);
+  expect(run(dir, ['note', 'add', 'research/x.md']).status).toBe(2);
+  expect(tree(dir)).toEqual(before);
+  expect(git(dir, ['rev-parse', 'HEAD'])).toBe(head);
+  expect(readFileSync(join(dir, 'vault', 'research', 'agents.md'), 'utf8')).toBe('# Mine\n');
+});
+
+test('cvault note add refuses a new folder whose name a folder of another case holds, where the file system tells cases apart', () => {
+  const dir = home();
+  mkdirSync(join(dir, 'vault', 'research', 'Topics'));
+  const ignoresCase = existsSync(join(dir, 'vault', 'research', 'topics'));
+  const result = run(dir, ['note', 'add', 'research/topics/y.md', '--from', '-'], text);
+  if (ignoresCase) {
+    // The folder is found by its name on disk, so the note lands in Topics/ and no twin is made.
+    expect([result.stderr, result.status]).toEqual(['', 0]);
+    expect(readdirSync(join(dir, 'vault', 'research', 'Topics'))).toEqual(['y.md']);
+  } else {
+    expect([result.stderr, result.status]).toEqual(['cvault note add: research/topics/y.md: its folder topics exists in another case: write the note into the folder as it is named\n', 1]);
+    expect(readdirSync(join(dir, 'vault', 'research'))).toEqual(['Topics']);
+  }
+});
