@@ -42,6 +42,10 @@ The vault's `schema.json` declares, as `src/schema` (`VaultSchema`) checks it, e
 - `views`: the notes, line form and place of each view the core writes without block ids.
 - `noPersonalData` (optional, `true`): the vault keeps no personal data about people. A write to the forgettable folder is refused, a forget excepted, and so is a line with a likely email address or phone number (one with a country code and at least 7 digits, an area code in brackets, a local number of at least 9 digits starting with 0, or 3-3-4 digits; a git remote's user is no email address, and a date, a time range, a version or a UUID is no phone number); a name in a role, such as `[owe:: <name>]` or an owner or sign-off, stays allowed. The refusal points to the personal vault, and the batch writes nothing; the daily run leaves out a line with a contact detail and goes on, and a line the core builds itself, such as a Health line naming an inbox file, gets each contact detail masked as `?`. `cvault check` and the daily run's Health step report each existing person note and contact detail by its kind and line, in place of the person checks.
 
+## cvault search
+
+`cvault search <query>` finds the line records whose text holds every word of the query, best match first, by a derived SQLite index in the config folder that it syncs first; `--kind`, `--state`, `--since` and `--until` narrow the hits. `cvault search <query> --notes [--limit <n>] [--json]` searches the body of each note, without front matter, outside `inbox/` and `archive/`, and prints each hit's path and a snippet, best match first by BM25 ([SQLite FTS5](https://www.sqlite.org/fts5.html)). Both fold case and diacritics.
+
 ## cvault check
 
 `cvault check [--json]` checks the configured vault by its `schema.json` and changes nothing. It prints each finding as `<path> <check> <detail>`, then a summary, then `Uncommitted: <n> (<paths>)` when the vault's git tree has uncommitted changes. `--json` prints `{findings, unreadable, notChecked, uncommitted}`. Exit 1 with a finding, 0 without, 2 on a bad call or an error.

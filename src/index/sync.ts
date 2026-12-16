@@ -1,4 +1,4 @@
-// The index of a vault's line records, for search: an incremental sync of the notes whose hash changed. It reads the vault
+// The index of a vault's line records and note bodies, for search: an incremental sync of the notes whose hash changed. It reads the vault
 // and writes only index.sqlite (with its -wal and -shm files) in the config folder. An incremental update gives the rows
 // a rebuild would give.
 import { createHash } from 'node:crypto';
@@ -33,8 +33,8 @@ function calendarDate(value: string | undefined) {
 const byPath = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const mtime = ({ stat }: Snapshot) => Number(stat.mtimeNs / 1_000_000n);
 
-// A note as read: its row and its records before their ids.
-type Read = { note: NoteRow; items: Item[] };
+// A note as read: its row, its body without front matter and its records before their ids.
+type Read = { note: NoteRow; body: string; items: Item[] };
 type Skipped = { note: string; reason: string };
 
 function readable(vault: string, path: string, skipped?: Skipped[]) {
@@ -100,7 +100,10 @@ export function findIndexedItem(vault: string, id: string) {
 
 function readNote(schema: Schema, snapshot: Snapshot): Read {
   const { path, text } = snapshot;
-  return { note: { path, mtime: mtime(snapshot), hash: sha('sha256', text) }, items: records(schema, parse(text), path) };
+  const note = parse(text);
+  // Front matter that never closes takes the whole note, which then has no body.
+  const body = text.slice((note.front?.lines ?? []).join('').length);
+  return { note: { path, mtime: mtime(snapshot), hash: sha('sha256', text) }, body, items: records(schema, note, path) };
 }
 
 // Indexes the notes at `paths` as they are now, each read from `cache`, else from the vault when `listed` names it a
@@ -155,6 +158,8 @@ function update(db: DatabaseSync, vault: string, schema: Schema, paths: string[]
     // An fts row has the rowid of its item, as its note column has no index.
     sql('DELETE FROM fts WHERE rowid IN (SELECT rowid FROM items WHERE note = ?)').run(path);
     sql('DELETE FROM items WHERE note = ?').run(path);
+    // A notes_fts row has the rowid of its notes row.
+    sql('DELETE FROM notes_fts WHERE rowid IN (SELECT rowid FROM notes WHERE path = ?)').run(path);
     sql('DELETE FROM notes WHERE path = ?').run(path);
   }
   // A block id copied into a second line keeps the first line in path order; the copy gets a provisional id.
@@ -162,7 +167,8 @@ function update(db: DatabaseSync, vault: string, schema: Schema, paths: string[]
   const held = (block: string) => taken.has(block) || all('SELECT 1 FROM items WHERE id = ?', block).length > 0;
   for (const [path, read] of [...work].sort(([a], [b]) => byPath(a, b))) {
     if (read === null) continue;
-    sql('INSERT INTO notes VALUES (?, ?, ?)').run(read.note.path, read.note.mtime, read.note.hash);
+    const { lastInsertRowid: note } = sql('INSERT INTO notes VALUES (?, ?, ?)').run(read.note.path, read.note.mtime, read.note.hash);
+    sql('INSERT INTO notes_fts (rowid, path, body) VALUES (?, ?, ?)').run(note, read.note.path, read.body);
     for (const { id, item } of identified(path, read.items, held)) {
       const row = itemRow(id, path, item);
       taken.add(id);
