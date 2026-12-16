@@ -1,11 +1,11 @@
 // The record operations of the write gateway: an achievement is one line in its kind's shape of the vault's schema
 // under its heading, through append, skipped when the note holds its twin. A decision is superseded through
 // supersede, after its preview and checked again under the vault lock.
-import { realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { IsoDate } from '../schema/index.ts';
 import {
-  type Added, append, ConflictError, locateNew, type Options, outsideVault, read, type Snapshot, supersede, writeNotes,
+  type Added, append, ConflictError, locateNew, namedViewIssue, type NoteWrite, type Options, outsideVault, read, type Snapshot, supersede, textsOf, writeNotes,
 } from './gateway.ts';
 import { emptyValue, frontMatterIssues } from './health.ts';
 import { parseLine, serializeLine } from './line.ts';
@@ -199,6 +199,109 @@ export async function addNote(home: string, vault: string, path: string, text: s
   if (options.dryRun) return { note: path, kind: kind.name, ids: [], dryRun: true as const };
   const { added } = await writeNotes(schema, home, vault, 'note', write, options);
   return { note: path, kind: kind.name, ids: added.map((entry) => entry.id) };
+}
+
+// The most characters of one string of a plan, as for a daily plan.
+const PLAN_MAX = 4000;
+
+// The name of the existing file `name` in `folder` as the folder lists it: the same name when listed, else the entry
+// that is the same file, as another case or Unicode form on a file system that ignores them.
+function onDisk(folder: string, name: string) {
+  const entries = readdirSync(folder);
+  if (entries.includes(name)) return name;
+  const { dev, ino } = lstatSync(join(folder, name));
+  return entries.find((entry) => {
+    const other = lstatSync(join(folder, entry));
+    return other.dev === dev && other.ino === ino;
+  }) ?? name;
+}
+
+// `note append`: adds the lines of `plan`, { "writes": [{ "note": ..., "heading": ..., "lines": [...] }] }, in one batch named `lines` (writeNotes), one commit. A write goes into a note
+// by its vault-relative path as it lands through the folders on disk:
+// - a note a view of the schema placed `at: heading` matches, such as a wiki's index.md or log.md: its lines go under
+//   `## <heading>`, added at the note's end when missing; the heading and each line have the view's line form and no
+//   block id, and a line already in the section as a whole row is skipped; the note must exist, as a starter seeds it;
+// - else an existing note of a note kind: `heading` is the heading of a record kind, and each line is one record of a
+//   kind under it, with its `(source: ...)`, without a block id; the batch gives each a new block id.
+// A line the section holds is skipped, so a rerun adds nothing. A dry run of the batch runs first, so the screen and the
+// path checks refuse before an error here can quote a line. Returns the records added with their notes and the notes
+// changed. Throws ShapeError, and writes nothing, for a plan of another shape, a note of no kind and no such view, a
+// missing note of a kind, a heading of no record kind, or a line that breaks its kind.
+export async function appendLines(home: string, vault: string, plan: unknown, options: Options) {
+  const root = outsideVault(home, vault);
+  const schema = loadSchema(vault);
+  const oneLine = (value: unknown, at: string) => {
+    if (typeof value !== 'string' || value.trim() === '' || /[\r\n]/.test(value) || value.length > PLAN_MAX || !value.isWellFormed()) {
+      throw new ShapeError(`${at} must be one non-empty line of at most ${PLAN_MAX} characters`);
+    }
+    return value;
+  };
+  const given = plan as Record<string, unknown> | null;
+  if (given === null || typeof given !== 'object' || Array.isArray(given) || Object.keys(given).some((key) => key !== 'writes') ||
+    !Array.isArray(given.writes) || given.writes.length === 0) {
+    throw new ShapeError('a plan is { "writes": [{ "note": ..., "heading": ..., "lines": [...] }] } with at least one write');
+  }
+  const checks: (() => void)[] = [];
+  const writes = given.writes.map((raw: unknown, i): NoteWrite => {
+    const at = `writes[${i}]`;
+    const w = raw as Record<string, unknown> | null;
+    if (w === null || typeof w !== 'object' || Array.isArray(w) || Object.keys(w).some((key) => !['note', 'heading', 'lines'].includes(key)) ||
+      !Array.isArray(w.lines) || w.lines.length === 0) {
+      throw new ShapeError(`${at} is { "note": ..., "heading": ..., "lines": [...] } with at least one line`);
+    }
+    oneLine(w.note, `${at}.note`);
+    const heading = oneLine(w.heading, `${at}.heading`);
+    const lines = w.lines.map((line: unknown, j) => oneLine(line, `${at}.lines[${j}]`));
+    const { folder, missing, name: given } = locateNew(root, w.note as string);
+    // The path as it lands on disk, its file name too as the folder lists it: two spellings of one note, such as two
+    // cases on a file system that ignores case, are one note of the batch.
+    const exists = missing.length === 0 && existsSync(join(folder, given));
+    const name = exists ? onDisk(folder, given) : given;
+    const note = relative(root, join(folder, ...missing, name)).split(sep).join('/');
+    const landed = note;
+    const views = Object.entries(schema.views).filter(([, spec]) => spec.notes.path.test(landed));
+    const named = views.find(([, spec]) => 'at' in spec.place && spec.place.at === 'heading');
+    if (named !== undefined) {
+      const [view] = named;
+      const issue = namedViewIssue(schema, view, `## ${heading}`, lines);
+      if (issue !== undefined) throw new ShapeError(`${at}.${issue}`);
+      if (!exists) throw new ShapeError(`${at}.note is missing: a starter or the user creates it: ${note}`);
+      return { note, kind: 'view', view, heading: `## ${heading}`, lines };
+    }
+    const kind = noteKindOf(schema, landed);
+    if (kind === undefined) {
+      throw new ShapeError(views.length > 0 ? `${at}.note: the core writes the view ${views[0]?.[0]} of ${note} itself` :
+        `${at}.note matches no note kind and no view placed at a heading of the vault's schema.json: ${note}`);
+    }
+    if (!exists) throw new ShapeError(`${at}.note is missing: create it with cvault note add first: ${note}`);
+    const kinds = Object.entries(schema.kinds).filter(([, spec]) => spec.heading === heading && spec.meeting === undefined);
+    if (kinds.length === 0) {
+      const headings = [...new Set(Object.values(schema.kinds).filter((spec) => spec.meeting === undefined).map((spec) => spec.heading))];
+      throw new ShapeError(`${at}.heading of ${article(kind.name)} note is the heading of a record kind: ${headings.join(', ')}`);
+    }
+    const additions = lines.map((line, j) => {
+      const items = records(schema, parse(`## ${heading}\n${line}\n`), note);
+      const item = items.length === 1 ? items[0] : undefined;
+      checks.push(() => {
+        const why = item === undefined ? ['it is no record line'] : item.error !== undefined ? [item.error] : recordIssues(schema, item);
+        if (item?.record.id !== undefined) why.push('it holds a block id, which the core gives a record it writes');
+        if (item?.parts !== undefined && item.parts.author !== 'agent') why.push('it holds no (source: ...)');
+        if (why.length > 0) throw new ShapeError(`${at}.lines[${j}] breaks its kind${item ? ` ${item.kind}` : ''}: ${why.join('; ')}`);
+      });
+      return { kind: item?.kind ?? kinds[0]?.[0] ?? '', text: line };
+    });
+    return { note, kind: 'append', additions };
+  });
+  // The screen first, as for an achievement: a line it finds goes to the gateway, which refuses it before a record check
+  // here can quote a field of it.
+  if (screen(rules(root), writes.flatMap(textsOf), keepsNoPersonalData(schema) !== undefined)) {
+    await writeNotes(schema, home, vault, 'lines', writes, { ...options, dryRun: true });
+  }
+  for (const check of checks) check();
+  const tried = await writeNotes(schema, home, vault, 'lines', writes, { ...options, dryRun: true });
+  if (options.dryRun) return { added: tried.added, changed: tried.changed, dryRun: true as const };
+  const { added, changed } = await writeNotes(schema, home, vault, 'lines', writes, options);
+  return { added, changed };
 }
 
 // A line record found by its block id: the note as read, the record and the line as the note holds it.

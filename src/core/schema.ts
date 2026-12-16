@@ -29,12 +29,13 @@ export type NoteKind = {
 };
 // A view: lines without block ids under its heading, in the notes whose path `notes.path` matches, its first group a
 // valid YYYY-MM-DD date when `notes.date`; `notes.label` names those notes in an error. Each line has the form `line`.
-// It goes at the note's end as a new section of its heading, or under the heading path `under`, with `empty` as the
-// line that starts the section when no line comes, and at most `max.lines` list lines unless the user grew it.
+// It goes at the note's end as a new section of its heading (`at: end`), under a `## ` heading each write names, added at
+// the note's end when missing (`at: heading`), or under the heading path `under`, with `empty` as the line that starts
+// the section when no line comes, and at most `max.lines` list lines unless the user grew it.
 export type ViewSpec = {
   notes: { path: RegExp; date?: boolean; label: string };
   line: RegExp;
-  place: { at: 'end' } | { under: string[]; empty?: string; max?: { lines: number; why: string } };
+  place: { at: 'end' | 'heading' } | { under: string[]; empty?: string; max?: { lines: number; why: string } };
 };
 // `folders` are the top-level folders init and ensure create, `files` the root files they create with their text when
 // missing, `context` the root files a session starts with. `properties` types the front matter keys; `notes` holds the

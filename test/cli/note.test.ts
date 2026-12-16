@@ -126,3 +126,127 @@ test('cvault note add refuses a new folder whose name a folder of another case h
     expect(readdirSync(join(dir, 'vault', 'research'))).toEqual(['Topics']);
   }
 });
+
+// A vault of home() whose schema adds a log view placed at a heading each write names, as a wiki's log.md.
+function logged() {
+  const dir = home();
+  const file = join(dir, 'vault', 'schema.json');
+  const schema = JSON.parse(readFileSync(file, 'utf8'));
+  schema.views.log = {
+    notes: { path: '^log\\.md$', label: 'the log, log.md' }, line: '^(## \\[\\d{4}-\\d{2}-\\d{2}\\] .+|- .+)$', place: { at: 'heading' },
+  };
+  schema.views.board = { notes: { path: '^board\\.md$', label: 'the board' }, line: '^- .+$', place: { at: 'end' } };
+  writeFileSync(join(dir, 'vault', 'board.md'), '# Board\n');
+  // A view of any line form, and a CRLF note it holds a row of.
+  schema.views.ideas = { notes: { path: '^ideas\\.md$', label: 'the ideas' }, line: '.*', place: { at: 'heading' } };
+  writeFileSync(join(dir, 'vault', 'ideas.md'), '# Ideas\r\n\r\n## Open\r\n\r\n- row\r\n');
+  writeFileSync(file, JSON.stringify(schema));
+  writeFileSync(join(dir, 'vault', 'log.md'), '# Log\n');
+  for (const args of [['add', '.'], ['commit', '-q', '-m', 'log view']]) git(dir, args);
+  return dir;
+}
+const plan = (writes: unknown) => JSON.stringify({ writes });
+const decision = '- 2026-12-16 Use the new cart [status:: accepted] (source: chat)';
+
+test('cvault note append writes records with block ids and view lines under named headings in one commit; a rerun adds nothing', () => {
+  const dir = logged();
+  const head = git(dir, ['rev-parse', 'HEAD']);
+  const writes = [
+    { note: 'projects/shop.md', heading: 'Decisions', lines: [decision] },
+    { note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- filed one decision'] },
+  ];
+  const result = run(dir, ['note', 'append', '--from', '-'], plan(writes));
+  expect([result.stderr, result.status]).toEqual(['', 0]);
+  const id = /^added projects\/shop\.md:5 \^(d[0-9a-z]+)\nchanged log\.md\n$/.exec(result.stdout)?.[1];
+  expect(id).toBeDefined();
+  expect(readFileSync(join(dir, 'vault', 'projects', 'shop.md'), 'utf8')).toBe(`# Shop\n\n## Decisions\n\n${decision} ^${id}\n`);
+  expect(readFileSync(join(dir, 'vault', 'log.md'), 'utf8')).toBe('# Log\n\n## [2026-12-16] ingest | Shop\n\n- filed one decision\n');
+  expect(git(dir, ['rev-list', '--count', `${head.trim()}..HEAD`])).toBe('1\n');
+  expect(git(dir, ['log', '-1', '--format=%s'])).toMatch(new RegExp(`^cvault: lines ${id} in `));
+
+  const again = run(dir, ['note', 'append', '--from', '-'], plan(writes));
+  expect([again.stdout, again.stderr, again.status]).toEqual(['no new line: the notes hold every line\n', '', 0]);
+  expect(git(dir, ['rev-list', '--count', `${head.trim()}..HEAD`])).toBe('1\n');
+
+  // A second entry gets its own heading at the end; a line under an existing heading joins it.
+  writeFileSync(join(dir, 'plan.json'), plan([
+    { note: 'log.md', heading: '[2026-12-17] lint | Weekly', lines: ['- no finding'] },
+    { note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- one more'] },
+  ]));
+  const more = run(dir, ['note', 'append', '--from', join(dir, 'plan.json'), '--json']);
+  expect([more.stderr, more.status]).toEqual(['', 0]);
+  expect(JSON.parse(more.stdout)).toEqual({ added: [], changed: ['log.md'] });
+  expect(readFileSync(join(dir, 'vault', 'log.md'), 'utf8')).toBe(
+    '# Log\n\n## [2026-12-16] ingest | Shop\n\n- filed one decision\n- one more\n\n## [2026-12-17] lint | Weekly\n\n- no finding\n');
+
+  // A view line that starts like a held one is new; a note named through a folder link is the note it lands on, once.
+  symlinkSync(join(dir, 'vault', 'projects'), join(dir, 'vault', 'proj'));
+  const twice = run(dir, ['note', 'append', '--from', '-'], plan([
+    { note: 'log.md', heading: '[2026-12-17] lint | Weekly', lines: ['- no'] },
+    { note: 'proj/shop.md', heading: 'Decisions', lines: ['- 2026-12-17 Keep the cart [status:: accepted] (source: chat)'] },
+    { note: 'projects/shop.md', heading: 'Decisions', lines: ['- 2026-12-17 Keep the cart [status:: accepted] (source: chat)'] },
+  ]));
+  expect([twice.stderr, twice.status]).toEqual(['', 0]);
+  expect(twice.stdout).toMatch(/^added projects\/shop\.md:6 \^d[0-9a-z]+\nchanged log\.md\n$/);
+  expect(readFileSync(join(dir, 'vault', 'log.md'), 'utf8')).toMatch(/- no finding\n- no\n$/);
+  expect(git(dir, ['log', '-1', '--format=%s'])).toMatch(/^cvault: lines d[0-9a-z]+ in (log\.md, projects\/shop\.md|projects\/shop\.md, log\.md)\n$/);
+
+  // A CRLF row is held as its line.
+  const crlf = run(dir, ['note', 'append', '--from', '-'], plan([{ note: 'ideas.md', heading: 'Open', lines: ['- row'] }]));
+  expect([crlf.stdout, crlf.status]).toEqual(['no new line: the notes hold every line\n', 0]);
+  // Where the file system ignores case, another case of a note's name is that note, written once.
+  if (existsSync(join(dir, 'vault', 'projects', 'SHOP.md'))) {
+    const line = '- 2026-12-18 Cache the cart [status:: accepted] (source: chat)';
+    const cased = run(dir, ['note', 'append', '--from', '-'], plan([
+      { note: 'projects/SHOP.md', heading: 'Decisions', lines: [line] }, { note: 'projects/shop.md', heading: 'Decisions', lines: [line] },
+    ]));
+    expect([cased.stderr, cased.status]).toEqual(['', 0]);
+    expect(cased.stdout).toMatch(/^added projects\/shop\.md:7 \^d[0-9a-z]+\n$/);
+  }
+});
+
+test('cvault note append refuses a plan that breaks a rule and writes nothing', () => {
+  const dir = logged();
+  const head = git(dir, ['rev-parse', 'HEAD']);
+  const before = tree(dir);
+  const cases: [string, unknown, number, RegExp][] = [
+    ['no kind', [{ note: 'other/x.md', heading: 'Decisions', lines: [decision] }], 1, /matches no note kind and no view/],
+    ['missing note', [{ note: 'projects/none.md', heading: 'Decisions', lines: [decision] }], 1, /missing: create it with cvault note add/],
+    ['no kind heading', [{ note: 'projects/shop.md', heading: 'Notes', lines: [decision] }], 1, /heading of a record kind/],
+    ['no record', [{ note: 'projects/shop.md', heading: 'Decisions', lines: ['- just text'] }], 1, /breaks its kind/],
+    ['block id', [{ note: 'projects/shop.md', heading: 'Decisions', lines: [`${decision} ^d1a2b3c`] }], 1, /block id/],
+    ['no source', [{ note: 'projects/shop.md', heading: 'Decisions', lines: ['- 2026-12-16 Use X [status:: accepted]'] }], 1, /source/],
+    ['view heading', [{ note: 'log.md', heading: 'Shop', lines: ['- x'] }], 1, /writes\[0\]\.heading is no ## heading of the form of the view log/],
+    ['view line', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['plain'] }], 1, /lines\[0\] is not of the form/],
+    ['core view', [{ note: 'board.md', heading: 'Board', lines: ['- x'] }], 1, /writes\[0\]\.note: the core writes the view board of board\.md itself/],
+    ['heading blank', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ', lines: ['- x'] }], 1, /heading is no ## heading of the form/],
+    ['heading id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ^l1a2b3c', lines: ['- x'] }], 1, /heading is no ## heading of the form/],
+    ['view line id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- x ^abc123'] }], 1, /lines\[0\] is not of the form/],
+    ['view line heading', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['## [2026-12-16] next'] }], 1, /lines\[0\] is not of the form/],
+    ['record heading', [{ note: 'ideas.md', heading: 'Decisions', lines: ['- row'] }], 1, /heading of a record kind, whose section holds records: Decisions/],
+    ['closing hashes', [{ note: 'ideas.md', heading: 'Open ##', lines: ['- row'] }], 1, /closing #s/],
+    ['deep heading line', [{ note: 'ideas.md', heading: 'Open', lines: ['### Detail'] }], 1, /lines\[0\] is not of the form of the view ideas, or is a heading/],
+    ['rule', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- #payroll numbers'] }], 1, /payroll|rule/i],
+    ['multi-line', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- a\n- b'] }], 1, /one non-empty line/],
+    ['unknown key', [{ note: 'log.md', heading: 'x', lines: ['- x'], extra: 1 }], 1, /writes\[0\] is \{/],
+    ['empty plan', [], 1, /at least one write/],
+  ];
+  // Half valid, half refused: the valid write stays out too.
+  cases.push(['partial', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- ok'] }, { note: 'other/x.md', heading: 'Decisions', lines: [decision] }], 1, /no note kind/]);
+  for (const [name, writes, status, message] of cases) {
+    const result = run(dir, ['note', 'append', '--from', '-'], plan(writes));
+    expect([name, result.status, result.stdout], name).toEqual([name, status, '']);
+    expect(result.stderr, name).toMatch(message);
+  }
+  const bad = run(dir, ['note', 'append', '--from', '-'], '{ nope');
+  expect([bad.status, bad.stderr]).toEqual([2, 'cvault note append: stdin is no JSON plan\n']);
+  const extra = run(dir, ['note', 'append', 'log.md', '--from', '-'], plan([]));
+  expect(extra.status).toBe(2);
+  // A missing view note is a starter's or the user's to create.
+  rmSync(join(dir, 'vault', 'log.md'));
+  const gone = run(dir, ['note', 'append', '--from', '-'], plan([{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- x'] }]));
+  expect([gone.status, gone.stderr]).toEqual([1, 'cvault note append: writes[0].note is missing: a starter or the user creates it: log.md\n']);
+  writeFileSync(join(dir, 'vault', 'log.md'), '# Log\n');
+  expect(tree(dir)).toEqual(before);
+  expect(git(dir, ['rev-parse', 'HEAD'])).toBe(head);
+});

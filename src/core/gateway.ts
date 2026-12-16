@@ -24,7 +24,7 @@ import { parse } from './note.ts';
 import { records } from './records.ts';
 import { checkSchema, keepsNoPersonalData, meetingOf, parseSchema, type Schema } from './schema.ts';
 import { breaking, masked, rules } from './screen.ts';
-import { addLines, fenced, rowsOf, sectionRows, unheld } from './sections.ts';
+import { addLines, bare, fenced, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
 
 // A new line without its block id: a list line with its `(source: ...)`, or for a meeting its `### HH:MM title` line.
@@ -38,10 +38,11 @@ export type Options = {
   client: string; wait?: number; gitTimeout?: number; dryRun?: boolean;
 };
 // The kinds of batch: lines added under their headings, a decision line superseded by a new one, a view written, an
-// inbox file moved, a person forgotten, or a batch of notes: a daily plan, the notes of a starter or one new note.
+// inbox file moved, a person forgotten, or a batch of notes: a daily plan, the notes of a starter, one new note or the
+// planned lines of `cvault note append`.
 type Op = 'append' | 'supersede' | 'view' | 'move' | 'forget' | Multi;
-type Multi = 'plan' | 'starter' | 'note';
-const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'starter' || op === 'note';
+type Multi = 'plan' | 'starter' | 'note' | 'lines';
+const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'starter' || op === 'note' || op === 'lines';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
 type Stat = { dev: bigint; ino: bigint; mode: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 // A note as read: `path` is relative to `vault`, with `/` between its parts.
@@ -693,8 +694,24 @@ function putNew(folder: string, missing: string[], file: string, bytes: string, 
 
 // A line a section may hold: no heading of level 1 or 2, which would end the section; no fence, which could
 // run past it; no setext underline or thematic break, which would turn the line above into a heading or end a list.
-const breaksSection = (line: string) =>
+export const breaksSection = (line: string) =>
   /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line) || /^ {0,3}(`{3,}|~{3,})/.test(line) || /^ {0,3}([-=*_])(?:[ \t]*\1)*[ \t]*$/.test(line);
+
+// Why lines under the named `## ` heading of a view placed `at: heading` break its form, as `heading` or `lines[<i>]`
+// with the reason, or undefined. The heading has the view's line form, no block id, trailing blank or closing #s, and
+// is no record kind's heading, whose section holds records. Each line has the form and is no heading row, section break
+// or line with a block id, so a rerun finds it held.
+export function namedViewIssue(schema: Schema, view: string, heading: string, lines: string[]) {
+  const { line: form } = viewSpec(schema, view);
+  if (!/^## [^\s#]/.test(heading) || bare(heading) !== heading || /\s#+$/.test(heading) || !form.test(heading)) {
+    return `heading is no ## heading of the form of the view ${view}, or holds a block id, a trailing blank or closing #s`;
+  }
+  if (Object.values(schema.kinds).some((spec) => `## ${spec.heading}` === heading)) {
+    return `heading is the heading of a record kind, whose section holds records: ${heading.slice(3)}`;
+  }
+  const bad = lines.findIndex((line) => !form.test(line) || bare(line) !== line || breaksSection(line) || /^ {0,3}#{1,6}(\s|$)/.test(line));
+  return bad < 0 ? undefined : `lines[${bad}] is not of the form of the view ${view}, or is a heading, holds a block id or a trailing blank`;
+}
 
 // A supersede of one line of the record kind `kind`, such as a decision: its block id, 1-based line number and text
 // before and after, each with its line ending; and the new line. `check` throws for a supersede that is no longer the
@@ -777,23 +794,25 @@ export async function forget(schema: Schema, home: string, vault: string, snapsh
 //   id, unless the note has it, and its outcome lines under it, each with its source and without an id; a line the
 //   meeting holds is skipped.
 // - create: a new note of the text; a note that starts with the text stays as it is, one with other text is refused.
-// - view: lines of a view of the schema, without block ids (viewText). `screen`, when given, names the lines of
+// - view: lines of a view of the schema, without block ids (viewText), under `heading`, a `## ` heading line, for a view
+//   placed `at: heading` and only there. `screen`, when given, names the lines of
 //   the view the screen reads, such as the daily review's lines from the plan, and leaves out those it copies from
 //   notes the screen passed or names from rules.md; each must be one of its lines.
 export type NoteWrite = { note: string; fresh?: string } & (
   | { kind: 'append'; additions: Addition[] }
   | { kind: 'meeting'; heading: string; lines: string[] }
   | { kind: 'create'; text: string }
-  | { kind: 'view'; view: string; lines: string[]; screen?: string[] }
+  | { kind: 'view'; view: string; lines: string[]; screen?: string[]; heading?: string }
 );
 // The guard of a batch: `check`, under the lock, throws for a change that is no longer the one computed before it.
 export type Guard = { check: () => void };
 
 // The note's text with the lines of the view by its placement (schema.ts): at the note's end, after a blank line, as a
-// section of its heading; or under its heading path, once each, within `max` lines unless the user grew it, and `empty`
-// only to start it.
-function viewText(schema: Schema, note: string, text: string, view: string, lines: string[]) {
+// section of its heading; under the write's `heading`, once each, the heading added at the note's end when missing; or
+// under its heading path, once each, within `max` lines unless the user grew it, and `empty` only to start it.
+function viewText(schema: Schema, note: string, text: string, view: string, lines: string[], heading?: string) {
   const { place } = viewSpec(schema, view);
+  if ('at' in place && place.at === 'heading') return addLines(note, text, [heading as string], lines, true);
   if ('at' in place) {
     if (fenced(rowsOf(text))) throw new Error(`${note} ends inside a code fence that never closes; close it and run again`);
     return `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}\n## ${view}\n\n${lines.join('\n')}\n`;
@@ -816,7 +835,7 @@ export function textsOf(write: NoteWrite) {
     case 'append': return write.additions.map((item) => item.text);
     case 'meeting': return [write.heading, ...write.lines];
     case 'create': return textLines(write.text);
-    case 'view': return write.lines;
+    case 'view': return write.heading === undefined ? write.lines : [write.heading, ...write.lines];
   }
 }
 
@@ -862,6 +881,17 @@ function checkWrite(schema: Schema, write: NoteWrite) {
         if (/[\r\n]/.test(line) || !line.isWellFormed() || breaksSection(line) || !form.test(line)) {
           throw new Error(`a line of the view ${write.view} is not of its form: ${JSON.stringify(line)}`);
         }
+      }
+      const { place } = viewSpec(schema, write.view);
+      const named = 'at' in place && place.at === 'heading';
+      if (named !== (write.heading !== undefined)) {
+        throw new Error(named ? `a write of the view ${write.view} names its ## heading` : `the core places the view ${write.view}: a write names no heading`);
+      }
+      const heading = write.heading;
+      if (heading !== undefined) {
+        if (/[\r\n]/.test(heading) || !heading.isWellFormed()) throw new Error(`the heading of the view ${write.view} is one well-formed line`);
+        const issue = namedViewIssue(schema, write.view, heading, write.lines);
+        if (issue !== undefined) throw new Error(`a write of the view ${write.view}: ${issue}`);
       }
       for (const line of write.screen ?? []) {
         if (!write.lines.includes(line)) throw new Error(`a line the screen reads is no line of the view ${write.view}: ${JSON.stringify(line)}`);
@@ -993,7 +1023,7 @@ export async function writeNotes(
           }
           text = addLines(note, text, [`## ${heading}`, entry.heading], entry.lines);
         } else {
-          text = viewText(schema, note, text, entry.view, entry.lines);
+          text = viewText(schema, note, text, entry.view, entry.lines, entry.heading);
         }
       }
       if (text === now?.text) continue;
@@ -1052,6 +1082,11 @@ export async function writeNotes(
           else write.lines = write.lines.filter((line) => !left(hit(line)));
           return;
         case 'view': {
+          // A named heading the screen finds takes its lines with it.
+          if (write.heading !== undefined && left(hit(write.heading))) {
+            gone.add(i);
+            return;
+          }
           if (write.screen !== undefined) {
             // The agent's lines only.
             const out = new Set(write.screen.filter((line) => left(hit(line))));
