@@ -20,4 +20,10 @@ path:/^(projects|daily)\// task-todo:"owe::"
 path:/^(projects|daily)\// task-todo:"wait::"
 ```
 
+## Decisions
+
+```query
+path:/^projects\// "[status:: accepted]"
+```
+
 ## Tasks by project

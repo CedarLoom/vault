@@ -113,6 +113,7 @@ test('a fresh vault gets the two views and the home note, and a rerun changes no
     'path:/^(projects|daily)\\// task-todo:/./',
     'path:/^(projects|daily)\\// task-todo:"owe::"',
     'path:/^(projects|daily)\\// task-todo:"wait::"',
+    'path:/^projects\\// "[status:: accepted]"',
   ]);
 
   const before = snapshot(vault);
