@@ -69,9 +69,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The commit release-please tagged: a bare tag name would check out a branch of that name first.
-          ref: ${{ needs.release-please.outputs.sha }}
+          # Full tag ref: a bare tag name would check out a branch of that name first.
+          ref: refs/tags/${{ needs.release-please.outputs.tag_name }}
           persist-credentials: false
+      - name: The tag points at the commit release-please released
+        env:
+          RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
+        run: test -n "$RELEASE_SHA" && test "$(git rev-parse --verify HEAD)" = "$RELEASE_SHA"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       # Node.js 26 ships npm 11, which trusted publishing needs (11.5.1 or later).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
