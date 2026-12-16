@@ -447,6 +447,17 @@ test('git timeout: every git call of a batch, a move commit and a repository sta
   expect(subjects()).toHaveLength(3);
 });
 
+test('git timeout: every git call of a shared batch, its fetch, merge and push included, gets the timeout', async () => {
+  repository();
+  const remote = join(dir, 'remote.git');
+  git(dir, 'init', '-q', '--bare', '-b', 'main', remote);
+  git(vault, 'remote', 'add', 'origin', remote);
+  git(vault, 'push', '-q', '-u', 'origin', 'main');
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, profile: 'shared' }));
+  expect(await timeouts(() => append(brain, home, read(vault, path), [log], { client: 'cli', gitTimeout: 1234 }))).toEqual([1234]);
+  expect(git(remote, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'HEAD'));
+});
+
 test('git timeout: a git call before the write that runs too long writes nothing and frees the vault lock', async () => {
   const start = repository();
   git(vault, 'config', 'filter.slow.clean', 'sleep 3; cat');

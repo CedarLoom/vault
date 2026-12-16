@@ -9,10 +9,9 @@
 import { parseArgs } from 'node:util';
 import { ConflictError, previewSupersede, RuleError, ShapeError, supersedeDecision } from '@vault/core';
 import { joinDashValues } from './args.ts';
-import { configHome, configuredVault } from './config.ts';
+import { configHome, configuredVault, writer } from './config.ts';
 
 const usage = 'usage: cvault decision supersede <id> --date <YYYY-MM-DD> --text <text> --source <source> [--ref <ref>] [--yes]';
-const client = 'cvault';
 
 async function supersedeCommand(args: string[]): Promise<number> {
   const string = { type: 'string' as const };
@@ -37,8 +36,8 @@ async function supersedeCommand(args: string[]): Promise<number> {
   let result;
   try {
     const vault = configuredVault();
-    result = yes ? await supersedeDecision(configHome(), vault, id, input, { client }) :
-      await previewSupersede(configHome(), vault, id, input, { client });
+    result = yes ? await supersedeDecision(configHome(), vault, id, input, writer) :
+      await previewSupersede(configHome(), vault, id, input, writer);
   } catch (error) {
     console.error(`cvault decision supersede: ${(error as Error).message}`);
     return error instanceof ShapeError || error instanceof RuleError || error instanceof ConflictError ? 1 : 2;

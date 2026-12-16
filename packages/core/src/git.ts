@@ -167,6 +167,82 @@ export function commit({ root, kept, timeout }: Base, message: string) {
   commitOnly(root, timeout, message, kept.filter((path) => existsSync(join(root, path)) || tracked(path)), true);
 }
 
+// The remote and the remote's branch ref of the current branch's upstream, or undefined when it has none.
+function upstream(root: string, timeout: number) {
+  const branch = git(root, ['symbolic-ref', '-q', 'HEAD'], timeout);
+  const [remote, ref] = git(root, ['for-each-ref', '--format=%(upstream:remotename)%00%(upstream:remoteref)', branch], timeout).split('\0');
+  return remote && ref ? { remote, ref } : undefined;
+}
+
+// A git error as a report names it, on one line of at most 1,000 characters: a credential in a remote URL, as in
+// https://user:token@host, up to the URL's last @, left out, and each control character, such as a terminal escape a
+// remote sends, as `?`. Each pattern runs in linear time: a scheme starts a word and has at most 32 characters.
+export const redact = (text: string) =>
+  text.replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/'"<>]+@/gi, '$1').replace(/\s+/g, ' ').replace(/[\0-\x1f\x7f]/g, '?').slice(0, 1000);
+const noUpstream = 'the branch has no upstream: set one with git push -u <remote> <branch>';
+
+// Why a call of git over the network failed, or undefined when it ran: its exit or its timeout.
+function remote(root: string, args: string[], timeout: number) {
+  try {
+    const result = run(root, ['-c', 'core.hooksPath=/dev/null', ...args], { timeout });
+    return result.status === 0 ? undefined : redact(`git ${command(args)} failed: ${result.stderr.trim()}`);
+  } catch (error) {
+    return redact((error as Error).message);
+  }
+}
+
+// Fetches the upstream of the batch's branch and merges it into the branch, with no editor, hook or signature, after
+// prepare committed the user's edits. Returns `failed` when the branch has no upstream or the fetch failed, and
+// merges nothing then: the batch goes on locally. The merge overwrites no file of the user's, ignored ones included. A
+// merge that conflicts is aborted and returns the conflicting paths; one that fails otherwise, such as over a user's
+// uncommitted or ignored file it would overwrite, or runs past the timeout, is aborted and throws. `merged` says
+// whether HEAD moved; it is false also when the remote lacks the upstream branch, which the push then makes. Known
+// limit: a merge stopped by its timeout during its checkout, before git records the merge, leaves the upstream's files
+// in the working tree; later merges fail and say so until the user cleans them up.
+export function pull({ root, timeout }: Base): { merged: boolean; failed?: string; conflicts?: string[] } {
+  const up = upstream(root, timeout);
+  if (!up) return { merged: false, failed: noUpstream };
+  const failed = remote(root, ['fetch', '--quiet', '--no-recurse-submodules', up.remote], timeout);
+  if (failed !== undefined) return { merged: false, failed };
+  // An upstream branch the remote does not have yet, as in a clone of an empty repository: the push makes it.
+  if (run(root, ['rev-parse', '--verify', '-q', '@{upstream}'], { timeout }).status !== 0) return { merged: false };
+  const before = git(root, ['rev-parse', 'HEAD'], timeout);
+  const abort = () => {
+    if (existsSync(resolve(root, git(root, ['rev-parse', '--git-path', 'MERGE_HEAD'], timeout)))) {
+      git(root, ['-c', 'core.hooksPath=/dev/null', 'merge', '--abort'], timeout);
+    }
+  };
+  let merge;
+  let conflicts;
+  try {
+    // The options the user's git config could change: a merge commit, never a fast-forward only, squash, autostash
+    // or stop before the commit, and no submodule work.
+    merge = run(root, [
+      '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', '-c', 'submodule.recurse=false', 'merge', '--no-edit', '--no-stat',
+      '--no-overwrite-ignore', '--ff', '--commit', '--no-squash', '--no-autostash', '-q', '@{upstream}',
+    ], { timeout });
+    if (merge.status === 0) return { merged: git(root, ['rev-parse', 'HEAD'], timeout) !== before };
+    conflicts = entries(git(root, ['diff', '--name-only', '--diff-filter=U', '-z'], timeout)).map(nfc);
+  } catch (error) {
+    // A merge stopped by its timeout must not stay in progress: every later batch would go uncommitted. The first
+    // error says more than one of the abort.
+    try {
+      abort();
+    } catch {}
+    throw error;
+  }
+  abort();
+  if (conflicts.length > 0) return { merged: false, conflicts };
+  throw new Error(`git merge failed in ${root}: ${redact(merge.stderr.trim())}`);
+}
+
+// Pushes the branch to its upstream with no hook of the vault, and returns why it failed, or undefined. The commits
+// stay local on a failure; the next batch's push takes them along.
+export function push({ root, timeout }: Base) {
+  const up = upstream(root, timeout);
+  return up ? remote(root, ['push', '--quiet', '--recurse-submodules=no', up.remote, `HEAD:${up.ref}`], timeout) : noUpstream;
+}
+
 // Starts a repository in the vault `root`, which must have none, and commits `paths` as its first commit: the commit
 // holds those notes as they are on disk and nothing else. A file an ignore rule of the vault matches stays out; with
 // no file left the commit holds none, so the branch never stays without a commit. `message` gives the commit message

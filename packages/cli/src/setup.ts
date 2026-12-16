@@ -22,7 +22,7 @@ import {
   privacyWarning, read, type Snapshot, startRepository, starters,
 } from '@vault/core';
 import { Profile } from '@vault/schema';
-import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
+import { configFile, configHome, configJson, loadConfig, updateConfig, writer } from './config.ts';
 
 type Command = (args: string[]) => Promise<number>;
 
@@ -138,7 +138,7 @@ const starter = command('starter', 'usage: cvault starter --dir <plugin folder> 
   if (flag !== '--dir' || dir === undefined || (action !== undefined && (action !== 'add' || id === undefined))) return undefined;
   if (action === undefined) return starters(dir).map((entry) => `${entry.id}\t${entry.notes.join(', ')}`).join('\n');
   if (id === undefined) return undefined;
-  return await createStarter(configHome(), ensureVault(configured().vault, configFile()), dir, id, names, { client: 'cvault' });
+  return await createStarter(configHome(), ensureVault(configured().vault, configFile()), dir, id, names, writer);
 });
 
 export const setupCommands: [string, Command][] = [['ensure', ensure], ['init', init], ['starter', starter]];

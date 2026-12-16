@@ -8,10 +8,7 @@
 import { parseArgs } from 'node:util';
 import { addAchievement, type AchievementInput, read, RuleError, ShapeError } from '@vault/core';
 import { joinDashValues } from './args.ts';
-import { configHome, configuredVault } from './config.ts';
-
-// The writer the commits and events name.
-const client = 'cvault';
+import { configHome, configuredVault, writer } from './config.ts';
 
 // The options of an achievement besides --note and --json, each a string the core checks.
 const options = {
@@ -47,7 +44,7 @@ async function add(args: string[]): Promise<number> {
   try {
     const vault = configuredVault();
     // Strings and lists are passed as given; the cast only names the input type.
-    result = await addAchievement(configHome(), read(vault, note as string), { ...input, criteria: criterion } as AchievementInput, { client });
+    result = await addAchievement(configHome(), read(vault, note as string), { ...input, criteria: criterion } as AchievementInput, writer);
   } catch (error) {
     console.error(`cvault add achievement: ${(error as Error).message}`);
     return error instanceof ShapeError || error instanceof RuleError ? 1 : 2;

@@ -17,6 +17,7 @@
 
 - Only `packages/core` writes the vault: new code writes through it, and `packages/cli` calls its functions ([ADR-002](docs/adr/002-one-write-gateway.md)).
 - Writes through the core are additive. Supersede and forget are the only in-place edits, each behind a `preview` and `--yes`.
+- A batch in a vault of the shared profile merges its branch's upstream under the vault lock (`packages/core/src/git.ts` pull) and pushes after its commit. The merge brings in the collaborators' own commits, which may change or delete notes; it overwrites no uncommitted or ignored file and aborts on a conflict, before the batch writes.
 - The archive moves of inbox files, by `cvault daily apply` and its Health step, run under the vault lock and never replace a file; a daily run's archive moves get one empty commit and its Health step's moves a second, each with a subject that names no file.
 - Critical:
   - A change to where an existing vault write lands: which file, or where in it.
