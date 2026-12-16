@@ -254,7 +254,9 @@ export type Review = { remote: string; ref: string; upstream: boolean };
 // (uncommittable), when the branch is, or pushes to, the default branch of its remote (the remote's HEAD, compared in
 // NFC and case-insensitively, as a macOS file system stores the branch), when that default is not known, or when the
 // branch has no single remote to push to. The default is the one the remote names now, or, when it cannot be reached,
-// the one the last fetch left (refs/remotes/<remote>/HEAD).
+// the one refs/remotes/<remote>/HEAD records. Known limit: no fetch updates that record once it exists, so after a
+// rename of the default an offline batch may commit locally on the new default; its push fails offline, and the next
+// batch that reaches the remote refuses before it pushes. git remote set-head <remote> --auto refreshes it.
 export function review(root: string, timeout: number): Review | undefined {
   if (!existsSync(join(root, '.git'))) return undefined;
   if (uncommittable(root, timeout)) {

@@ -132,7 +132,7 @@ test('team batch pushes to its review branch: an unborn branch configured to tra
   expect(git(remote, 'rev-parse', 'main')).toBe(main);
 });
 
-test('team batch reads the default branch from the remote: on a branch the remote made its default, it commits, merges and writes nothing', async () => {
+test('team batch reads the default branch from the remote: on a branch the remote made its default, it writes, commits and merges nothing', async () => {
   git(vault, 'switch', '-q', '-c', 'review');
   git(vault, 'push', '-q', '-u', 'origin', 'review');
   git(other, 'fetch', '-q');
