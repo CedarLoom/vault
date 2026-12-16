@@ -7,11 +7,12 @@ import { Achievement, Decision, IsoDate } from '@vault/schema';
 import {
   type Added, append, ConflictError, type Options, outsideVault, read, type Snapshot, supersede,
 } from './gateway.ts';
+import { profileOf } from './config.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
 import { type Item, normalized, records } from './records.ts';
-import { loadSchema, type Schema } from './schema.ts';
+import { keepsNoPersonalData, loadSchema, type Schema } from './schema.ts';
 import { rules, screen } from './screen.ts';
 
 // A new decision, accepted on `date`.
@@ -114,7 +115,7 @@ async function add(schema: Schema, home: string, snapshot: Snapshot, kind: ListK
   const top = rawFolder(root, note);
   if (top) throw new ShapeError(`${article(kind)} goes into a note, not into ${top}/: ${note}`);
   const addition = [{ kind, text: line }];
-  if (screen(rules(root), [line])) {
+  if (screen(rules(root), [line], keepsNoPersonalData(schema, profileOf(home))?.profile)) {
     const [refused] = await append(schema, home, snapshot, addition, options);
     if (refused === undefined) throw new Error(`${note}: append returned no line`);
     return { note, ...refused };

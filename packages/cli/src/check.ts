@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  check as health, ConflictError, loadSchema, noteKind, notePaths, parse, read, records, summary, uncommitted, type VaultRules,
+  check as health, ConflictError, keepsNoPersonalData, loadSchema, noteKind, notePaths, parse, read, records, summary, uncommitted, type VaultRules,
 } from '@vault/core';
 import { DailyFront, issueText, LineRecord, OrganizationFront, PersonFront, ProjectFront, ResearchFront } from '@vault/schema';
 import { configFile, loadConfig } from './config.ts';
@@ -99,7 +99,7 @@ export function checkCommand(args: string[]): number {
     // Sorted by note in code unit order, then by line; a stable sort keeps the order of one line's findings.
     findings.sort((a, b) => (a.note < b.note ? -1 : a.note > b.note ? 1 : a.line - b.line));
     // Every check, whatever the cadence: an on-demand report lists what the daily run counted on any day.
-    const report = health(vault, join(values.dir, 'templates'), { all: true });
+    const report = health(vault, join(values.dir, 'templates'), { all: true, noPersonal: keepsNoPersonalData(schema, config.profile ?? 'personal') });
     const dirty = uncommitted(vault);
     found = findings.length > 0 || report.findings.length > 0;
     const dirtyLines = !dirty.ok
