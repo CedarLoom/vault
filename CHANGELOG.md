@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.4.0](https://github.com/CedarLoom/vault/compare/v0.3.0...v0.4.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* schema.json version 2 drives note kinds, record fields and the config folder ([#36](https://github.com/CedarLoom/vault/issues/36))
+* trim cvault to what its callers use ([#34](https://github.com/CedarLoom/vault/issues/34))
+
+### Features
+
+* **cli:** cvault note add creates one new note of a known kind ([#39](https://github.com/CedarLoom/vault/issues/39)) ([67fa210](https://github.com/CedarLoom/vault/commit/67fa210c21438e15e12f3824d38ae2dc2d056e04))
+* **core,index:** link-broken and note-orphan checks, and note search ([#43](https://github.com/CedarLoom/vault/issues/43)) ([587fdaa](https://github.com/CedarLoom/vault/commit/587fdaae3037b34ce77216152f79a01a8e6f8e05))
+* **core:** obsidian prepare copies every file of a product's obsidian folder ([#42](https://github.com/CedarLoom/vault/issues/42)) ([972896c](https://github.com/CedarLoom/vault/commit/972896cf59992a8fb6ee225f75a8fc1a78f3247d))
+* schema.json version 2 drives note kinds, record fields and the config folder ([#36](https://github.com/CedarLoom/vault/issues/36)) ([63d70a5](https://github.com/CedarLoom/vault/commit/63d70a552ac1f8710979f4c43724377a55933082))
+
+
+### Bug fixes
+
+* **core:** a template variable in a link target is no broken link ([#46](https://github.com/CedarLoom/vault/issues/46)) ([8c04043](https://github.com/CedarLoom/vault/commit/8c04043051aece6a7bc85382e04e1aea6d566e9c))
+* **screen:** match Slack webhook credential path and drop unused test bindings ([#44](https://github.com/CedarLoom/vault/issues/44)) ([1e4f6c9](https://github.com/CedarLoom/vault/commit/1e4f6c9e83ad029554103844df2a91587e28d34c))
+
+
+### Refactoring
+
+* trim cvault to what its callers use ([#34](https://github.com/CedarLoom/vault/issues/34)) ([3325dca](https://github.com/CedarLoom/vault/commit/3325dca48b08aa4081029863e2b84cfa831f383d))
+
 ## [0.3.0](https://github.com/CedarLoom/vault/compare/v0.2.0...v0.3.0) (2026-12-16)
 
 
