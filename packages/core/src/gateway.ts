@@ -572,13 +572,16 @@ async function batch(
     fence(schema, locked, targets, noPersonal, op);
     let list = steps(true, locked);
     if (list.length === 0) return [];
-    // A team batch's review branch, before git writes anything: a batch on the remote's default branch writes nothing.
-    let branch;
-    try {
-      branch = profile === 'team' ? review(locked, gitTimeout) : undefined;
-    } catch (error) {
-      throw new Error(`${note}: ${(error as Error).message}; the batch wrote nothing`);
-    }
+    // A team batch's review branch, before git writes anything and again after the pull, which may have moved the
+    // remote's default branch: a batch on the default branch writes nothing.
+    const reviewed = () => {
+      try {
+        return profile === 'team' ? review(locked, gitTimeout) : undefined;
+      } catch (error) {
+        throw new Error(`${note}: ${(error as Error).message}; the batch wrote nothing`);
+      }
+    };
+    let branch = reviewed();
     // Before the write, so an error of git writes nothing.
     let prepared = list.some((step) => step.keep) ? undefined : prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
     const at = new Date().toISOString();
@@ -591,6 +594,7 @@ async function batch(
         throw new ConflictError(`${note}: merging the upstream branch conflicts in ${conflicts.join(', ')}; the merge was aborted and the batch wrote nothing: merge it by hand and run again`);
       }
       if (failed !== undefined) unsynced.push({ type: 'sync.failed', step: 'pull', reason: failed, client, at });
+      if (branch) branch = reviewed();
       // The merge may have changed the notes, folders, rules and ignore rules: the fence, the screen, the steps and the
       // commit's paths read them again, and a note read before the batch conflicts.
       if (merged) {

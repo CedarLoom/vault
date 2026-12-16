@@ -433,15 +433,16 @@ export function check(
     }
   }
 
-  // In a team vault, each accepted decision under `## Decisions` that names no owner, by its line number.
+  // In a team vault, each accepted decision under `## Decisions`, outside fenced code, that names no owner, by its line number.
   if (profile === 'team') {
     for (const n of notes) {
+      const level = levels(n.rows);
       let inDecisions = false;
       n.rows.forEach((r, i) => {
-        if (/^#{1,2}\s/.test(r)) inDecisions = /^## Decisions\s*$/.test(r);
-        if (inDecisions && /^\s*[-*+] /.test(r) && r.includes('[status:: accepted]') && !/\[owner::\s*[^\]\s]/.test(r)) {
-          find('decision-owner', n.path, `line ${i + 1}`);
-        }
+        const lv = level[i];
+        if (lv === 1 || lv === 2) inDecisions = bare(r) === '## Decisions';
+        const accepted = lv === 0 && /^\s*[-*+] /.test(r) && /\[status::\s*accepted\s*\]/.test(r);
+        if (inDecisions && accepted && !/\[owner::\s*[^\]\s][^\]]*\]/.test(r)) find('decision-owner', n.path, `line ${i + 1}`);
       });
     }
   }

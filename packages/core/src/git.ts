@@ -202,7 +202,8 @@ function remote(root: string, args: string[], timeout: number) {
 export function pull({ root, timeout }: Base): { merged: boolean; failed?: string; conflicts?: string[] } {
   const up = upstream(root, timeout);
   if (!up) return { merged: false, failed: noUpstream };
-  const failed = remote(root, ['fetch', '--quiet', '--no-recurse-submodules', up.remote], timeout);
+  // The fetch also updates the remote's default branch (its HEAD), which a team vault's review checks again after it.
+  const failed = remote(root, ['-c', `remote.${up.remote}.followRemoteHEAD=always`, 'fetch', '--quiet', '--no-recurse-submodules', '--', up.remote], timeout);
   if (failed !== undefined) return { merged: false, failed };
   // An upstream branch the remote does not have yet, as in a clone of an empty repository: the push makes it.
   if (run(root, ['rev-parse', '--verify', '-q', '@{upstream}'], { timeout }).status !== 0) return { merged: false };
@@ -236,38 +237,57 @@ export function pull({ root, timeout }: Base): { merged: boolean; failed?: strin
   throw new Error(`git merge failed in ${root}: ${redact(merge.stderr.trim())}`);
 }
 
-// Pushes the branch to its upstream with no hook of the vault, and returns why it failed, or undefined. A team vault's
-// review branch without an upstream (review) is pushed to its remote and gets it as its upstream. The commits stay
-// local on a failure; the next batch's push takes them along.
+// Pushes the branch with no hook of the vault or signature, and returns why it failed, or undefined: to its upstream,
+// or, in a team vault, to the review branch's remote and ref (review), which a branch without an upstream gets as its
+// upstream. The commits stay local on a failure; the next batch's push takes them along.
 export function push({ root, timeout }: Base, branch?: Review) {
-  const up = upstream(root, timeout);
-  if (up) return remote(root, ['push', '--quiet', '--recurse-submodules=no', up.remote, `HEAD:${up.ref}`], timeout);
-  return branch ? remote(root, ['push', '--quiet', '--recurse-submodules=no', '--set-upstream', branch.remote, `HEAD:${branch.ref}`], timeout) : noUpstream;
+  const to = branch ?? upstream(root, timeout);
+  if (!to) return noUpstream;
+  const track = branch && !branch.upstream ? ['--set-upstream'] : [];
+  return remote(root, ['push', '--quiet', '--no-signed', '--recurse-submodules=no', ...track, '--', to.remote, `HEAD:${to.ref}`], timeout);
 }
 
 export type Review = { remote: string; ref: string; upstream: boolean };
 
 // The review branch a team vault's batch commits on and pushes to: the current branch, pushed to its upstream or, when
-// it has none, to the same name on the repository's only remote. Undefined when the batch gets no commit
-// (uncommittable). Throws before git writes anything when the branch is, or pushes to, the default branch of its remote
-// (the remote's HEAD), when that default is not known, or when a branch without an upstream has no single remote.
+// it has none, to the same name on the repository's only remote. Undefined in a vault without a repository, whose
+// batches stay uncommitted as in any profile. Throws before git writes anything when the repository cannot commit
+// (uncommittable), when the branch is, or pushes to, the default branch of its remote (the remote's HEAD, compared in
+// NFC and case-insensitively, as a macOS file system stores the branch), when that default is not known, or when the
+// branch has no single remote to push to. Known limit: the remote's HEAD is as the last fetch left it; a team batch's
+// pull refreshes it, and git remote set-head <remote> --auto does for a branch without an upstream.
 export function review(root: string, timeout: number): Review | undefined {
-  if (uncommittable(root, timeout)) return undefined;
+  if (!existsSync(join(root, '.git'))) return undefined;
+  if (uncommittable(root, timeout)) {
+    throw new Error('a team vault commits each batch on its review branch, and the repository cannot commit now: finish the merge or rebase, switch to a branch from a detached HEAD, or set a git identity');
+  }
   const branch = git(root, ['symbolic-ref', '-q', 'HEAD'], timeout);
+  const short = (full: string) => full.replace(/^refs\/heads\//, '');
   const up = upstream(root, timeout);
+  if (up?.remote === '.') {
+    throw new Error(`a team vault pushes its review branch, and the branch ${short(branch)} tracks a local branch: push it once with git push -u <remote> ${short(branch)}`);
+  }
   const remotes = up ? [up.remote] : git(root, ['remote'], timeout).split('\n').filter((name) => name !== '');
   const [name] = remotes;
-  if (remotes.length !== 1 || name === undefined) {
-    throw new Error(`a team vault pushes its review branch, and the repository has ${remotes.length === 0 ? 'no remote' : 'several remotes'}: push the branch once with git push -u <remote> <branch>`);
+  if (name === undefined) throw new Error('a team vault pushes its review branch, and the repository has no remote: add one with git remote add <name> <url>');
+  if (remotes.length > 1) {
+    throw new Error(`a team vault pushes its review branch, and the repository has several remotes: push the branch once with git push -u <remote> ${short(branch)}`);
   }
-  const head = run(root, ['symbolic-ref', '-q', `refs/remotes/${name}/HEAD`], { timeout });
-  if (head.status !== 0) throw new Error(`the default branch of the remote ${name} is not known: run git remote set-head ${name} --auto`);
-  const base = `refs/heads/${head.stdout.trim().slice(`refs/remotes/${name}/`.length)}`;
+  const prefix = `refs/remotes/${name}/`;
+  const head = run(root, ['symbolic-ref', '-q', `${prefix}HEAD`], { timeout });
+  const target = head.stdout.trim();
+  if (head.status !== 0 || !target.startsWith(prefix) || target.length === prefix.length) {
+    throw new Error(`the default branch of the remote ${name} is not known: run git remote set-head ${name} --auto`);
+  }
+  const base = `refs/heads/${target.slice(prefix.length)}`;
   const ref = up?.ref ?? branch;
-  if (branch === base || ref === base) {
-    const short = (full: string) => full.replace(/^refs\/heads\//, '');
-    const what = branch === base ? `the branch ${short(branch)} is` : `the branch ${short(branch)} pushes to`;
-    throw new Error(`a team vault writes on a review branch, and ${what} ${short(base)}, the default branch of ${name}: switch to a review branch with git switch -c <name>`);
+  if (!ref.startsWith('refs/heads/')) {
+    throw new Error(`a team vault pushes its review branch to a branch, and the branch ${short(branch)} pushes to ${ref}: push it once with git push -u ${name} ${short(branch)}`);
+  }
+  const same = (full: string) => nfc(full).toLowerCase() === nfc(base).toLowerCase();
+  if (same(branch) || same(ref)) {
+    const what = same(branch) ? `the branch ${short(branch)} is` : `the branch ${short(branch)} pushes to`;
+    throw new Error(`a team vault writes on a review branch, and ${what} ${short(base)}, the default branch of ${name}: switch to a review branch with git switch --no-track -c <name>`);
   }
   return { remote: name, ref, upstream: up !== undefined };
 }

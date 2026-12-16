@@ -91,14 +91,20 @@ test('team batch refuses the default branch: on it, on a branch that pushes to i
   const edited = `${plain}- 2026-12-02 A line of the user (source: chat)\n`;
   writeFileSync(join(vault, path), edited);
   const start = git(vault, 'rev-parse', 'HEAD');
+  // HEAD and every branch, as a branch Main is unborn on a case-sensitive file system and main on macOS.
   const refused = async (reason: string) => {
     await expect(write()).rejects.toThrow(`${path}: ${reason}; the batch wrote nothing`);
     expect(readFileSync(join(vault, path), 'utf8')).toBe(edited);
-    expect(git(vault, 'rev-parse', 'HEAD')).toBe(start);
+    expect(git(vault, 'rev-list', '--all')).toBe(start);
     expect(git(remote, 'rev-parse', 'main')).toBe(start);
   };
-  const review = 'switch to a review branch with git switch -c <name>';
+  const review = 'switch to a review branch with git switch --no-track -c <name>';
   await refused(`a team vault writes on a review branch, and the branch main is main, the default branch of origin: ${review}`);
+  git(vault, 'symbolic-ref', 'HEAD', 'refs/heads/Main');
+  await refused(`a team vault writes on a review branch, and the branch Main is main, the default branch of origin: ${review}`);
+  git(vault, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  git(vault, 'switch', '-q', '--detach');
+  await refused('a team vault commits each batch on its review branch, and the repository cannot commit now: finish the merge or rebase, switch to a branch from a detached HEAD, or set a git identity');
   git(vault, 'switch', '-q', '-c', 'review', '--track', 'origin/main');
   await refused(`a team vault writes on a review branch, and the branch review pushes to main, the default branch of origin: ${review}`);
   git(vault, 'branch', '-q', '--unset-upstream');
@@ -108,6 +114,29 @@ test('team batch refuses the default branch: on it, on a branch that pushes to i
   profile('personal');
   await write();
   expect(git(vault, 'rev-list', '--count', `${start}..HEAD`)).toBe('2');
+});
+
+test('team batch pushes to its review branch: an unborn branch configured to track the default branch pushes to its own name', async () => {
+  git(vault, 'symbolic-ref', 'HEAD', 'refs/heads/fresh');
+  git(vault, 'config', 'branch.fresh.remote', 'origin');
+  git(vault, 'config', 'branch.fresh.merge', 'refs/heads/main');
+  const main = git(remote, 'rev-parse', 'main');
+  const { events } = await write();
+  expect(events.map((event) => event.type)).toEqual(['item.added']);
+  expect(git(remote, 'rev-parse', 'fresh')).toBe(git(vault, 'rev-parse', 'HEAD'));
+  expect(git(remote, 'rev-parse', 'main')).toBe(main);
+});
+
+test('team batch reads the default branch again after its pull: a batch whose pull finds its branch is the new default writes nothing', async () => {
+  git(vault, 'switch', '-q', '-c', 'review');
+  git(vault, 'push', '-q', '-u', 'origin', 'review');
+  git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/review');
+  const head = git(vault, 'rev-parse', 'HEAD');
+  await expect(write()).rejects.toThrow(
+    `${path}: a team vault writes on a review branch, and the branch review is review, the default branch of origin: switch to a review branch with git switch --no-track -c <name>; the batch wrote nothing`,
+  );
+  expect(readFileSync(join(vault, path), 'utf8')).toBe(plain);
+  expect([git(vault, 'rev-parse', 'HEAD'), git(remote, 'rev-parse', 'review')]).toEqual([head, head]);
 });
 
 test('team decision owner: a decision line takes an owner, and cvault check reports each accepted decision without one in a team vault', async () => {
@@ -125,10 +154,12 @@ test('team decision owner: a decision line takes an owner, and cvault check repo
   expect([report('team').counts['decision-owner'], report('personal').counts['decision-owner']]).toEqual([0, undefined]);
   writeFileSync(join(vault, 'projects/shop.md'), [
     '# Shop', '', '## Decisions', '', '- Ship in March [status:: accepted] (source: chat)', '- Use one region [status:: superseded] (source: chat)',
-    '- Keep the cart [status:: accepted] [owner:: Sam Lee] (source: chat)', '', '## Log', '', '- 2026-12-01 Talked [status:: accepted] (source: chat)', '',
+    '- Keep the cart [status:: accepted] [owner:: Sam Lee] (source: chat)', '```', '# a comment', '- Not a decision [status:: accepted]', '```',
+    '- Price in euros [status::accepted] (source: chat)', '- Ship twice [status:: accepted] [owner:: Sam (source: chat)', '', '## Log', '',
+    '- 2026-12-01 Talked [status:: accepted] (source: chat)', '',
   ].join('\n'));
   const owners = (name: 'personal' | 'team') => report(name).findings
     .filter((f) => f.check === 'decision-owner').map((f) => `${f.path} ${f.detail}`);
-  expect(owners('team')).toEqual(['projects/shop.md line 5']);
+  expect(owners('team')).toEqual(['projects/shop.md line 5', 'projects/shop.md line 12', 'projects/shop.md line 13']);
   expect(owners('personal')).toEqual([]);
 });
