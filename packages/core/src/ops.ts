@@ -16,7 +16,7 @@ import { keepsNoPersonalData, loadSchema, type Schema } from './schema.ts';
 import { rules, screen } from './screen.ts';
 
 // A new decision, accepted on `date`.
-export type DecisionInput = { date: string; text: string; source: string; ref?: string };
+export type DecisionInput = { date: string; text: string; source: string; ref?: string; owner?: string };
 // A new win of `date`: one `[seen:: …]` per person who saw it, one `[criterion:: …]` per review criterion it evidences;
 // `goal` is a goal id of goals.md, without caret.
 export type AchievementInput = {
@@ -235,7 +235,7 @@ function supersedeOf(schema: Schema, vault: string, id: string, input: DecisionI
   if (back === undefined || back.source !== parts.source || back.id !== id || JSON.stringify(back.fields.status) !== '["superseded"]') {
     throw new ShapeError(`${where} would not read back superseded`);
   }
-  const draft = shape(schema, 'decision', input.date, input.text, input.source, [['status', 'accepted'], ['supersedes', id], ['ref', input.ref]]);
+  const draft = shape(schema, 'decision', input.date, input.text, input.source, [['status', 'accepted'], ['supersedes', id], ['ref', input.ref], ['owner', input.owner]]);
   // The whole note, so the new line lands where the computation before the lock put it.
   const change = [snapshot.path, String(item.line), before, after, draft.line, snapshot.text].join('\0');
   return { snapshot, line: item.line, before, after, draft, change };
