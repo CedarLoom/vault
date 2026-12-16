@@ -98,6 +98,7 @@ test('people writes: the contact patterns refuse addresses and phone numbers, an
     'file inbox/555-123-4567.eml', '0151 123 4567', '06 12 34 56 78', '+4915123456789', 'diff +12345 -567 lines',
     'Revenue +50000', '+5 2026-12-16', 'id a1b2c3d4-0123-4567-89ab-cdef01234567', 'ticket 001-2026', 'Shift 0830-1200',
     'Call 1-415-555-2671', 'Call 1-800-555-0199.', '(+49) 30 12345678', '+49 (0) 30 12345678', 'Budget 1 000 000 000 EUR',
+    'Room 4 030 1234567', '(+2) 2026-12-16 deploy', '(+5) 100 200 items',
   ].map((text) => [text, kinds(text)]))).toEqual({
     'Mail riya.patel@acme.example': 'personal: email address', 'riya@acme.example: she answers': 'personal: email address',
     'Owner riya@acme.example:': 'personal: email address', 'Call +49 30 1234 5678': 'personal: phone number',
@@ -114,6 +115,7 @@ test('people writes: the contact patterns refuse addresses and phone numbers, an
     'Revenue +50000': '-', '+5 2026-12-16': '-', 'id a1b2c3d4-0123-4567-89ab-cdef01234567': '-', 'ticket 001-2026': '-',
     'Shift 0830-1200': '-', 'Call 1-415-555-2671': 'personal: phone number', 'Call 1-800-555-0199.': 'personal: phone number',
     '(+49) 30 12345678': 'personal: phone number', '+49 (0) 30 12345678': 'personal: phone number', 'Budget 1 000 000 000 EUR': '-',
+    'Room 4 030 1234567': 'personal: phone number', '(+2) 2026-12-16 deploy': '-', '(+5) 100 200 items': '-',
   });
   expect(masked('Call +49 30 1234 5678. Or 030 1234 5678, +1-202-555-0143.')).toBe('Call ?. Or ?, ?.');
   expect(masked('Mobile +49 151 23456789, US 1-415-555-2671, (+49) 30 12345678.')).toBe('Mobile ?, US ?, ?.');
