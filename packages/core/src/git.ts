@@ -202,8 +202,7 @@ function remote(root: string, args: string[], timeout: number) {
 export function pull({ root, timeout }: Base): { merged: boolean; failed?: string; conflicts?: string[] } {
   const up = upstream(root, timeout);
   if (!up) return { merged: false, failed: noUpstream };
-  // The fetch also updates the remote's default branch (its HEAD), which a team vault's review checks again after it.
-  const failed = remote(root, ['-c', `remote.${up.remote}.followRemoteHEAD=always`, 'fetch', '--quiet', '--no-recurse-submodules', '--', up.remote], timeout);
+  const failed = remote(root, ['fetch', '--quiet', '--no-recurse-submodules', '--', up.remote], timeout);
   if (failed !== undefined) return { merged: false, failed };
   // An upstream branch the remote does not have yet, as in a clone of an empty repository: the push makes it.
   if (run(root, ['rev-parse', '--verify', '-q', '@{upstream}'], { timeout }).status !== 0) return { merged: false };
@@ -254,8 +253,8 @@ export type Review = { remote: string; ref: string; upstream: boolean };
 // batches stay uncommitted as in any profile. Throws before git writes anything when the repository cannot commit
 // (uncommittable), when the branch is, or pushes to, the default branch of its remote (the remote's HEAD, compared in
 // NFC and case-insensitively, as a macOS file system stores the branch), when that default is not known, or when the
-// branch has no single remote to push to. Known limit: the remote's HEAD is as the last fetch left it; a team batch's
-// pull refreshes it, and git remote set-head <remote> --auto does for a branch without an upstream.
+// branch has no single remote to push to. The default is the one the remote names now, or, when it cannot be reached,
+// the one the last fetch left (refs/remotes/<remote>/HEAD).
 export function review(root: string, timeout: number): Review | undefined {
   if (!existsSync(join(root, '.git'))) return undefined;
   if (uncommittable(root, timeout)) {
@@ -273,13 +272,18 @@ export function review(root: string, timeout: number): Review | undefined {
   if (remotes.length > 1) {
     throw new Error(`a team vault pushes its review branch, and the repository has several remotes: push the branch once with git push -u <remote> ${short(branch)}`);
   }
+  let live;
+  try {
+    live = run(root, ['-c', 'core.hooksPath=/dev/null', 'ls-remote', '--symref', '--', name, 'HEAD'], { timeout });
+  } catch {}
   const prefix = `refs/remotes/${name}/`;
-  const head = run(root, ['symbolic-ref', '-q', `${prefix}HEAD`], { timeout });
-  const target = head.stdout.trim();
-  if (head.status !== 0 || !target.startsWith(prefix) || target.length === prefix.length) {
+  const known = live?.status === 0 ? /^ref: refs\/heads\/([^\t\n]+)\tHEAD$/m.exec(live.stdout)?.[1] : undefined;
+  const target = run(root, ['symbolic-ref', '-q', `${prefix}HEAD`], { timeout }).stdout.trim();
+  const last = target.startsWith(prefix) && target.length > prefix.length ? target.slice(prefix.length) : undefined;
+  if ((known ?? last) === undefined) {
     throw new Error(`the default branch of the remote ${name} is not known: run git remote set-head ${name} --auto`);
   }
-  const base = `refs/heads/${target.slice(prefix.length)}`;
+  const base = `refs/heads/${known ?? last}`;
   const ref = up?.ref ?? branch;
   if (!ref.startsWith('refs/heads/')) {
     throw new Error(`a team vault pushes its review branch to a branch, and the branch ${short(branch)} pushes to ${ref}: push it once with git push -u ${name} ${short(branch)}`);

@@ -107,6 +107,11 @@ test('team batch refuses the default branch: on it, on a branch that pushes to i
   await refused('a team vault commits each batch on its review branch, and the repository cannot commit now: finish the merge or rebase, switch to a branch from a detached HEAD, or set a git identity');
   git(vault, 'switch', '-q', '-c', 'review', '--track', 'origin/main');
   await refused(`a team vault writes on a review branch, and the branch review pushes to main, the default branch of origin: ${review}`);
+  // A remote out of reach: the default the last fetch left, then none.
+  git(vault, 'remote', 'set-url', 'origin', join(dir, 'gone.git'));
+  git(vault, 'switch', '-q', 'main');
+  await refused(`a team vault writes on a review branch, and the branch main is main, the default branch of origin: ${review}`);
+  git(vault, 'switch', '-q', 'review');
   git(vault, 'branch', '-q', '--unset-upstream');
   git(vault, 'remote', 'set-head', 'origin', '-d');
   await refused('the default branch of the remote origin is not known: run git remote set-head origin --auto');
@@ -127,16 +132,23 @@ test('team batch pushes to its review branch: an unborn branch configured to tra
   expect(git(remote, 'rev-parse', 'main')).toBe(main);
 });
 
-test('team batch reads the default branch again after its pull: a batch whose pull finds its branch is the new default writes nothing', async () => {
+test('team batch reads the default branch from the remote: on a branch the remote made its default, it commits, merges and writes nothing', async () => {
   git(vault, 'switch', '-q', '-c', 'review');
   git(vault, 'push', '-q', '-u', 'origin', 'review');
+  git(other, 'fetch', '-q');
+  git(other, 'switch', '-q', 'review');
+  writeFileSync(join(other, 'other.md'), 'their other\n');
+  git(other, 'commit', '-q', '-am', 'their other');
+  git(other, 'push', '-q');
   git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/review');
+  const edited = `${plain}- 2026-12-02 A line of the user (source: chat)\n`;
+  writeFileSync(join(vault, path), edited);
   const head = git(vault, 'rev-parse', 'HEAD');
   await expect(write()).rejects.toThrow(
     `${path}: a team vault writes on a review branch, and the branch review is review, the default branch of origin: switch to a review branch with git switch --no-track -c <name>; the batch wrote nothing`,
   );
-  expect(readFileSync(join(vault, path), 'utf8')).toBe(plain);
-  expect([git(vault, 'rev-parse', 'HEAD'), git(remote, 'rev-parse', 'review')]).toEqual([head, head]);
+  expect([readFileSync(join(vault, path), 'utf8'), readFileSync(join(vault, 'other.md'), 'utf8')]).toEqual([edited, 'other\n']);
+  expect([git(vault, 'rev-parse', 'HEAD'), git(remote, 'rev-parse', 'review')]).toEqual([head, git(other, 'rev-parse', 'HEAD')]);
 });
 
 test('team decision owner: a decision line takes an owner, and cvault check reports each accepted decision without one in a team vault', async () => {
