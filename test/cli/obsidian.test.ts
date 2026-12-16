@@ -27,7 +27,7 @@ test('cvault obsidian prepares the vault; open and the removed tools and plugins
 
   const vault = join(home, 'brain');
   expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
-  expect(run(['obsidian', 'prepare', '--dir', plugin])).toMatchObject({ status: 0, stdout: 'created Projects.base\ncreated People.base\ncreated Home.md\n' });
+  expect(run(['obsidian', 'prepare', '--dir', plugin])).toMatchObject({ status: 0, stdout: 'created Home.md\ncreated People.base\ncreated Projects.base\n' });
   expect(existsSync(join(vault, 'Home.md'))).toBe(true);
   expect(run(['obsidian', 'prepare']).status).toBe(2);
   expect(run(['obsidian', 'plugins', '--dir', plugin]).status).toBe(2);

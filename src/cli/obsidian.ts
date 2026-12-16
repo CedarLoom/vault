@@ -1,5 +1,7 @@
-// `cvault obsidian prepare --dir <dir>`: adds the views of obsidian/ of the plugin folder <dir> at the top of the vault
-// where they are missing, and says when Bases is off. Prints its result. Exit 0, 2 on a bad call or an error.
+// `cvault obsidian prepare --dir <dir>`: copies every file of obsidian/ of the plugin folder <dir>, subfolders such as
+// .obsidian/ included, to the same path in the vault where none is, and says when Bases is off. Prints one line per
+// file, created or kept. Exit 0, 2 on a bad call or an error, such as a symbolic link in obsidian/ or on the way in the
+// vault, or a file that would land in a raw folder or a folder of the schema; such a refusal copies nothing.
 import { ensureVault, prepareVault } from '../core/index.ts';
 import { configFile, configuredVault } from './config.ts';
 
@@ -9,7 +11,7 @@ export function obsidianCommand(args: string[]): number {
   let out: string | undefined;
   try {
     const [action, flag, dir, ...rest] = args;
-    if (action === 'prepare' && flag === '--dir' && dir !== undefined && rest.length === 0) {
+    if (action === 'prepare' && flag === '--dir' && dir !== undefined && dir !== '' && rest.length === 0) {
       out = prepareVault(ensureVault(configuredVault(), configFile()), dir);
     }
   } catch (error) {
