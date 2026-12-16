@@ -69,7 +69,7 @@ async function write() {
   return { id: added!.id, events };
 }
 
-test('shared batch pulls and pushes: their commit is merged first, the batch commit reaches the remote; a personal batch stays local', async () => {
+test('shared batch pulls and pushes: their commit is merged first, the batch commit reaches the remote; a personal or team batch stays local', async () => {
   profile('shared');
   theirs('other.md', 'their other\n');
   const { id, events } = await write();
@@ -80,12 +80,14 @@ test('shared batch pulls and pushes: their commit is merged first, the batch com
   expect(events.map((event) => event.type)).toEqual(['item.added']);
   expect(git(vault, 'status', '--porcelain')).toBe('');
 
-  profile('personal');
   theirs('other.md', 'their second\n');
-  await write();
-  expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('their other\n');
-  expect(git(remote, 'rev-parse', 'main')).toBe(git(other, 'rev-parse', 'HEAD'));
-  expect(git(vault, 'rev-list', '--count', 'origin/main..HEAD')).toBe('1');
+  for (const [name, ahead] of [['personal', '1'], ['team', '2']] as const) {
+    profile(name);
+    await write();
+    expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('their other\n');
+    expect(git(remote, 'rev-parse', 'main')).toBe(git(other, 'rev-parse', 'HEAD'));
+    expect(git(vault, 'rev-list', '--count', 'origin/main..HEAD')).toBe(ahead);
+  }
 });
 
 test('shared batch pulls and pushes a plan: their change to its note is merged first, and the plan line lands beside it', async () => {
@@ -177,7 +179,73 @@ test('shared batch checks the merged folders again: a person folder their commit
   expect(readFileSync(join(vault, path), 'utf8')).toBe(plain);
 });
 
-test('shared batch reports a git error without the credential of a remote URL', () => {
+test('shared batch reports a git error without the credential of a remote URL, on one line without control characters', () => {
   expect(redact("fatal: unable to access 'https://someone:s3cret@example.com/v.git/': refused; ssh://git@host/x"))
     .toBe("fatal: unable to access 'https://example.com/v.git/': refused; ssh://host/x");
+  expect(redact('https://alice@corp.example:s3cret@example.com/v.git and https://u:p@ss@host/v'))
+    .toBe('https://example.com/v.git and https://host/v');
+  expect(redact('remote: \x1b[2Jdenied\r\nremote: \x07again')).toBe('remote: ?[2Jdenied remote: ?again');
+  expect(redact('x'.repeat(2000))).toHaveLength(1000);
+});
+
+test('shared batch refuses a line the merged rules.md refuses, and writes nothing', async () => {
+  profile('shared');
+  writeFileSync(join(other, 'rules.md'), '# Rules\n\n## Money\n\nSkip: invoices\n');
+  git(other, 'add', 'rules.md');
+  theirs('other.md', 'their other\n');
+  await expect(write()).rejects.toThrow(new ConflictError('projects/billing.md: the merged rules.md refuses a line of the batch, which wrote nothing: run it again'));
+  expect(readFileSync(join(vault, path), 'utf8')).toBe(plain);
+});
+
+test('shared batch leaves a new note out of the commit when the merged .gitignore ignores it, and still writes it', async () => {
+  profile('shared');
+  writeFileSync(join(other, '.gitignore'), 'projects/new.md\n');
+  git(other, 'add', '.gitignore');
+  theirs('other.md', 'their other\n');
+  await writeNotes(brain, home, vault, 'plan', [{ note: 'projects/new.md', kind: 'create', text: '# New\n' }], { client: 'cli' });
+  expect(readFileSync(join(vault, 'projects/new.md'), 'utf8')).toBe('# New\n');
+  expect(git(remote, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'HEAD'));
+  expect(git(vault, 'ls-files', 'projects/new.md')).toBe('');
+});
+
+test('shared batch pushes the branch the remote does not have yet, as after a clone of an empty repository', async () => {
+  profile('shared');
+  const empty = join(dir, 'empty.git');
+  git(dir, 'init', '-q', '--bare', '-b', 'main', empty);
+  git(vault, 'remote', 'set-url', 'origin', empty);
+  git(vault, 'update-ref', '-d', 'refs/remotes/origin/main');
+  const { events } = await write();
+  expect(events.map((event) => event.type)).toEqual(['item.added']);
+  expect(git(empty, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'HEAD'));
+});
+
+test('shared batch merges diverged branches under a git config of fast-forward only, squash or no commit', async () => {
+  profile('shared');
+  git(vault, 'config', 'merge.ff', 'only');
+  git(vault, 'config', 'branch.main.mergeoptions', '--squash --no-commit');
+  git(vault, 'config', 'submodule.recurse', 'true');
+  theirs('other.md', 'their other\n');
+  writeFileSync(join(vault, path), `${plain}- mine\n`);
+  await write();
+  expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('their other\n');
+  expect(existsSync(join(vault, '.git/MERGE_HEAD'))).toBe(false);
+  expect(git(remote, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'HEAD'));
+});
+
+test('shared batch whose commit fails pushes nothing, not even the user\'s edits before it', async () => {
+  profile('shared');
+  const start = git(remote, 'rev-parse', 'main');
+  const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  // A git whose batch commit, the one commit with --allow-empty, fails; the user's-edits commit before it lands.
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor a; do [ "$a" = --allow-empty ] && exit 1; done\nexec ${real} "$@"\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+  writeFileSync(join(vault, path), `${plain}- mine\n`);
+  const events: VaultEvent[] = [];
+  await expect(append(brain, home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) }))
+    .rejects.toThrow(/were written but not committed/);
+  expect(events.map((event) => event.type)).toEqual(['item.added']);
+  expect(git(remote, 'rev-parse', 'main')).toBe(start);
 });

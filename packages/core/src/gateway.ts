@@ -564,21 +564,25 @@ async function batch(
     let list = steps(true, locked);
     if (list.length === 0) return [];
     // Before the write, so an error of git writes nothing.
-    const prepared = list.some((step) => step.keep) ? undefined : prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
+    let prepared = list.some((step) => step.keep) ? undefined : prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
     const at = new Date().toISOString();
-    const synced = shared && prepared;
+    const synced = shared && prepared !== undefined;
     const unsynced: VaultEvent[] = [];
-    if (synced) {
+    if (synced && prepared) {
       const { merged, failed, conflicts } = pull(prepared);
       if (conflicts) {
         throw new ConflictError(`${note}: merging the upstream branch conflicts in ${conflicts.join(', ')}; the merge was aborted and the batch wrote nothing: merge it by hand and run again`);
       }
       if (failed !== undefined) unsynced.push({ type: 'sync.failed', step: 'pull', reason: failed, client, at });
-      // The merge may have changed the notes and folders: the fence and the steps read them again, and a note read
-      // before the batch conflicts.
+      // The merge may have changed the notes, folders, rules and ignore rules: the fence, the screen, the steps and the
+      // commit's paths read them again, and a note read before the batch conflicts.
       if (merged) {
         fence(schema, locked, targets);
+        if (breaking(rules(locked), texts(locked)).size > 0) {
+          throw new ConflictError(`${note}: the merged rules.md refuses a line of the batch, which wrote nothing: run it again`);
+        }
         list = steps(true, locked);
+        prepared = prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
       }
     }
     let done = 0;
@@ -609,7 +613,8 @@ async function batch(
         failures.push({ error: error as Error, what: 'not committed' });
       }
     }
-    if (synced) {
+    // A batch whose commit failed pushes nothing: its writes are not in the branch.
+    if (synced && prepared && failures.every(({ what }) => what !== 'not committed')) {
       const failed = push(prepared);
       if (failed !== undefined) unsynced.push({ type: 'sync.failed', step: 'push', reason: failed, client, at });
     }
