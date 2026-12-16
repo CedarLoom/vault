@@ -8,12 +8,9 @@
 //                 (a note is projects/<name>.md, projects/<name>/<name>.md, people/[<group>/]<name>.md or daily/<date>.md)
 //                 "meetings": [{ "date": "YYYY-MM-DD", "time": "HH:MM", "title": "...", "lines": ["- ..."] }],
 //                 "fixes": [{ "slug": "<slug>", "error": "<exact error text>", "lines": ["- ..."] }] }],
-//     "review": { "worklog": ["- ... (source: ...)"], "commitments": ["- ... (source: ...)"], "people": ["- ... (source: ...)"] },
-//     "weekly": ["- ... (source: ...)"], "visibility": ["- ... (source: <win>; <person>)"],
 //     "conflicts": [{ "note": "<path in the vault>", "rule": "<rule>" }] }
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
-import { constants as osConstants } from 'node:os';
+import { appendFileSync, lstatSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { type Addition, commitMoves, ConflictError, inboxFolder, moveFile, type NoteWrite, type Options, outsideVault, textsOf, writeNotes } from './gateway.ts';
 import { CONFLICT, healthStep, INGEST } from './health.ts';
@@ -21,8 +18,8 @@ import { inboxFiles, isGeneral, mdFiles, mergedAway, named, projectNotes, projec
 import { audit, skip } from './rules.ts';
 import { loadSchema } from './schema.ts';
 import { holds, rules as readRules } from './screen.ts';
-import { fenced, levels, rowsOf, sectionRows } from './sections.ts';
-import { DUE, isDate } from './values.ts';
+import { fenced, rowsOf } from './sections.ts';
+import { isDate } from './values.ts';
 import { findTranscript } from './vault.ts';
 
 // The headings of templates/core.md the plan may add lines under, by note folder, with the record kind of each; the
@@ -32,13 +29,10 @@ const HEADINGS: Record<string, Record<string, string>> = {
   people: { 'Working with': 'Working with', Log: 'log' },
   daily: { Wins: 'achievement', Commitments: 'commitment' },
 };
-// The five-minute limit of the weekly status in templates/core.md, for the whole section.
-const WEEKLY_MAX = 20;
-const ANY = /\(source: \S.*\)$/;
 // The most characters of one string of the plan: a line, a note path or a file name.
 const LINE_MAX = 4000;
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
-const REVIEW_KEYS = new Set(['worklog', 'commitments', 'people']);
+const PLAN_KEYS = new Set(['files', 'conflicts']);
 
 // The hash of a file's content with line endings, a BOM, trailing blanks and Unicode normalization evened out, so a
 // re-export or a copy saved on another system matches. Bytes that are not UTF-8, such as a .msg, hash as they are.
@@ -141,7 +135,7 @@ function oneLine(value: unknown, what: string) {
 }
 
 // A list line for a note: an open task line under Tasks and Commitments, else a line that may not turn into a task.
-// The source is the run's to add, and a due or completion date must be a real date, so the review reads it.
+// The source is the run's to add, and a due or completion date must be a real date, so Health and queries read it.
 function line(value: unknown, what: string, task = false) {
   const text = oneLine(value, what);
   if (!text.startsWith('- ')) throw new Error(`${what} must start with "- "`);
@@ -161,16 +155,6 @@ function list(value: unknown, what: string): unknown[] {
   return items;
 }
 
-// A line of a view the run writes as given: the review, the weekly status and the visibility chances. It names its own
-// source and carries no field, so Dataview and Tasks do not count its fact a second time.
-function viewLine(value: unknown, what: string) {
-  const text = oneLine(value, what);
-  // As /^- (?!\[.\]).*\(source: .+\)$/, without its backtracking: the first `(source: ` leaves the most room.
-  const at = text.indexOf('(source: ', 2);
-  if (!/^- (?!\[.\])[^\u2028\u2029]*\)$/.test(text) || at < 0 || at + '(source: '.length >= text.length - 1) throw new Error(`${what} must be "- ... (source: ...)" without a checkbox`);
-  return text;
-}
-
 const lines = (value: unknown, what: string, task?: boolean) => {
   const items = list(value, what);
   if (!items.length) throw new Error(`${what} must hold at least one line`);
@@ -179,7 +163,7 @@ const lines = (value: unknown, what: string, task?: boolean) => {
 
 type Entry = { at: string; file: string; folder: string | null; hash: string | null; duplicate?: true; writes: NoteWrite[] };
 export type Plan = {
-  files: Entry[]; review: Record<string, string[]>; weekly: string[] | null; visibility: string[]; conflicts: [string, string][];
+  files: Entry[]; conflicts: [string, string][];
 };
 
 // Checks the whole plan before anything is written, so a bad plan changes nothing. Each file entry becomes its note
@@ -188,6 +172,9 @@ export type Plan = {
 export function checkPlan(home: string, vault: string, plan: unknown): Plan {
   if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw new Error('the plan must be a JSON object');
   const given = plan as Record<string, unknown>;
+  for (const key of Object.keys(given)) {
+    if (!PLAN_KEYS.has(key)) throw new Error(`unknown plan key: ${key}; a plan holds only files and conflicts`);
+  }
   // The files the rules screen covers, so the daily run takes no file it passed over, such as a symlink or one in skipped/.
   const inbox = inboxFiles(vault);
   const seen = new Set<string>();
@@ -316,25 +303,6 @@ export function checkPlan(home: string, vault: string, plan: unknown): Plan {
   for (const f of files.filter((x) => x.duplicate && !(x.hash && (known.has(x.hash) || filing.has(x.hash))))) {
     throw new Error(`${f.at}.file is no duplicate: its content was not filed before and no entry of the plan files it: ${f.file}`);
   }
-  const review = given.review ?? {};
-  if (typeof review !== 'object' || Array.isArray(review)) throw new Error('review must be an object');
-  const reviewLines: Record<string, string[]> = {};
-  for (const [id, ls] of Object.entries(review)) {
-    if (!REVIEW_KEYS.has(id)) throw new Error(`review.${id} must be worklog, commitments or people`);
-    reviewLines[id] = list(ls, `review.${id}`).map((l, k) => viewLine(l, `review.${id}[${k}]`));
-  }
-  // A view line starts with its text, names a source and holds no Dataview field, in brackets or parentheses.
-  const view = (key: string, source: RegExp) => list(given[key], key).map((l, k) => {
-    const text = viewLine(l, `${key}[${k}]`);
-    if (/^- \s/.test(text) || !source.test(text)) throw new Error(`${key}[${k}] must be "- <text> ${source === ANY ? '(source: <note>)"' : '(source: <win note>; goals.md)", or people/[<group>/]<name>.md for goals.md'}`);
-    if (/[[(][^\]()[]*::/.test(text)) throw new Error(`${key}[${k}] may not hold a [field::]: the note it comes from holds it`);
-    return text;
-  });
-  // Absent or null: no weekly status; empty: a status that says none.
-  const weekly = given.weekly == null ? null : view('weekly', ANY);
-  if (weekly && weekly.length > WEEKLY_MAX) throw new Error(`weekly holds ${weekly.length} lines: at most ${WEEKLY_MAX}, so it reads in five minutes`);
-  // The person's source is goals.md or a people/ note.
-  const visibility = view('visibility', /\(source: \S.*; (goals\.md|people\/(?:[^/\\]+\/)?[^/\\]+\.md)\)$/);
   const conflicts = list(given.conflicts, 'conflicts').map((raw, k): [string, string] => {
     const c = (raw ?? {}) as Record<string, unknown>;
     const note = oneLine(c.note, `conflicts[${k}].note`);
@@ -349,72 +317,18 @@ export function checkPlan(home: string, vault: string, plan: unknown): Plan {
     }
     return [note, oneLine(c.rule, `conflicts[${k}].rule`)];
   });
-  return { files, review: reviewLines, weekly, visibility, conflicts };
-}
-
-const SKIP_OPEN = new Set(['ENOENT', 'EACCES', 'EPERM', 'EISDIR', 'ELOOP', 'ENXIO', 'EOPNOTSUPP', 'ENOTSUP', 'ENODEV', 'ENOTDIR']);
-
-// The open lines under `## Tasks` of the notes in projects/ and its folders due by the date, each with its note as the
-// source, and the notes left out, each with why.
-function dueTasks(vault: string, date: string) {
-  const due: [string, string][] = [];
-  const skipped: { path: string; code: string }[] = [];
-  const names = mdFiles(vault, 'projects', skipped).map((n) => n.path);
-  const errors = skipped.map(({ path, code }) => `skipped projects/${path}: ${code}`);
-  for (const name of names) {
-    const path = join(vault, 'projects', name);
-    let fd;
-    try {
-      fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
-    } catch (error) {
-      // On macOS, libuv leaves Darwin EOPNOTSUPP (102, e.g. a socket) unmapped as "Unknown system error -102".
-      const errno = (error as NodeJS.ErrnoException).errno;
-      if (SKIP_OPEN.has(code(error) ?? '') || (osConstants.errno.EOPNOTSUPP && errno === -osConstants.errno.EOPNOTSUPP)) {
-        errors.push(`skipped projects/${name}: ${code(error) ?? (error as Error).message}`);
-        continue;
-      }
-      throw error;
-    }
-    let rows;
-    try {
-      if (!fstatSync(fd).isFile()) continue;
-      rows = readFileSync(fd, 'utf8').split(/\r?\n/);
-    } finally {
-      closeSync(fd);
-    }
-    const link = `[${basename(name, '.md')}](<../projects/${name}>)`;
-    let section = null;
-    const level = levels(rows);
-    for (const [k, row] of rows.entries()) {
-      const lv = level[k];
-      if (lv === null) continue;
-      if (lv) {
-        if (lv <= 2) section = row.replace(/^#+\s+/, '').trim();
-        continue;
-      }
-      const task = section === 'Tasks' ? row.match(/^\s*[-*+] \[[ /]\] (.*)/)?.[1] : undefined;
-      if (task === undefined) continue;
-      // The due date of the line itself, not one that its source names; a block id ends the line after its source.
-      const own = task.replace(/\s+\^[0-9a-z]{7}\s*$/, '').replace(/\s*\(source: [^()]*\)\s*$/, '');
-      const when = own.match(DUE);
-      const day = when && (when[1] ?? when[2]);
-      if (!day || day > date) continue;
-      due.push([day, `- ${day < date ? 'Overdue' : 'Due'} ${day}: ${own.replace(DUE, '').trim()} (source: ${link})`]);
-    }
-  }
-  return { lines: due.sort(([a], [b]) => a.localeCompare(b)).map(([, l]) => l), errors };
+  return { files, conflicts };
 }
 
 // A possible rule conflict as the review writes it: the note's link, and the rule or the kind of secret it may hold.
 const conflictLine = ([note, rule, secret]: string[]) =>
   `- [${note}](<../${note}>): ${secret ? `${rule} may hold a secret: ${secret} (source: sb rules audit)` : `${rule} (source: rules.md)`}`;
 
-// The review as the lines of a view write: open tasks due by the date, worklog, commitments and people blocks,
-// the visibility chances, the possible rule conflicts that the audit finds or the plan names, the
-// likely secrets the audit finds, the duplicates archived unread, and the Health block. The screen reads the lines the
-// plan gave and the rule names that are not headings of rules.md; the due tasks, the audit's rows and the names of the
-// duplicates come from what the vault already holds.
-function review(home: string, vault: string, date: string, plan: Plan, healthLines: string[], tasks: string[]) {
+// The review as the lines of a view write: the possible rule conflicts that the audit finds or the plan names, the
+// likely secrets the audit finds, the duplicates archived unread, and the Health block. The screen reads the rule names
+// that are not headings of rules.md; the audit's rows and the names of the duplicates come from what the vault already
+// holds.
+function review(home: string, vault: string, plan: Plan, healthLines: string[]) {
   // A parenthesis in a name could pose as a (source: ...) that the Health step takes for a filed file, a bracket or
   // angle bracket as a link or a comment, and a control character would split the line.
   const known = filedHashes(home, vault);
@@ -425,20 +339,16 @@ function review(home: string, vault: string, date: string, plan: Plan, healthLin
   const headings = new Set(readRules(vault).map((r) => r.heading));
   const conflicts = [...new Map([...audited, ...plan.conflicts].map((row) => [row.join('\t'), conflictLine(row)])).values()];
   const blocks: [string, string[]][] = [
-    ['Tasks', tasks], ['Work log and wins', plan.review.worklog ?? []],
-    ['Commitments', plan.review.commitments ?? []], ['People', plan.review.people ?? []], ['Visibility chances', plan.visibility], ['Possible rule conflicts', conflicts], ['Duplicates', duplicateLines], ['Health', healthLines],
+    ['Possible rule conflicts', conflicts], ['Duplicates', duplicateLines], ['Health', healthLines],
   ];
   const out = blocks.flatMap(([title, ls]) => [`### ${title}`, '', ...(ls.length ? ls : ['- None']), '']);
   out.pop();
-  const screen = [
-    ...Object.values(plan.review).flat(), ...plan.visibility,
-    ...plan.conflicts.filter(([, rule]) => !headings.has(rule)).map(conflictLine),
-  ];
+  const screen = plan.conflicts.filter(([, rule]) => !headings.has(rule)).map(conflictLine);
   return { lines: out, screen: [...new Set(screen)] };
 }
 
-// `sb daily apply`: checks the plan whole, then writes its lines, each new project note's Tasks embed in Home.md and the
-// weekly status as one batch (op `plan`), moves each planned file to archive/<date>/ (a file of inbox/<folder>/ to
+// `sb daily apply`: checks the plan whole, then writes its lines and each new project note's Tasks embed in Home.md as
+// one batch (op `plan`), moves each planned file to archive/<date>/ (a file of inbox/<folder>/ to
 // archive/<date>/<folder>/), duplicates last, or a file a Skip: term marks to inbox/skipped/, records the archive moves
 // in one commit (commitMoves), runs the Health step and writes the review to daily/<date>.md. Yields each
 // line to print as its step is done, and the Error of a part left out, such as a Home.md entry, while the run goes on.
@@ -460,7 +370,7 @@ export async function* applyPlan(home: string, vault: string, templates: string,
   const exists = (note: string) => lstatSync(join(vault, note), { throwIfNoEntry: false })?.isFile() ?? false;
   // A Skip: term, written either way (rules.ts), marks a whole message: a file whose planned lines, or the first line
   // of a note it creates, hold one goes to inbox/skipped/ whole in every format, and so does a duplicate of it. The
-  // batch's drop leaves out a likely secret, and a term in a weekly, review or conflict line, in a note path or a
+  // batch's drop leaves out a likely secret, and a term in a conflict line, in a note path or a
   // Home.md entry. The plan goes on without them, and without a conflict on a note only they write.
   const marked = new Map<Entry, string>();
   const ruleSet = readRules(vault);
@@ -475,43 +385,19 @@ export async function* applyPlan(home: string, vault: string, templates: string,
   }
   const files = checked.files.filter((f) => !marked.has(f));
   const kept = (note: string) => exists(note) || files.some((f) => f.writes.some((w) => w.note === note));
-  // A weekly, visibility or review line whose source is a note only skipped files would create came from them too.
-  const lost = new Map<string, string>();
-  for (const [f, rule] of marked) for (const w of f.writes) if (!kept(w.note)) lost.set(w.note, rule);
-  // In any case, as Obsidian resolves a link.
-  const ruleOf = (line: string) => [...lost].find(([note]) => {
-    const [text, path] = [line.toLowerCase(), note.toLowerCase()];
-    const stem = path.slice(0, -'.md'.length);
-    return text.includes(path) || [stem, stem.replace(/^projects\//, ''), basename(stem)].some((t) => ['|', ']]', '#'].some((end) => text.includes(`[[${t}${end}`)));
-  })?.[1];
-  const left: string[] = [];
-  const keep = (lines: string[]) => lines.filter((line) => {
-    const rule = ruleOf(line);
-    if (rule !== undefined) left.push(rule);
-    return rule === undefined;
-  });
-  const weeklyLines = checked.weekly && keep(checked.weekly);
-  const plan = {
-    ...checked, files, conflicts: checked.conflicts.filter(([note]) => kept(note)), visibility: keep(checked.visibility),
-    review: Object.fromEntries(Object.entries(checked.review).map(([id, lines]) => [id, keep(lines)])),
-    // A status left with no line is not written, rather than one that says none.
-    weekly: weeklyLines && (weeklyLines.length > 0 || checked.weekly?.length === 0) ? weeklyLines : null,
+  const plan: Plan = {
+    files, conflicts: checked.conflicts.filter(([note]) => kept(note)),
   };
-  for (const rule of left) yield new Error(`a line for ${name} was left out by the rule ${JSON.stringify(rule)}`);
   const writes = plan.files.flatMap((f) => f.writes);
   // A project note the plan creates gets its Tasks embed in Home.md.
   const created = [...new Set(writes.filter((w) => w.note.startsWith('projects/') && !lstatSync(join(vault, w.note), { throwIfNoEntry: false })).map((w) => w.note))];
   const home_ = created.map((note): NoteWrite => ({ note: 'Home.md', kind: 'home', project: note.slice('projects/'.length, -'.md'.length) }));
-  const weekly: NoteWrite[] = plan.weekly ? [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Weekly status', lines: plan.weekly }] : [];
   // A line the screen finds is left out and reported, and the run goes on.
-  const { changed, skipped } = await writeNotes(schema, home, vault, 'plan', [...writes, ...home_, ...weekly], { ...options, drop: true });
+  const { changed, skipped } = await writeNotes(schema, home, vault, 'plan', [...writes, ...home_], { ...options, drop: true });
   for (const f of plan.files) for (const note of new Set(f.writes.map((w) => w.note))) if (changed.includes(note)) yield `added ${f.file} to ${note}`;
   const homeText = changed.includes('Home.md') ? readFileSync(join(vault, 'Home.md'), 'utf8') : '';
   for (const note of created) if (homeText.includes(`![[${note.slice(0, -'.md'.length)}#Tasks]]`)) yield `Tasks embed of ${note} in Home.md`;
   for (const message of skipped) yield new Error(message);
-  // Only when a line of it is there: the screen may have left out each one.
-  const dayText = plan.weekly && lstatSync(join(vault, name), { throwIfNoEntry: false }) ? readFileSync(join(vault, name), 'utf8') : '';
-  if (sectionRows(dayText, ['## Weekly status'])?.some((row) => row.startsWith('- '))) yield `weekly status in ${name}`;
   const archived: string[] = [];
   // When a move stops the run, the files moved before it still get their commit; the move's error is thrown after it.
   let stopped: { error: unknown } | undefined;
@@ -562,24 +448,9 @@ export async function* applyPlan(home: string, vault: string, templates: string,
   const health = await healthStep(schema, home, vault, templates, date, archived, options);
   for (const done of health.done) yield `health: ${done.slice(2)}`;
   if (health.uncommitted) yield health.uncommitted;
-  const tasks = dueTasks(vault, date);
-  for (const message of tasks.errors) yield new Error(message);
-  const body = review(home, vault, date, plan, health.lines, tasks.lines);
+  const body = review(home, vault, plan, health.lines);
   const written = await writeNotes(schema, home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Review', lines: body.lines, screen: body.screen }], { ...options, drop: true });
   for (const message of written.skipped) yield new Error(message);
   yield `review in ${name}`;
   yield `files left in inbox/: ${inboxFiles(vault).filter((f) => INGEST.test(f)).length}`;
-}
-
-// `sb daily weekly`: writes only the weekly status of a plan that holds only "weekly", without the lines the screen
-// finds; returns what it wrote and an Error for each line it left out.
-export async function applyWeekly(home: string, vault: string, raw: unknown, date: string, options: Options) {
-  if (!raw || typeof raw !== 'object' || Object.keys(raw).join() !== 'weekly' || !Array.isArray((raw as { weekly: unknown }).weekly)) {
-    throw new Error('a weekly plan holds only the key "weekly", a list of lines');
-  }
-  const schema = loadSchema(vault);
-  const plan = checkPlan(home, vault, raw);
-  const name = `daily/${date}.md`;
-  const { changed, skipped } = await writeNotes(schema, home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Weekly status', lines: plan.weekly ?? [] }], { ...options, drop: true });
-  return [...(changed.length > 0 ? [`weekly status in ${name}`] : []), ...skipped.map((message) => new Error(message))];
 }

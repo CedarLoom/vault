@@ -47,23 +47,24 @@ function tree() {
 test('view heading refused: a view writes only its fixed headings of a daily or people note, and lines of its form', async () => {
   writeFileSync(at('projects/billing.md'), '# billing\n');
   writeFileSync(at('daily/2026-12-14.md'), '# 2026-12-14\n');
+  writeFileSync(at('people/Sam.md'), '# Sam\n');
   const before = tree();
   const refused: [Parameters<typeof writeNotes>[3][number], RegExp][] = [
-    [{ note: 'projects/billing.md', kind: 'view', view: 'Review', lines: ['### Tasks'] }, /goes into a daily note/],
+    [{ note: 'projects/billing.md', kind: 'view', view: 'Review', lines: ['### Health'] }, /goes into a daily note/],
     [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Working with', lines: ['- Sam (source: chat)'] }, /goes into a people note/],
     [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Tasks' as 'Review', lines: ['- x'] }, /no view under the heading Tasks/],
     [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Review', lines: ['## Other'] }, /not of its form/],
     [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Health', lines: ['```'] }, /not of its form/],
-    [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- [ ] A task (source: chat)'] }, /not of its form/],
-    [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped'] }, /not of its form/],
+    [{ note: 'people/Sam.md', kind: 'view', view: 'Working with', lines: ['- [ ] A task (source: chat)'] }, /not of its form/],
+    [{ note: 'people/Sam.md', kind: 'view', view: 'Working with', lines: ['- Prefers mail'] }, /not of its form/],
   ];
   for (const [write, message] of refused) await expect(writeNotes(brain, home, vault, 'view', [write], options), write.view).rejects.toThrow(message);
   expect(tree()).toEqual(before);
   expect(readdirSync(home)).toEqual([]);
 
-  await writeNotes(brain, home, vault, 'view', [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: [[billing]])'] }], options);
-  await writeNotes(brain, home, vault, 'view', [{ note: 'daily/2026-12-14.md', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: [[billing]])'] }], options);
-  expect(readFileSync(at('daily/2026-12-14.md'), 'utf8')).toBe('# 2026-12-14\n\n## Weekly status\n\n- Shipped (source: [[billing]])\n');
+  await writeNotes(brain, home, vault, 'view', [{ note: 'people/Sam.md', kind: 'view', view: 'Working with', lines: ['- Prefers mail (source: [[billing]])'] }], options);
+  await writeNotes(brain, home, vault, 'view', [{ note: 'people/Sam.md', kind: 'view', view: 'Working with', lines: ['- Prefers mail (source: [[billing]])'] }], options);
+  expect(readFileSync(at('people/Sam.md'), 'utf8')).toBe('# Sam\n\n## Working with\n\n- Prefers mail (source: [[billing]])\n');
 });
 
 test('move outside archive refused: a move takes an inbox file to archive/<date>/ only, never over a file', async () => {
@@ -157,7 +158,6 @@ test('screen drops the line: a line or meeting that breaks a rule stays out, the
     ] },
     { note: 'daily/2026-12-14.md', fresh: '# 2026-12-14\n', kind: 'meeting', heading: '### 09:30 acmecorp sync', lines: ['- Kept out (source: mail)'] },
     { note: 'daily/2026-12-14.md', fresh: '# 2026-12-14\n', kind: 'meeting', heading: '### 10:00 Sync', lines: ['- Fine (source: mail)', '- Ask acmecorp (source: mail)'] },
-    { note: 'daily/2026-12-14.md', fresh: '# 2026-12-14\n', kind: 'view', view: 'Weekly status', lines: ['- Shipped (source: [[billing]])', '- Shipped acmecorp (source: [[billing]])'] },
     { note: 'people/Sam.md', kind: 'view', view: 'Working with', lines: ['- Sam (source: chat)', '- Sam at acmecorp (source: chat)'] },
   ];
   // A dry run drops the same lines and records nothing.
@@ -169,14 +169,12 @@ test('screen drops the line: a line or meeting that breaks a rule stays out, the
   const r = await writeNotes(brain, home, vault, 'plan', writes, { ...options, drop: true, onEvent: (event) => events.push(event) });
   const ids = r.added.map(({ id }) => id);
   expect(readFileSync(at('projects/billing.md'), 'utf8')).toBe(`# billing\n\n## Tasks\n\n- [ ] Send it (source: mail) ^${ids[0]}\n`);
-  expect(readFileSync(at('daily/2026-12-14.md'), 'utf8')).toBe(`# 2026-12-14\n\n## Meetings\n\n### 10:00 Sync ^${ids[1]}\n\n- Fine (source: mail)\n\n` +
-    '## Weekly status\n\n- Shipped (source: [[billing]])\n');
+  expect(readFileSync(at('daily/2026-12-14.md'), 'utf8')).toBe(`# 2026-12-14\n\n## Meetings\n\n### 10:00 Sync ^${ids[1]}\n\n- Fine (source: mail)\n`);
   expect(readFileSync(at('people/Sam.md'), 'utf8')).toContain('## Working with\n\n- Sam (source: chat)\n');
   expect(readFileSync(at('people/Sam.md'), 'utf8')).not.toContain('acmecorp');
   expect(r.skipped).toEqual([
     'a line for projects/billing.md was left out by the rule "Clients"',
     'a line for projects/billing.md was left out by the rule "secret: GitHub token"',
-    'a line for daily/2026-12-14.md was left out by the rule "Clients"',
     'a line for daily/2026-12-14.md was left out by the rule "Clients"',
     'a line for daily/2026-12-14.md was left out by the rule "Clients"',
     'a line for people/Sam.md was left out by the rule "Clients"',
@@ -186,7 +184,7 @@ test('screen drops the line: a line or meeting that breaks a rule stays out, the
   expect(events.filter((event) => (event as { type: string }).type === 'rule.blocked').map((event) => (event as { rule: string }).rule))
     .toEqual(['Clients', 'secret: GitHub token']);
   const said = JSON.stringify([r.skipped, events]);
-  for (const text of ['Call acmecorp', token, 'acmecorp sync', 'Ask acmecorp', 'Shipped acmecorp', 'Sam at acmecorp']) expect(said).not.toContain(text);
+  for (const text of ['Call acmecorp', token, 'acmecorp sync', 'Ask acmecorp', 'Sam at acmecorp']) expect(said).not.toContain(text);
 });
 
 test('screen drops every line: a batch whose every line breaks a rule writes nothing and makes no commit', async () => {

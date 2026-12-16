@@ -118,17 +118,6 @@
       ]
     }
   ],
-  "review": {
-    "worklog": [
-      "- Billing draft done (source: [billing](<../projects/billing.md>))"
-    ]
-  },
-  "weekly": [
-    "- Billing draft sent (source: [billing](<../projects/billing.md>))"
-  ],
-  "visibility": [
-    "- Show the billing draft to the team (source: [billing](<../projects/billing.md>); goals.md)"
-  ],
   "conflicts": [
     {
       "note": "projects/web-shop.md",

@@ -26,11 +26,6 @@
       "line": "^(|### [^\\s#].*|- .*|<!-- health \\{.*\\} -->)$",
       "place": { "at": "end" }
     },
-    "Weekly status": {
-      "notes": { "path": "^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$", "date": true, "label": "a daily note, daily/<YYYY-MM-DD>.md" },
-      "line": "^- (?!\\[.\\]).*\\(source: .+\\)$",
-      "place": { "under": ["## Weekly status"], "empty": "- None", "max": { "lines": 20, "why": "so it reads in five minutes" } }
-    },
     "Health": {
       "notes": { "path": "^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$", "date": true, "label": "a daily note, daily/<YYYY-MM-DD>.md" },
       "line": "^(- .*|<!-- health \\{.*\\} -->)$",

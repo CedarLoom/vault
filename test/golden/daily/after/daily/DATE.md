@@ -1,31 +1,6 @@
 # DATE
 
-## Weekly status
-
-- Billing draft sent (source: [billing](<../projects/billing.md>))
-
 ## Review
-
-### Tasks
-
-- Overdue 2020-01-01: Someday (source: [billing](<../projects/billing.md>))
-- Overdue 2020-01-02: Send the billing draft to Riya (source: [billing](<../projects/billing.md>))
-
-### Work log and wins
-
-- Billing draft done (source: [billing](<../projects/billing.md>))
-
-### Commitments
-
-- None
-
-### People
-
-- None
-
-### Visibility chances
-
-- Show the billing draft to the team (source: [billing](<../projects/billing.md>); goals.md)
 
 ### Possible rule conflicts
 
