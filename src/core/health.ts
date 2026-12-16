@@ -70,6 +70,12 @@ function fits(type: string, v: unknown) {
   return typeof v === 'string' && isDate(DATETIME.exec(v)?.[1]);
 }
 
+// Any `{{...}}`, such as `{{title}}`, `{{date}}` or `{{date:YYYY-MM-DD}}`, is a template variable the Templates core
+// plugin (https://obsidian.md/help/plugins/templates) or another plugin, such as Daily notes, fills in: a target holding
+// one that no file resolves is no broken link yet. A `#` or `|` inside a variable, as in `{{date:YYYY#MM}}`, cuts the
+// target before its `}}`, so a `{{` still open at the target's end counts too.
+const PLACEHOLDER = /\{\{[^{}]*(?:\}\}|$)/;
+
 // The link targets of a note's rows outside fenced and inline code, as Obsidian reads `[[target]]`, `[[target|shown]]`,
 // `[[target#heading]]`, `[[target#^block]]` and `![[file]]` (https://obsidian.md/help/links): each without its heading,
 // block or display part, and without the backslash that escapes `|` in a table cell. A link to a heading of the same
@@ -394,8 +400,9 @@ export function check(vault: string, schema: Schema, { date = localDate(), filed
     for (const target of linkTargets(n)) {
       const found = resolve(n.path, target);
       // A vault that keeps no personal data gets a contact detail in a target masked, as its Health lines do.
-      if (found === undefined) find('link-broken', n.path, noPersonal ? masked(target) : target);
-      else if (found !== n.path && !merged(n)) inbound.add(found);
+      if (found === undefined) {
+        if (!PLACEHOLDER.test(target)) find('link-broken', n.path, noPersonal ? masked(target) : target);
+      } else if (found !== n.path && !merged(n)) inbound.add(found);
     }
   }
   for (const n of notes) {
