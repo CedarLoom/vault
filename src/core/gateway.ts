@@ -21,6 +21,7 @@ import { profileOf } from './config.ts';
 import { commit, first, GIT_TIMEOUT_MS, prepare, pull, push, review } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
+import { records } from './records.ts';
 import { checkSchema, keepsNoPersonalData, meetingOf, parseSchema, type Schema } from './schema.ts';
 import { breaking, masked, rules } from './screen.ts';
 import { addLines, fenced, rowsOf, sectionRows, unheld } from './sections.ts';
@@ -37,10 +38,10 @@ export type Options = {
   client: string; wait?: number; gitTimeout?: number; dryRun?: boolean;
 };
 // The kinds of batch: lines added under their headings, a decision line superseded by a new one, a view written, an
-// inbox file moved, a person forgotten, or a batch of several notes: a daily plan or the notes of a starter.
+// inbox file moved, a person forgotten, or a batch of notes: a daily plan, the notes of a starter or one new note.
 type Op = 'append' | 'supersede' | 'view' | 'move' | 'forget' | Multi;
-type Multi = 'plan' | 'starter';
-const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'starter';
+type Multi = 'plan' | 'starter' | 'note';
+const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'starter' || op === 'note';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
 type Stat = { dev: bigint; ino: bigint; mode: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 // A note as read: `path` is relative to `vault`, with `/` between its parts.
@@ -78,12 +79,12 @@ const same = (a: Stat, b: Stat) =>
   a.ctimeNs === b.ctimeNs;
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
-// The parts of a note path: a relative `.md` path without a hidden, empty, `.` or `..` part, in a vault given by its
-// absolute path.
+// The parts of a note path: a relative `.md` path without a hidden, empty, `.` or `..` part or a control character,
+// which would split a commit subject, in a vault given by its absolute path.
 function noteParts(vault: string, path: string) {
   if (!isAbsolute(vault)) throw new Error(`the vault must be an absolute path: ${vault}`);
   const parts = path.split('/');
-  if (!path.endsWith('.md') || /[\\\0]/.test(path) || parts.some((part) => part === '' || part.startsWith('.'))) {
+  if (!path.endsWith('.md') || /[\\\0-\x1f\x7f]/.test(path) || parts.some((part) => part === '' || part.startsWith('.'))) {
     throw new Error(`not a note path inside the vault: ${path}`);
   }
   return parts;
@@ -323,6 +324,21 @@ function newId(prefix: string, ids: Set<string>) {
   } while (ids.has(id));
   ids.add(id);
   return id;
+}
+
+// The text of a new note with a new block id at the end of each of its records (records.ts), as an added line gets one.
+function withIds(schema: Schema, path: string, text: string) {
+  const rows = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const ids = noteIds(text);
+  const given: string[] = [];
+  for (const item of records(schema, parse(text), path)) {
+    const row = rows[item.line - 1] ?? '';
+    const end = /\r?\n$/.exec(row)?.[0] ?? '';
+    const id = newId(kindSpec(schema, item.kind).prefix, ids);
+    rows[item.line - 1] = `${row.slice(0, row.length - end.length).replace(/[ \t]+$/, '')} ^${id}${end}`;
+    given.push(id);
+  }
+  return { text: rows.join(''), ids: given };
 }
 
 // The note's text with the additions under their headings, and each added line with its id and line number.
@@ -857,7 +873,11 @@ function checkWrite(schema: Schema, write: NoteWrite) {
 
 // Writes the notes of `writes` in one batch of op `op`: one lock and one commit (batch). The writes of one note apply
 // in their order to the note as read under the lock; a note that ends as it was gets no write. A view batch writes one
-// note. The screen reads each write's new lines. With `drop`, the daily run's batches leave out a line the screen finds
+// note. A note batch creates one new note: it refuses a path whose name its folder holds in any case or Unicode
+// normalization, or a folder on its way that is missing but has such a twin, so a vault synced to a file system that
+// ignores case gets no twin, and a path through a symbolic link, under the lock (in a dry run, without it). It gives
+// each record of the note a new block id. Known limit: another program that swaps a folder for a link between that
+// check and the write is followed, as for the new notes of a plan or starter. The screen reads each write's new lines. With `drop`, the daily run's batches leave out a line the screen finds
 // instead of refusing (drop below). Returns the added lines with their notes, the notes it changed, and why a line or a
 // new note stayed out. The rest is the batch's.
 export async function writeNotes(
@@ -877,6 +897,7 @@ export async function writeNotes(
     }
   }
   if (!isMulti(op) && (notes.length > 1 || writes.some((write) => write.kind !== op))) throw new Error(`a ${op} batch makes ${op} writes to one note`);
+  if (op === 'note' && (writes.length !== 1 || writes[0]?.kind !== 'create')) throw new Error('a note batch makes one create write');
   for (const note of notes) noteParts(vault, note);
   const dropped: string[] = [];
   const changed: string[] = [];
@@ -886,8 +907,10 @@ export async function writeNotes(
     const file = join(folder, ...missing, name);
     return { file, exists: missing.length === 0 && lstatSync(file, { throwIfNoEntry: false }) !== undefined };
   };
-  // A new note of a plan by its path below its top folder, without .md, such as clientx/clientx.
-  const named = (note: string) => (op === 'plan' ? note.slice(note.indexOf('/') + 1).replace(/\.md$/, '') : undefined);
+  // A new note of a plan by its path below its top folder, without .md, such as clientx/clientx; of a note batch by its
+  // path, which its commit subject names.
+  const named = (note: string) => (op === 'plan' ? note.slice(note.indexOf('/') + 1).replace(/\.md$/, '') :
+    op === 'note' ? note.replace(/\.md$/, '') : undefined);
   const texts = (root: string) => {
     notes = [...new Set(writes.map((write) => write.note))];
     const screened: string[] = [];
@@ -912,6 +935,17 @@ export async function writeNotes(
     changed.length = 0;
     for (const note of notes) {
       const mine = writes.filter((entry) => entry.note === note);
+      if (op === 'note') {
+        throughLink(root, note);
+        const { folder, missing, name } = locateNew(root, note);
+        const fold = (each: string) => each.normalize('NFC').toLowerCase();
+        // The first part that is missing, a folder or the note itself, must have no twin in its folder on disk.
+        const next = missing[0] ?? name;
+        if (readdirSync(folder).some((each) => fold(each) === fold(next))) {
+          throw new ConflictError(missing.length === 0 ? `${note} exists, in this or another case: a new note never replaces one` :
+            `${note}: its folder ${next} exists in another case: write the note into the folder as it is named`);
+        }
+      }
       const { file, exists } = place(root, note);
       const now = exists ? load(locate(root, note), note) : undefined;
       if (now && write) {
@@ -926,6 +960,11 @@ export async function writeNotes(
       let text = now?.text ?? (first.kind === 'create' ? first.text : mine.find((entry) => entry.fresh !== undefined)?.fresh);
       if (text === undefined) throw new Error(`${note} is missing`);
       const ids: string[] = [];
+      if (op === 'note') {
+        const given = withIds(schema, note, text);
+        text = given.text;
+        ids.push(...given.ids);
+      }
       for (const entry of mine) {
         if (entry.kind === 'create') {
           if (now && !now.text.startsWith(entry.text)) throw new ConflictError(`${note} exists with other text`);
@@ -959,7 +998,8 @@ export async function writeNotes(
       }
       if (text === now?.text) continue;
       changed.push(note);
-      const rows = rowsOf(text);
+      // Without a CR, so a note with CRLF line endings finds its lines too.
+      const rows = rowsOf(text).map((row) => row.replace(/\r$/, ''));
       const added = ids.map((id): Added => {
         const at = rows.findIndex((row) => row.endsWith(` ^${id}`));
         return { id, line: at + 1, text: rows[at] ?? '' };
@@ -1040,6 +1080,18 @@ export async function writeNotes(
   await batch(schema, home, vault, label, [...notes], op, texts, options, () => writes.forEach((write) => checkWrite(schema, write)), steps,
     options.drop ? drop : undefined);
   return { added: [...out], changed: [...changed], skipped: [...dropped] };
+}
+
+// Throws when a part of the note's path below the vault's real path `root` is a symbolic link, such as a folder linked
+// to another folder of the vault. lstat takes a part by its name in any case where the file system ignores case.
+function throughLink(root: string, note: string) {
+  let path = root;
+  for (const part of noteParts(root, note)) {
+    path = join(path, part);
+    const found = lstatSync(path, { throwIfNoEntry: false });
+    if (found === undefined) return;
+    if (found.isSymbolicLink()) throw new Error(`${note}: ${relative(root, path).split(sep).join('/')} is a symbolic link`);
+  }
 }
 
 // A name in one folder: no separator, not . or ..
