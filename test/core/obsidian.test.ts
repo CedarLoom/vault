@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { closeSync, cpSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,12 +36,12 @@ function setup() {
   return { home, vault, plugin, vaultAt };
 }
 
-// Path, modification time and content of every file under the folder, dot files included.
+// Path, modification time and content of every file under the folder, dot files included; a link is left out.
 function snapshot(dir: string, out: Record<string, [number, string]> = {}) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) snapshot(p, out);
-    else {
+    else if (e.isFile()) {
       const fd = openSync(p);
       try { out[p] = [fstatSync(fd).mtimeMs, readFileSync(fd, 'utf8')]; } finally { closeSync(fd); }
     }
@@ -111,34 +111,60 @@ test('obsidian prepare copies every file of obsidian/, subfolders and .obsidian/
   assert.deepEqual(snapshot(vault), before);
 });
 
-test('obsidian prepare never overwrites a file, and refuses a symbolic link in obsidian/ or on the way in the vault', async () => {
+test('obsidian prepare never overwrites a file, and refuses a link, a raw folder or an unreadable file before any copy', async () => {
   const { vaultAt, vault, plugin, home } = setup();
   vaultAt('~/brain');
-  mkdirSync(join(plugin, 'obsidian', '.obsidian'));
-  writeFileSync(join(plugin, 'obsidian', '.obsidian', 'app.json'), '{"attachmentFolderPath":"attachments"}\n');
+  const source = (rel: string, text: string) => {
+    mkdirSync(join(plugin, 'obsidian', rel, '..'), { recursive: true });
+    writeFileSync(join(plugin, 'obsidian', rel), text);
+  };
+  source('.obsidian/app.json', '{"attachmentFolderPath":"attachments"}\n');
+  source('.DS_Store', 'finder');
   mkdirSync(join(vault, '.obsidian'), { recursive: true });
   writeFileSync(join(vault, '.obsidian', 'app.json'), '{"vimMode":true}');
+  // A link at a file's own path is kept, never written through.
+  writeFileSync(join(home, 'mine.md'), '# Mine\n');
+  symlinkSync(join(home, 'mine.md'), join(vault, 'Home.md'));
   const kept = await step(() => prepareVault(vault, plugin));
-  assert.match(kept.stdout, /^kept \.obsidian\/app\.json\n/, kept.stderr);
+  assert.equal(kept.stdout, 'kept .obsidian/app.json\nkept Home.md\ncreated People.base\ncreated Projects.base\n', kept.stderr);
   assert.equal(readFileSync(join(vault, '.obsidian', 'app.json'), 'utf8'), '{"vimMode":true}');
+  assert.equal(readFileSync(join(home, 'mine.md'), 'utf8'), '# Mine\n');
+  assert.equal(readdirSync(vault).includes('.DS_Store'), false);
 
-  // A link in the source: refused before any copy.
+  // Each refusal copies nothing into a fresh vault.
   const fresh = join(home, 'fresh');
   vaultAt('~/fresh');
   const before = snapshot(fresh);
-  symlinkSync(join(home, 'secret.txt'), join(plugin, 'obsidian', 'Linked.base'));
+  const refused = async (message: string) => {
+    const prior = snapshot(fresh);
+    const result = await step(() => prepareVault(fresh, plugin));
+    assert.deepEqual([result.status, result.stderr], [1, `${message}\n`]);
+    assert.deepEqual(snapshot(fresh), prior);
+  };
   writeFileSync(join(home, 'secret.txt'), 'secret\n');
-  const linked = await step(() => prepareVault(fresh, plugin));
-  assert.deepEqual([linked.status, linked.stderr], [1, `obsidian/Linked.base is a symbolic link or no regular file: ${join(plugin, 'obsidian')} may hold only files and folders\n`]);
-  assert.deepEqual(snapshot(fresh), before);
+  symlinkSync(join(home, 'secret.txt'), join(plugin, 'obsidian', 'Linked.base'));
+  await refused('obsidian/Linked.base is a symbolic link: obsidian/ may hold only files and folders');
   rmSync(join(plugin, 'obsidian', 'Linked.base'));
-
-  // A link on the way in the vault: refused before any copy, so nothing lands outside it.
+  source('inbox/x.md', '# X\n');
+  await refused('obsidian/inbox/x.md would land in inbox/, a raw or refused folder: nothing was copied');
+  rmSync(join(plugin, 'obsidian', 'inbox'), { recursive: true });
+  if (process.getuid?.() !== 0) {
+    source('Locked.base', 'views:\n');
+    chmodSync(join(plugin, 'obsidian', 'Locked.base'), 0o000);
+    const locked = await step(() => prepareVault(fresh, plugin));
+    assert.match(locked.stderr, /EACCES/);
+    assert.deepEqual(snapshot(fresh), before);
+    rmSync(join(plugin, 'obsidian', 'Locked.base'));
+  }
   const outside = join(home, 'outside');
   mkdirSync(outside);
   symlinkSync(outside, join(fresh, '.obsidian'));
-  const through = await step(() => prepareVault(fresh, plugin));
-  assert.deepEqual([through.status, through.stderr], [1, '.obsidian in the vault is a symbolic link: nothing was copied\n']);
+  await refused('.obsidian in the vault is a symbolic link: nothing was copied');
   assert.deepEqual(readdirSync(outside), []);
-  assert.equal(readdirSync(fresh).some((name) => name.endsWith('.base') || name === 'Home.md'), false);
+  rmSync(join(fresh, '.obsidian'));
+  writeFileSync(join(fresh, '.obsidian'), '');
+  await refused('.obsidian in the vault is no folder: nothing was copied');
+  rmSync(join(fresh, '.obsidian'));
+  mkdirSync(join(fresh, 'Home.md'));
+  await refused('Home.md in the vault is a folder: nothing was copied');
 });
