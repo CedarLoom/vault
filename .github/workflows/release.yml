@@ -51,14 +51,15 @@ jobs:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
 
   # The release's cvault command to npm by trusted publishing: npm trades the job's OIDC token for a short-lived publish
-  # token and signs the provenance; no npm token is stored. npmjs.com must name this repository and release.yml as the
-  # package's trusted publisher. The build step bundles schema, core and index into dist/cvault.js before npm publish
-  # reads package.json. After a failed publish, rerun failed jobs only: a rerun of all jobs finds the release made, and
-  # the job npm then skips.
+  # token and signs the provenance; no npm token is stored. npmjs.com must name this repository, release.yml and the
+  # `release` environment as the package's trusted publisher. The build step bundles schema, core and index into
+  # dist/cvault.js before npm publish reads package.json. After a failed publish, rerun failed jobs only: a rerun of all
+  # jobs finds the release made, and the job npm then skips.
   npm:
     needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
+    if: needs.release-please.outputs.release_created == 'true' && github.repository == 'CedarLoom/vault' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 10
     concurrency:
       group: ${{ github.workflow }}-npm-${{ github.sha }}

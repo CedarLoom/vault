@@ -1,5 +1,5 @@
-// `cvault forget`: forgets a person of a note in the forgettable folder of the vault's schema.json, people/ in
-// second-brain's, by `## People notes` of templates/core.md and the owner's rules of CedarLoom/second-brain#178 and #327. The plan reads the vault and lists where the person is mentioned: each row of
+// `cvault forget`: forgets a person of a note in the forgettable folder of the vault's schema.json, such as people/.
+// The plan reads the vault and lists where the person is mentioned: each row of
 // another note that names the person by the note name, an alias or a link, and, marked unsure, each row that names
 // them only by the first name or by a name another person note shares; and the files whose path, or for inbox/ and
 // archive/ whose text, names them. The forget deletes only the person note, under the vault lock and only while it is
