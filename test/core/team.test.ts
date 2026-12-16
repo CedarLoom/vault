@@ -75,7 +75,7 @@ test('team batch commits on its branch: the first batch pushes a new review bran
   writeFileSync(join(other, 'other.md'), 'their other\n');
   git(other, 'commit', '-q', '-am', 'their other');
   git(other, 'push', '-q');
-  const second = await write();
+  await write();
   expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('their other\n');
   expect(git(remote, 'rev-parse', 'riya-notes')).toBe(git(vault, 'rev-parse', 'HEAD'));
   expect(git(remote, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'main'));
