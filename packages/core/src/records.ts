@@ -119,7 +119,9 @@ function listItem(kind: string, form: LineForm, listFields: readonly string[], h
   // No prototype: a field named `__proto__` is a key like any other.
   const fields: Record<string, string | string[]> = Object.create(null);
   for (const [key, values] of Object.entries(parts.fields)) {
-    fields[key] = listFields.includes(key) || values.length > 1 ? values : values[0];
+    const first = values[0];
+    if (listFields.includes(key) || values.length > 1) fields[key] = values;
+    else if (first !== undefined) fields[key] = first;
   }
   const text = parts.text.trim();
   const record: Shape = { kind, ...(parts.id !== undefined && { id: parts.id }), ...(parts.source !== undefined && { source: parts.source }) };

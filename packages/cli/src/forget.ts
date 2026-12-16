@@ -22,12 +22,12 @@ async function forget(args: string[]): Promise<number> {
   } catch {
     parsed = undefined;
   }
-  if (!parsed || parsed.positionals.length !== 1) {
+  const person = parsed?.positionals.length === 1 ? parsed.positionals[0] : undefined;
+  if (!parsed || person === undefined) {
     console.error(usage);
     return 2;
   }
   const { yes = false } = parsed.values;
-  const person = parsed.positionals[0];
   let result;
   let home: string | undefined;
   let vault: string | undefined;

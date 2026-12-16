@@ -35,8 +35,10 @@ function matchers(root: string, person: string) {
   const own = notes.find((entry) => entry.path === person);
   if (!own) throw new ShapeError(`${person} is no person note of people/`);
   const others = new Set(notes.filter((entry) => entry.path !== person).flatMap((entry) => entry.names));
-  const parts = key(person.slice(0, -'.md'.length).split('/').at(-1)!).split(' ');
-  const first = parts.length > 1 && !own.names.includes(parts[0]) ? [parts[0]] : [];
+  const stem = person.slice(0, -'.md'.length).split('/').at(-1) ?? '';
+  const parts = key(stem).split(' ');
+  const firstName = parts[0];
+  const first = parts.length > 1 && firstName !== undefined && !own.names.includes(firstName) ? [firstName] : [];
   const test = (names: string[]) => {
     if (names.length === 0) return () => false;
     const regex = words(names, 'iu');

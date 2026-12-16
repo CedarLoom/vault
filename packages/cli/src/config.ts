@@ -32,7 +32,10 @@ export function readConfig(): Config | null {
     throw new Error(`${file}: ${(error as Error).message}`);
   }
   const config = Config.safeParse(data);
-  if (!config.success) throw new Error(`${file}: ${issueText('', config.error.issues[0])}`);
+  if (!config.success) {
+    const first = config.error.issues[0];
+    throw new Error(`${file}: ${first ? issueText('', first) : config.error.message}`);
+  }
   return config.data;
 }
 
@@ -82,7 +85,10 @@ export function updateConfig(change: (data: Record<string, unknown>) => void) {
   // Checked as read and as changed: another run may have changed the config since the caller read it.
   const check = () => {
     const checked = Config.safeParse(data);
-    if (!checked.success) throw new Error(`${file}: ${issueText('', checked.error.issues[0])}`);
+    if (!checked.success) {
+      const first = checked.error.issues[0];
+      throw new Error(`${file}: ${first ? issueText('', first) : checked.error.message}`);
+    }
   };
   check();
   change(data);

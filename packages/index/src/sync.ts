@@ -35,7 +35,7 @@ const realDate = (date: string) => !Number.isNaN(Date.parse(`${date}T00:00:00Z`)
   new Date(`${date}T00:00:00Z`).toISOString().startsWith(date);
 function calendarDate(value: string | undefined) {
   const parts = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value ?? '');
-  if (!parts) return null;
+  if (!parts || parts[1] === undefined || parts[2] === undefined || parts[3] === undefined) return null;
   const [, year, month, day] = parts;
   const date = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
   return realDate(date) ? date : null;
@@ -105,7 +105,7 @@ export function findIndexedItem(vault: string, id: string) {
     for (const entry of identified(note, items, (block) => taken.has(block))) {
       if (entry.id === id) {
         const { line, record } = entry.item;
-        found = { note, line, text: snapshot.text.split(/\r?\n/)[line - 1], record };
+        found = { note, line, text: snapshot.text.split(/\r?\n/)[line - 1] ?? '', record };
         break;
       }
       taken.add(entry.id);
@@ -170,11 +170,13 @@ export function resolver(db: DatabaseSync) {
   for (const { alias, path } of db.prepare('SELECT alias, path FROM aliases').all() as { alias: string; path: string }[]) {
     aliases.set(path, [...aliases.get(path) ?? [], alias]);
   }
-  const maps = [new Map<string, string>(), new Map<string, string>(), new Map<string, string>()];
+  const maps: [Map<string, string>, Map<string, string>, Map<string, string>] = [
+    new Map<string, string>(), new Map<string, string>(), new Map<string, string>(),
+  ];
   for (const { path, name } of notes) {
     for (const tagged of noteKeys(path, name, aliases.get(path) ?? [])) {
       const map = maps[Number(tagged[0])];
-      if (!map.has(tagged.slice(2))) map.set(tagged.slice(2), path);
+      if (map !== undefined && !map.has(tagged.slice(2))) map.set(tagged.slice(2), path);
     }
   }
   const find = (k: string) => maps[0].get(k) ?? maps[1].get(k) ?? maps[2].get(k);
@@ -187,13 +189,14 @@ export function resolver(db: DatabaseSync) {
 function links({ resolve, kinds }: ReturnType<typeof resolver>, notes: NoteRow[], rows: ItemRow[]) {
   const out: [string, string, string][] = [];
   const node = (value: string) => {
-    const link = /^\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]$/.exec(value.trim());
-    const name = link ? link[1].trim() : value.trim();
+    const link = /^\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]$/.exec(value.trim())?.[1];
+    const name = link !== undefined ? link.trim() : value.trim();
     return resolve(name) ?? name;
   };
   const wikilinks = (src: string, from: string, text: string) => {
     for (const [, inner] of text.matchAll(wikilink)) {
-      const [file, sub] = inner.split('|')[0].split('#');
+      if (inner === undefined) continue;
+      const [file = '', sub] = (inner.split('|')[0] ?? '').split('#');
       const dst = sub?.startsWith('^') ? sub.slice(1) : file.trim() === '' ? from : node(file);
       out.push([src, dst, 'links_to']);
       if (src !== from && kinds.get(dst) === 'person') out.push([src, dst, 'involves']);
@@ -243,13 +246,20 @@ function validity(row: ItemRow): [string | null, string | null] {
 function update(db: DatabaseSync, vault: string, paths: string[], listed: (path: string) => boolean,
   cache = new Map<string, Snapshot>()) {
   const statements = new Map<string, StatementSync>();
-  const sql = (text: string) => statements.get(text) ?? statements.set(text, db.prepare(text)).get(text)!;
-  const all = (text: string, ...params: SQLInputValue[]) => sql(text).all(...params) as Record<string, string>[];
+  const sql = (text: string) => {
+    let stmt = statements.get(text);
+    if (stmt === undefined) {
+      stmt = db.prepare(text);
+      statements.set(text, stmt);
+    }
+    return stmt;
+  };
+  const all = <T>(text: string, ...params: SQLInputValue[]) => sql(text).all(...params) as T[];
   const before = resolver(db);
   let unresolved: Map<string, string[]> | undefined;
   // The link targets that match no note, by key.
   const named = (k: string) => {
-    unresolved ??= Map.groupBy(all('SELECT DISTINCT dst FROM links').map((row) => row.dst)
+    unresolved ??= Map.groupBy(all<{ dst: string }>('SELECT DISTINCT dst FROM links').map((row) => row.dst)
       .filter((dst) => before.find(key(dst)) === undefined), key);
     return unresolved.get(k) ?? [];
   };
@@ -262,25 +272,25 @@ function update(db: DatabaseSync, vault: string, paths: string[], listed: (path:
       const snapshot = cache.get(path) ?? (listed(path) ? readable(vault, path) : undefined);
       const read = snapshot === undefined ? null : readNote(snapshot);
       work.set(path, read);
-      const name = all('SELECT name FROM notes WHERE path = ?', path)[0]?.name;
+      const name = all<{ name: string }>('SELECT name FROM notes WHERE path = ?', path)[0]?.name;
       const old = name === undefined ? [] :
-        noteKeys(path, name, all('SELECT alias FROM aliases WHERE path = ?', path).map((row) => row.alias));
+        noteKeys(path, name, all<{ alias: string }>('SELECT alias FROM aliases WHERE path = ?', path).map((row) => row.alias));
       const now = read ? noteKeys(path, read.note.name, strings(read.note.front.aliases)) : [];
       const changed = new Set([...old.filter((k) => !now.includes(k)), ...now.filter((k) => !old.includes(k))]);
       for (const k of new Set([...changed].map((tagged) => tagged.slice(2)))) {
         const target = before.find(k);
         for (const dst of target === undefined ? named(k) : [target]) {
-          for (const { src } of all("SELECT DISTINCT src FROM links WHERE dst = ? AND rel <> 'belongs_to'", dst)) {
-            queue.push(all('SELECT note FROM items WHERE id = ?', src)[0]?.note ?? src);
+          for (const { src } of all<{ src: string }>("SELECT DISTINCT src FROM links WHERE dst = ? AND rel <> 'belongs_to'", dst)) {
+            queue.push(all<{ note: string }>('SELECT note FROM items WHERE id = ?', src)[0]?.note ?? src);
           }
         }
       }
       const blocks = new Set(read?.items.flatMap(({ record }) => record.id ?? []));
       for (const block of blocks) {
-        const owner = all('SELECT note FROM items WHERE id = ?', block)[0]?.note;
+        const owner = all<{ note: string }>('SELECT note FROM items WHERE id = ?', block)[0]?.note;
         if (owner !== undefined && owner > path) queue.push(owner);
       }
-      for (const { id } of all('SELECT id FROM items WHERE note = ?', path)) {
+      for (const { id } of all<{ id: string }>('SELECT id FROM items WHERE note = ?', path)) {
         if (!id.startsWith('h:') && !blocks.has(id)) vanished.add(id);
       }
     }
@@ -302,7 +312,7 @@ function update(db: DatabaseSync, vault: string, paths: string[], listed: (path:
   const ends = new Set<string>();
   for (const path of work.keys()) {
     const items = 'SELECT id FROM items WHERE note = ?';
-    for (const { dst } of all(`SELECT dst FROM links WHERE rel = 'supersedes' AND src IN (${items})`, path)) ends.add(dst);
+    for (const { dst } of all<{ dst: string }>(`SELECT dst FROM links WHERE rel = 'supersedes' AND src IN (${items})`, path)) ends.add(dst);
     sql(`DELETE FROM links WHERE src IN (${items})`).run(path);
     sql('DELETE FROM links WHERE src = ?').run(path);
     // An fts row has the rowid of its item, as its note column has no index.

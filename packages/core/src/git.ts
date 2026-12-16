@@ -130,12 +130,14 @@ export function prepare(root: string, paths: string[], client: string, op: strin
   if (born.status !== 0 && born.status !== 1) throw new Error(`git rev-parse failed in ${root}: ${born.stderr.trim()}`);
   const index = new Map<string, { mode: string; tag: string }>();
   for (const entry of entries(git(root, ['ls-files', '-s', '-z'], timeout))) {
-    const [, mode, path] = /^(\d+) [0-9a-f]+ \d\t(.*)$/s.exec(entry)!;
-    index.set(nfc(path), { mode, tag: 'H' });
+    const match = /^(\d+) [0-9a-f]+ \d\t(.*)$/s.exec(entry);
+    if (!match || match[1] === undefined || match[2] === undefined) continue;
+    index.set(nfc(match[2]), { mode: match[1], tag: 'H' });
   }
   for (const entry of entries(git(root, ['ls-files', '-v', '-z'], timeout))) {
     const known = index.get(nfc(entry.slice(2)));
-    if (known) known.tag = entry[0];
+    const tag = entry[0];
+    if (known && tag !== undefined) known.tag = tag;
   }
   const head = new Set(born.status === 0 ? entries(git(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], timeout)).map(nfc) : []);
   const kept = paths.filter((path) => !leftOut(root, timeout, path, index, head));
@@ -239,7 +241,7 @@ export function uncommitted(vault: string, timeout = GIT_TIMEOUT_MS): Uncommitte
   const seen = new Set<string>();
   for (let i = 0; i < fields.length; i++) {
     const entry = fields[i];
-    if (entry === '') continue;
+    if (!entry) continue;
     const xy = entry.slice(0, 2);
     const path = nfc(entry.slice(3));
     if (!seen.has(path)) {

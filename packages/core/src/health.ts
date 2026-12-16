@@ -83,7 +83,7 @@ function quoteValue(v: string) {
 // A front matter row with its value's links quoted; its key or "- ", its comment and other rows stay as they are.
 function quoteRow(r: string) {
   const m = r.match(/^(\s*-\s+|[^\s#:-][^:]*?:\s+)(.*)$/);
-  if (!m) return r;
+  if (!m || m[1] === undefined || m[2] === undefined) return r;
   const v = uncomment(m[2]);
   const q = quoteValue(v);
   return q === undefined ? undefined : `${m[1]}${q}${m[2].slice(v.length)}`;
@@ -142,7 +142,7 @@ function inHealth(rows: string[]) {
   let health = false;
   return rows.map((r, k) => {
     const lv = level[k];
-    if (lv === null) return false;
+    if (lv === null || lv === undefined) return false;
     // A heading as the view write finds it: without a block id after it.
     if (lv === 1 || lv === 2) review = bare(r) === '## Review';
     if (lv >= 1 && lv <= 3) health = review && bare(r) === '### Health';
@@ -157,11 +157,11 @@ function history(notes: Note[], date: string) {
   const records: { date: string; counts: Record<string, number> }[] = [];
   for (const n of notes.filter((x) => dailyNote(x) && x.name <= date)) {
     for (const r of healthRows(n.rows).map((x) => x.replace(/\r$/, ''))) {
-      const rec = r.match(RECORD);
-      if (rec) {
+      const rec = r.match(RECORD)?.[1];
+      if (rec !== undefined) {
         // A record the user edited out of shape counts as no record.
         try {
-          const { counts } = JSON.parse(rec[1]);
+          const { counts } = JSON.parse(rec);
           if (counts && typeof counts === 'object' && Object.values(counts).every(Number.isFinite)) records.push({ date: n.name, counts });
         } catch {}
       }
@@ -271,7 +271,7 @@ export function check(vault: string, templates: string, { date = localDate(), al
       const v = fm.keys[f.name];
       // An empty value or a list is outside a list of single values, and no case fix makes it fit.
       if (typeof v !== 'string') {
-        find('front-matter-value', n.path, fm.raw[f.name]);
+        find('front-matter-value', n.path, fm.raw[f.name] ?? '');
         continue;
       }
       if (!(f.date ? isDate(v) : f.list?.includes(v))) find('front-matter-value', n.path, `${f.name}: ${v}`);
@@ -287,10 +287,10 @@ export function check(vault: string, templates: string, { date = localDate(), al
   // Duplicate people and projects, and aliases on two notes. People notes count in any folder of people/, such as
   // people/<group>/; of projects/, the project notes, flat or of a folder project.
   const names = (n: Note) => [n.name, ...asList(keysOf(n)?.aliases)];
-  const entity: Record<string, (n: Note) => boolean> = { people: () => true, projects: projectNote };
+  const entity = { people: () => true, projects: projectNote };
   const mails = (n: Note) => new Set(n.text.toLowerCase().match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) ?? []);
   const pairs = new Set<string>();
-  for (const folder of ['people', 'projects']) {
+  for (const folder of ['people', 'projects'] as const) {
     const group = notes.filter((n) => n.folder === folder && entity[folder](n) && !merged(n));
     for (const [i, a] of group.entries()) {
       for (const b of group.slice(i + 1)) {
@@ -321,14 +321,16 @@ export function check(vault: string, templates: string, { date = localDate(), al
   const personNames = new Set(people.flatMap((n) => names(n).map(norm)));
   const seen = new Set<string>();
   for (const n of notes) {
-    const persons = [...n.text.matchAll(/\[(?:owe|wait)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]/g)].map((m) => target(m[1]));
+    const persons = [...n.text.matchAll(/\[(?:owe|wait)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]/g)].flatMap((m) =>
+      m[1] === undefined ? [] : [target(m[1])],
+    );
     for (const p of [...persons, ...asList(keysOf(n)?.people).map(target)]) {
       if (!norm(p) || personNames.has(norm(p)) || seen.has(norm(p))) continue;
       seen.add(norm(p));
-      const first = norm(p.split(/\s+/)[0]);
+      const first = norm(p.split(/\s+/)[0] ?? '');
       // The one person note of that first name, which the name may be meant for; else the note that names it.
-      const guess = open.filter((x) => norm(x.name.split(/\s+/)[0]) === first);
-      find('person-unknown', guess.length === 1 ? guess[0].path : n.path, p);
+      const guess = open.filter((x) => norm(x.name.split(/\s+/)[0] ?? '') === first);
+      find('person-unknown', guess.length === 1 && guess[0] !== undefined ? guess[0].path : n.path, p);
     }
   }
 
@@ -355,18 +357,18 @@ export function check(vault: string, templates: string, { date = localDate(), al
       for (const [k, r] of n.rows.entries()) {
         if (level[k] === null) continue;
         if (level[k] === 2) heading = r.replace(/^#+\s+/, '').trim();
-        const m = level[k] === 0 ? r.match(/^\s*[-*+] \[[ /]\] (.*)/) : null;
-        if (!m) continue;
+        const m = level[k] === 0 ? r.match(/^\s*[-*+] \[[ /]\] (.*)/)?.[1] : undefined;
+        if (m === undefined) continue;
         // A block id ends the line after its source, so it goes first.
-        const body = m[1].replace(/\s+\^[0-9a-z]{7}\s*$/, '');
-        const src = body.match(/\(source: ([^()]*)\)\s*$/);
+        const body = m.replace(/\s+\^[0-9a-z]{7}\s*$/, '');
+        const src = body.match(/\(source: ([^()]*)\)\s*$/)?.[1];
         const own = body.replace(/\s*\(source: [^()]*\)\s*$/, '');
         const when = own.match(DUE);
         const due = when && (when[1] ?? when[2]);
         const text = own.replace(DUE, '').replace(/\[[\w-]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g, '').replace(/\s+/g, ' ').trim();
         const more = { heading };
         if (due && due < minus(date, t.overdueTaskDays)) find('task-overdue', n.path, text, more);
-        const begun = src?.[1].match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? (n.folder === 'daily' && isDate(n.name) ? n.name : null);
+        const begun = src?.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? (n.folder === 'daily' && isDate(n.name) ? n.name : null);
         if (!due && begun && begun < minus(date, t.undatedTaskDays)) find('task-undated', n.path, text, more);
         const id = own.match(/\[ref::\s*([^\]]*?)\s*\]/)?.[1];
         // A bare id matches in any case; a URL keeps its path and query case, which name other pages.
@@ -403,11 +405,11 @@ export function check(vault: string, templates: string, { date = localDate(), al
   // conflict copy, which the user merges.
   const copy = (f: Finding) => [f.path, f.check === 'duplicate' ? f.detail : ''].some((p) => p && CONFLICT.test(basename(p)));
   for (const f of findings.filter((x) => /[\0-\x1f\x7f]/.test(`${x.path}${x.detail}`) || copy(x))) delete f.fix;
-  for (const f of findings) if (f.check !== 'links') counts[f.check]++;
+  for (const f of findings) if (f.check !== 'links') counts[f.check] = (counts[f.check] ?? 0) + 1;
 
   // A check of lines under a heading (the task checks) that found something on this run and the three runs before it
   // that ran it, with the headings holding its lines.
-  const streaks = Object.keys(counts).filter((c) => counts[c] > 0 && records.filter((r) => r.counts[c] !== undefined).slice(-3).filter((r) => r.counts[c] > 0).length === 3)
+  const streaks = Object.keys(counts).filter((c) => (counts[c] ?? 0) > 0 && records.filter((r) => r.counts[c] !== undefined).slice(-3).filter((r) => (r.counts[c] ?? 0) > 0).length === 3)
     .map((c) => ({
       check: c,
       headings: [...new Set(findings.filter((f) => f.check === c && f.heading).map((f) => f.heading as string))],
@@ -441,7 +443,7 @@ export async function healthStep(home: string, vault: string, templates: string,
     try {
       done.push(`- Done ${f.id}: moved ${q(f.path)} to ${q(await moveFile(brain, home, vault, { from: f.path, date }, options))}`);
       moves++;
-      counts[f.check]--;
+      counts[f.check] = (counts[f.check] ?? 0) - 1;
     } catch (error) {
       failed.push(`${f.id} (${(error as Error).message})`);
     }

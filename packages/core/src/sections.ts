@@ -9,15 +9,17 @@ export function levels(rows: string[]) {
   let fence: string | null = null;
   return rows.map((r): number | null => {
     const f = /^\s*(`{3,}|~{3,})(.*)/.exec(r);
+    const mark = f?.[1];
+    const rest = f?.[2] ?? '';
     if (fence !== null) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) fence = null;
+      if (mark !== undefined && mark[0] === fence[0] && mark.length >= fence.length && !rest.trim()) fence = null;
       return null;
     }
-    if (f && !(f[1][0] === '`' && f[2].includes('`'))) {
-      fence = f[1];
+    if (mark !== undefined && !(mark[0] === '`' && rest.includes('`'))) {
+      fence = mark;
       return null;
     }
-    return /^(#{1,6})\s+\S/.exec(r)?.[1].length ?? 0;
+    return /^(#{1,6})\s+\S/.exec(r)?.[1]?.length ?? 0;
   });
 }
 
@@ -77,10 +79,10 @@ export function addLines(name: string, text: string, path: string[], add: string
   // Inserts the block at the row, with a blank row before a heading that follows it.
   const put = (at: number, block: string[]) => {
     if (fenced(rows.slice(0, at))) throw new Error(`${name}: the new lines would land inside a code fence that never closes; close it and run again`);
-    rows.splice(at, 0, ...block, ...(at < rows.length && rows[at].trim() ? [''] : []));
+    rows.splice(at, 0, ...block, ...(at < rows.length && (rows[at] ?? '').trim() ? [''] : []));
   };
   const back = (end: number, from: number) => {
-    while (end > from && !rows[end - 1].trim()) end--;
+    while (end > from && !(rows[end - 1] ?? '').trim()) end--;
     return end;
   };
   let from = 0;
@@ -132,13 +134,13 @@ export function homeEntry(text: string, name: string) {
   const end = level.findIndex((l, k) => k > start && l !== null && l > 0 && l <= 2);
   const subs = [...rows.keys()].filter((k) => k > start && (end < 0 || k < end) && level[k] === 3);
   const own = basename(name).normalize('NFC');
-  if (subs.some((k) => key(rows[k]) === own)) return text;
+  if (subs.some((k) => key(rows[k] ?? '') === own)) return text;
   // A heading's key drops .md, so a name ending in it would pose as another project.
   if (/[[\]#^|]/.test(name) || name.endsWith('.md')) throw new Error(`${name} holds a character a link cannot carry, or ends in .md: rename the note, then add its entry by hand`);
   // Before the next project, else after the section's last text row.
-  let at = subs.find((k) => key(rows[k]).localeCompare(own, 'en') > 0) ?? (end < 0 ? rows.length : end);
-  while (!subs.includes(at) && !rows[at - 1].trim()) at--;
+  let at = subs.find((k) => key(rows[k] ?? '').localeCompare(own, 'en') > 0) ?? (end < 0 ? rows.length : end);
+  while (!subs.includes(at) && at > 0 && !(rows[at - 1] ?? '').trim()) at--;
   if (fenced(rows.slice(0, at))) throw new Error('the embed would land inside a code fence that never closes; close it');
-  rows.splice(at, 0, ...(rows[at - 1].trim() ? [''] : []), heading, '', `![[projects/${name}#Tasks]]`, ...(at < rows.length && rows[at].trim() ? [''] : []));
+  rows.splice(at, 0, ...((rows[at - 1] ?? '').trim() ? [''] : []), heading, '', `![[projects/${name}#Tasks]]`, ...(at < rows.length && (rows[at] ?? '').trim() ? [''] : []));
   return `${rows.join('\n')}\n`;
 }

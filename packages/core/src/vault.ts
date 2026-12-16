@@ -136,9 +136,9 @@ export async function createStarter(home: string, vault: string, dir: string, id
   const starter = starters(dir).find((entry) => entry.id === id);
   if (starter === undefined) throw new Error(`no starter "${id}" in ${join(dir, 'starters')}`);
   const under = (path: string, from: string) => path === from || path.startsWith(`${from}/`);
-  const renames = names.map((name) => {
+  const renames: [string, string][] = names.map((name) => {
     const [from, to, ...rest] = name.split('=');
-    if (rest.length > 0 || !to || !starter.notes.some((note) => under(note, from))) {
+    if (rest.length > 0 || !from || !to || !starter.notes.some((note) => under(note, from))) {
       throw new Error(`not <from>=<to> with a note or folder of the starter "${id}" as <from>: ${name}`);
     }
     return [from, to];
@@ -154,11 +154,11 @@ export async function createStarter(home: string, vault: string, dir: string, id
     const parts = path.split('/');
     const refused = new Error(`not a note path inside the vault and outside its fixed folders: ${path}`);
     if (!path.endsWith('.md') || /[\\\0]/.test(path) || parts.some((part) => part === '' || part.startsWith('.')) ||
-      fixedFolders.includes(parts[0].toLowerCase())) throw refused;
+      fixedFolders.includes((parts[0] ?? '').toLowerCase())) throw refused;
     // The real folders, so a symbolic link into a fixed or dot folder is refused too; throws for a file on the way.
     const { root, folder, missing, name } = locateNew(vault, path);
     const real = relative(root, join(folder, ...missing, name)).split(sep);
-    if (fixedFolders.includes(real[0].toLowerCase()) || real.some((part) => part.startsWith('.'))) throw refused;
+    if (fixedFolders.includes((real[0] ?? '').toLowerCase()) || real.some((part) => part.startsWith('.'))) throw refused;
     const landed = real.join('/');
     if (taken.has(landed.toLowerCase())) throw new Error(`${path} lands on ${landed}, a vault file or another note of the starter`);
     taken.add(landed.toLowerCase());

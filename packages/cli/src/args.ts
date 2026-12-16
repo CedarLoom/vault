@@ -6,7 +6,9 @@
 export function joinDashValues(args: string[], strings: Set<string>) {
   const joined: string[] = [];
   for (let i = 0; i < args.length; i++) {
-    const [arg, next] = [args[i], args[i + 1]];
+    const arg = args[i];
+    if (arg === undefined) continue;
+    const next = args[i + 1];
     if (arg === '--') return [...joined, ...args.slice(i)];
     if (strings.has(arg) && next?.startsWith('-') && !next.startsWith('--')) joined.push(`${arg}=${args[++i]}`);
     else joined.push(arg);

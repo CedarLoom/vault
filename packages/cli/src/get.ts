@@ -14,8 +14,9 @@ export function get(args: string[]): number {
   } catch {
     parsed = undefined;
   }
-  const id = parsed?.positionals.length === 1 ? parsed.positionals[0].replace(/^\^/, '') : undefined;
-  if (id === undefined || !/^(?:[A-Za-z0-9-]+|h:[0-9a-f]{40})$/.test(id)) {
+  const rawId = parsed?.positionals.length === 1 ? parsed.positionals[0] : undefined;
+  const id = rawId?.replace(/^\^/, '');
+  if (!parsed || id === undefined || !/^(?:[A-Za-z0-9-]+|h:[0-9a-f]{40})$/.test(id)) {
     console.error(usage);
     return 2;
   }
@@ -32,6 +33,6 @@ export function get(args: string[]): number {
     console.error(`sb get: no line holds ^${id}`);
     return 1;
   }
-  console.log(parsed!.values.json ? JSON.stringify(found) : `${found.note}:${found.line} ${found.text}`);
+  console.log(parsed.values.json ? JSON.stringify(found) : `${found.note}:${found.line} ${found.text}`);
   return 0;
 }
