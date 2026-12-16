@@ -168,6 +168,28 @@ test('decision supersede preview then yes: the preview prints as JSON and writes
   expect(JSON.parse(dash.stdout).new.text).toBe(`- 2026-12-15 -20% budget [status:: accepted] [supersedes:: ^${d}] (source: chat)`);
 });
 
+test('decision supersede owner: --owner writes [owner:: <name>] on the new line, in the preview and with --yes', () => {
+  const dir = home();
+  const old = '- 2026-12-01 Keep the old checkout [status:: accepted] (source: chat) ^d000001';
+  const kept = '- 2026-12-01 Keep the old checkout [status:: superseded] (source: chat) ^d000001';
+  const line = '- 2026-12-14 Move to the new checkout [status:: accepted] [supersedes:: ^d000001] [owner:: Ana] (source: chat)';
+  writeFileSync(join(dir, 'vault', 'projects', 'shop.md'), `# Shop\n\n## Decisions\n\n${old}\n`);
+  const input = ['--date', '2026-12-14', '--text', 'Move to the new checkout', '--source', 'chat', '--owner', 'Ana'];
+  const preview = run(dir, ['decision', 'supersede', 'd000001', ...input]);
+  expect([preview.stderr, preview.status]).toEqual(['', 0]);
+  expect(JSON.parse(preview.stdout).new).toEqual({ line: 6, text: line });
+  // A blank owner, or one that would not read back as one field, is refused under --yes, and nothing is written.
+  for (const owner of ['', '   ', 'Ana] [status:: rejected']) {
+    expect(run(dir, ['decision', 'supersede', 'd000001', ...input.slice(0, -1), owner, '--yes']).status).toBe(1);
+  }
+  expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Decisions\n\n${old}\n`);
+  expect(run(dir, ['decision', 'supersede', 'd000001', ...input, '--owner', 'Bo']).status).toBe(2);
+  const applied = run(dir, ['decision', 'supersede', 'd000001', ...input, '--yes']);
+  expect([applied.stderr, applied.status]).toEqual(['', 0]);
+  const d = JSON.parse(applied.stdout).id;
+  expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Decisions\n\n${kept}\n${line} ^${d}\n`);
+});
+
 test('cvault add achievement in a shared vault whose branch has no upstream: the line is committed, and stderr says the pull and push failed', () => {
   const dir = home();
   const vault = join(dir, 'vault');
