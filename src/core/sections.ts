@@ -99,7 +99,9 @@ export function addLines(name: string, text: string, path: string[], add: string
     to = end < 0 ? rows.length : end;
   }
   const own = rows.filter((_, k) => k >= from && k < to && level[k] === 0);
-  const fresh = exact ? add.filter((line, i) => !own.includes(line) && add.indexOf(line) === i) : unheld(own, add);
+  // A row of a CRLF note keeps its \r: only the line ending, not the row, differs.
+  const whole = own.map((row) => row.replace(/\r$/, ''));
+  const fresh = exact ? add.filter((line, i) => !whole.includes(line) && add.indexOf(line) === i) : unheld(own, add);
   if (!fresh.length) return text;
   const sub = level.findIndex((l, k) => k >= from && l !== null && l > 0);
   const end = back(sub < 0 || sub > to ? to : sub, from);

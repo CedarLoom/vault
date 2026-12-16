@@ -1,16 +1,15 @@
 // The record operations of the write gateway: an achievement is one line in its kind's shape of the vault's schema
 // under its heading, through append, skipped when the note holds its twin. A decision is superseded through
 // supersede, after its preview and checked again under the vault lock.
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { IsoDate } from '../schema/index.ts';
 import {
-  type Added, append, breaksSection, ConflictError, locateNew, type NoteWrite, type Options, outsideVault, read, type Snapshot, supersede, textsOf, writeNotes,
+  type Added, append, ConflictError, locateNew, namedViewIssue, type NoteWrite, type Options, outsideVault, read, type Snapshot, supersede, textsOf, writeNotes,
 } from './gateway.ts';
 import { emptyValue, frontMatterIssues } from './health.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
-import { bare as bareRow } from './sections.ts';
 import { notePaths } from './paths.ts';
 import { article, type Item, normalized, recordIssues, records, unfenced } from './records.ts';
 import { keepsNoPersonalData, loadSchema, noteKindOf, type Schema } from './schema.ts';
@@ -205,6 +204,18 @@ export async function addNote(home: string, vault: string, path: string, text: s
 // The most characters of one string of a plan, as for a daily plan.
 const PLAN_MAX = 4000;
 
+// The name of the existing file `name` in `folder` as the folder lists it: the same name when listed, else the entry
+// that is the same file, as another case or Unicode form on a file system that ignores them.
+function onDisk(folder: string, name: string) {
+  const entries = readdirSync(folder);
+  if (entries.includes(name)) return name;
+  const { dev, ino } = lstatSync(join(folder, name));
+  return entries.find((entry) => {
+    const other = lstatSync(join(folder, entry));
+    return other.dev === dev && other.ino === ino;
+  }) ?? name;
+}
+
 // `note append`: adds the lines of `plan`, { "writes": [{ "note": ..., "heading": ..., "lines": [...] }] }, in one batch named `lines` (writeNotes), one commit. A write goes into a note
 // by its vault-relative path as it lands through the folders on disk:
 // - a note a view of the schema placed `at: heading` matches, such as a wiki's index.md or log.md: its lines go under
@@ -241,20 +252,19 @@ export async function appendLines(home: string, vault: string, plan: unknown, op
     oneLine(w.note, `${at}.note`);
     const heading = oneLine(w.heading, `${at}.heading`);
     const lines = w.lines.map((line: unknown, j) => oneLine(line, `${at}.lines[${j}]`));
-    const { folder, missing, name } = locateNew(root, w.note as string);
-    // The path as it lands on disk: two spellings of one note, such as two cases, are one note of the batch.
+    const { folder, missing, name: given } = locateNew(root, w.note as string);
+    // The path as it lands on disk, its file name too as the folder lists it: two spellings of one note, such as two
+    // cases on a file system that ignores case, are one note of the batch.
+    const exists = missing.length === 0 && existsSync(join(folder, given));
+    const name = exists ? onDisk(folder, given) : given;
     const note = relative(root, join(folder, ...missing, name)).split(sep).join('/');
     const landed = note;
-    const exists = missing.length === 0 && existsSync(join(folder, name));
     const views = Object.entries(schema.views).filter(([, spec]) => spec.notes.path.test(landed));
     const named = views.find(([, spec]) => 'at' in spec.place && spec.place.at === 'heading');
     if (named !== undefined) {
-      const [view, { line: form }] = named;
-      const bad = [`## ${heading}`, ...lines].findIndex((line, k) => !form.test(line) || bareRow(line) !== line ||
-        (k === 0 ? !/^## [^\s#]/.test(line) : breaksSection(line)));
-      if (bad >= 0) {
-        throw new ShapeError(`${bad === 0 ? `${at}.heading` : `${at}.lines[${bad - 1}]`} is not of the form of the view ${view}, or holds a block id or a trailing blank`);
-      }
+      const [view] = named;
+      const issue = namedViewIssue(schema, view, `## ${heading}`, lines);
+      if (issue !== undefined) throw new ShapeError(`${at}.${issue}`);
       if (!exists) throw new ShapeError(`${at}.note is missing: a starter or the user creates it: ${note}`);
       return { note, kind: 'view', view, heading: `## ${heading}`, lines };
     }

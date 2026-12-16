@@ -137,6 +137,9 @@ function logged() {
   };
   schema.views.board = { notes: { path: '^board\\.md$', label: 'the board' }, line: '^- .+$', place: { at: 'end' } };
   writeFileSync(join(dir, 'vault', 'board.md'), '# Board\n');
+  // A view of any line form, and a CRLF note it holds a row of.
+  schema.views.ideas = { notes: { path: '^ideas\\.md$', label: 'the ideas' }, line: '.*', place: { at: 'heading' } };
+  writeFileSync(join(dir, 'vault', 'ideas.md'), '# Ideas\r\n\r\n## Open\r\n\r\n- row\r\n');
   writeFileSync(file, JSON.stringify(schema));
   writeFileSync(join(dir, 'vault', 'log.md'), '# Log\n');
   for (const args of [['add', '.'], ['commit', '-q', '-m', 'log view']]) git(dir, args);
@@ -187,6 +190,19 @@ test('cvault note append writes records with block ids and view lines under name
   expect(twice.stdout).toMatch(/^added projects\/shop\.md:6 \^d[0-9a-z]+\nchanged log\.md\n$/);
   expect(readFileSync(join(dir, 'vault', 'log.md'), 'utf8')).toMatch(/- no finding\n- no\n$/);
   expect(git(dir, ['log', '-1', '--format=%s'])).toMatch(/^cvault: lines d[0-9a-z]+ in (log\.md, projects\/shop\.md|projects\/shop\.md, log\.md)\n$/);
+
+  // A CRLF row is held as its line.
+  const crlf = run(dir, ['note', 'append', '--from', '-'], plan([{ note: 'ideas.md', heading: 'Open', lines: ['- row'] }]));
+  expect([crlf.stdout, crlf.status]).toEqual(['no new line: the notes hold every line\n', 0]);
+  // Where the file system ignores case, another case of a note's name is that note, written once.
+  if (existsSync(join(dir, 'vault', 'projects', 'SHOP.md'))) {
+    const line = '- 2026-12-18 Cache the cart [status:: accepted] (source: chat)';
+    const cased = run(dir, ['note', 'append', '--from', '-'], plan([
+      { note: 'projects/SHOP.md', heading: 'Decisions', lines: [line] }, { note: 'projects/shop.md', heading: 'Decisions', lines: [line] },
+    ]));
+    expect([cased.stderr, cased.status]).toEqual(['', 0]);
+    expect(cased.stdout).toMatch(/^added projects\/shop\.md:7 \^d[0-9a-z]+\n$/);
+  }
 });
 
 test('cvault note append refuses a plan that breaks a rule and writes nothing', () => {
@@ -200,13 +216,16 @@ test('cvault note append refuses a plan that breaks a rule and writes nothing', 
     ['no record', [{ note: 'projects/shop.md', heading: 'Decisions', lines: ['- just text'] }], 1, /breaks its kind/],
     ['block id', [{ note: 'projects/shop.md', heading: 'Decisions', lines: [`${decision} ^d1a2b3c`] }], 1, /block id/],
     ['no source', [{ note: 'projects/shop.md', heading: 'Decisions', lines: ['- 2026-12-16 Use X [status:: accepted]'] }], 1, /source/],
-    ['view heading', [{ note: 'log.md', heading: 'Shop', lines: ['- x'] }], 1, /writes\[0\]\.heading is not of the form of the view log/],
+    ['view heading', [{ note: 'log.md', heading: 'Shop', lines: ['- x'] }], 1, /writes\[0\]\.heading is no ## heading of the form of the view log/],
     ['view line', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['plain'] }], 1, /lines\[0\] is not of the form/],
     ['core view', [{ note: 'board.md', heading: 'Board', lines: ['- x'] }], 1, /writes\[0\]\.note: the core writes the view board of board\.md itself/],
-    ['heading blank', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ', lines: ['- x'] }], 1, /heading is not of the form/],
-    ['heading id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ^l1a2b3c', lines: ['- x'] }], 1, /heading is not of the form/],
+    ['heading blank', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ', lines: ['- x'] }], 1, /heading is no ## heading of the form/],
+    ['heading id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ^l1a2b3c', lines: ['- x'] }], 1, /heading is no ## heading of the form/],
     ['view line id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- x ^abc123'] }], 1, /lines\[0\] is not of the form/],
     ['view line heading', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['## [2026-12-16] next'] }], 1, /lines\[0\] is not of the form/],
+    ['record heading', [{ note: 'ideas.md', heading: 'Decisions', lines: ['- row'] }], 1, /heading of a record kind, whose section holds records: Decisions/],
+    ['closing hashes', [{ note: 'ideas.md', heading: 'Open ##', lines: ['- row'] }], 1, /closing #s/],
+    ['deep heading line', [{ note: 'ideas.md', heading: 'Open', lines: ['### Detail'] }], 1, /lines\[0\] is not of the form of the view ideas, or is a heading/],
     ['rule', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- #payroll numbers'] }], 1, /payroll|rule/i],
     ['multi-line', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- a\n- b'] }], 1, /one non-empty line/],
     ['unknown key', [{ note: 'log.md', heading: 'x', lines: ['- x'], extra: 1 }], 1, /writes\[0\] is \{/],

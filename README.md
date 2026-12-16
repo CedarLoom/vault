@@ -49,7 +49,7 @@ The vault's `schema.json` declares, as `src/schema` (`VaultSchema`) checks it, e
 `cvault note append --from <plan.json|-> [--json]` adds lines under `## ` headings of existing notes in one batch and one commit, `cvault: lines <ids> in <notes>`. The plan is JSON: `{ "writes": [{ "note": "topics/cache.md", "heading": "Key claims", "lines": ["- ... (source: ...)"] }] }`.
 
 - A note of a note kind of `schema.json` takes record lines: `heading` is a record kind's heading, and each line is one record of a kind under it, with its `(source: ...)` and without a block id. The core gives each a block id. The note must exist (`cvault note add` creates one).
-- A note of a view placed `{ "at": "heading" }`, such as a wiki's `index.md` or `log.md`, takes view lines under `## <heading>`. The note must exist (a starter seeds it).
+- A note of a view placed `{ "at": "heading" }`, such as a wiki's `index.md` or `log.md`, takes view lines under `## <heading>`. The heading and each line have the view's line form and no block id; the heading is no record kind's heading, and a line is no heading. The note must exist (a starter seeds it).
 - The screen reads every new line and heading. A line the section holds is skipped, so a rerun adds nothing. A refusal writes nothing: exit 1 for a plan the core refuses by its shape, a rule or a conflict, 2 for a bad call or another error.
 
 ## cvault search

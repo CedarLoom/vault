@@ -697,6 +697,22 @@ function putNew(folder: string, missing: string[], file: string, bytes: string, 
 export const breaksSection = (line: string) =>
   /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line) || /^ {0,3}(`{3,}|~{3,})/.test(line) || /^ {0,3}([-=*_])(?:[ \t]*\1)*[ \t]*$/.test(line);
 
+// Why lines under the named `## ` heading of a view placed `at: heading` break its form, as `heading` or `lines[<i>]`
+// with the reason, or undefined. The heading has the view's line form, no block id, trailing blank or closing #s, and
+// is no record kind's heading, whose section holds records. Each line has the form and is no heading row, section break
+// or line with a block id, so a rerun finds it held.
+export function namedViewIssue(schema: Schema, view: string, heading: string, lines: string[]) {
+  const { line: form } = viewSpec(schema, view);
+  if (!/^## [^\s#]/.test(heading) || bare(heading) !== heading || /\s#+$/.test(heading) || !form.test(heading)) {
+    return `heading is no ## heading of the form of the view ${view}, or holds a block id, a trailing blank or closing #s`;
+  }
+  if (Object.values(schema.kinds).some((spec) => `## ${spec.heading}` === heading)) {
+    return `heading is the heading of a record kind, whose section holds records: ${heading.slice(3)}`;
+  }
+  const bad = lines.findIndex((line) => !form.test(line) || bare(line) !== line || breaksSection(line) || /^ {0,3}#{1,6}(\s|$)/.test(line));
+  return bad < 0 ? undefined : `lines[${bad}] is not of the form of the view ${view}, or is a heading, holds a block id or a trailing blank`;
+}
+
 // A supersede of one line of the record kind `kind`, such as a decision: its block id, 1-based line number and text
 // before and after, each with its line ending; and the new line. `check` throws for a supersede that is no longer the
 // one computed before the lock.
@@ -872,13 +888,10 @@ function checkWrite(schema: Schema, write: NoteWrite) {
         throw new Error(named ? `a write of the view ${write.view} names its ## heading` : `the core places the view ${write.view}: a write names no heading`);
       }
       const heading = write.heading;
-      if (heading !== undefined && (!/^## [^\s#]/.test(heading) || bare(heading) !== heading || /[\r\n]/.test(heading) ||
-        !heading.isWellFormed() || !form.test(heading))) {
-        throw new Error(`the heading of the view ${write.view} is a ## heading of its form, without a block id or trailing blank: ${JSON.stringify(heading)}`);
-      }
-      // A line under a named heading is no record: a block id on it could repeat a record's.
-      if (heading !== undefined && write.lines.some((line) => bare(line) !== line.trim())) {
-        throw new Error(`a line of the view ${write.view} carries no block id`);
+      if (heading !== undefined) {
+        if (/[\r\n]/.test(heading) || !heading.isWellFormed()) throw new Error(`the heading of the view ${write.view} is one well-formed line`);
+        const issue = namedViewIssue(schema, write.view, heading, write.lines);
+        if (issue !== undefined) throw new Error(`a write of the view ${write.view}: ${issue}`);
       }
       for (const line of write.screen ?? []) {
         if (!write.lines.includes(line)) throw new Error(`a line the screen reads is no line of the view ${write.view}: ${JSON.stringify(line)}`);
