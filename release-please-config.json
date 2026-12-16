@@ -20,6 +20,7 @@
   "packages": {
     ".": {
       "release-type": "simple",
+      "initial-version": "0.1.0",
       "extra-files": [
         { "type": "json", "path": "packages/*/package.json", "jsonpath": "$.version", "glob": true },
         { "type": "generic", "path": "packages/cli/test/cvault.test.ts" }
