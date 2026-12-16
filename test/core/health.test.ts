@@ -304,13 +304,16 @@ test('link-broken: a wikilink or embed that no file of the vault resolves, by pa
     '[[present]], [[present#Heading|shown]], [[PRESENT]], [[research/present.md]], [[#Heading]] and ![[image.png]]',
     '[[sub/deep]], [[deep#^b1c2d3]] and `[[inline]]`', '',
     '| cell | [[present\\|shown]] |', '%% [[commented]] %% <!-- [[hidden]] -->', '',
+    '%%', '[[block-comment]]', '%%', '<!--', '[[html-block]]', '-->', '',
     '```', '[[fenced]]', '```', '',
     '[[missing]], ![[gone.png]], [[missing|again]] and [[research/nope]]', '',
+    '<!-- [[unclosed]]',
   ].join('\n'));
   assert.deepEqual(strip(health()).filter(([c]) => c === 'link-broken'), [
     ['link-broken', 'projects/a.md', 'gone.png'],
     ['link-broken', 'projects/a.md', 'missing'],
     ['link-broken', 'projects/a.md', 'research/nope'],
+    ['link-broken', 'projects/a.md', 'unclosed'],
   ]);
 });
 
