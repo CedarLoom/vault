@@ -2,13 +2,11 @@ import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'vitest';
 import { healthStep } from '../../src/core/health.ts';
 import { check, summary } from '../../src/core/index.ts';
 import { brain, newVault } from './shipped.ts';
 
-const repo = fileURLToPath(new URL('../../', import.meta.url));
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 

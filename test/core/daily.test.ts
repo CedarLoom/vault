@@ -2,12 +2,10 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { applyPlan, duplicates, localDate, transcripts } from '../../src/core/index.ts';
 import { withSchema } from './shipped.ts';
 
-const repo = fileURLToPath(new URL('../../', import.meta.url));
 // A scratch config folder and vault per test, and a git identity and config of their own.
 let dir: string;
 let vault: string;
