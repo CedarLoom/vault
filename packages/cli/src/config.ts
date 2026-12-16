@@ -23,7 +23,7 @@ export const readConfig = () => readCoreConfig(configHome());
 export const writer: Options = {
   client: 'cvault',
   onEvent: (event) => {
-    if (event.type === 'sync.failed') process.stderr.write(`cvault: the ${event.step} of the shared vault failed, so its commits stay local: ${event.reason}\n`);
+    if (event.type === 'sync.failed') process.stderr.write(`cvault: the ${event.step} of the vault failed, so its commits stay local: ${event.reason}\n`);
   },
 };
 

@@ -175,7 +175,7 @@ test('cvault add achievement in a shared vault whose branch has no upstream: the
   const env = { ...envOf(dir), GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com' };
   for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'start']]) spawnSync('git', args, { cwd: vault, env });
   const result = spawnSync(process.execPath, [cvault, 'add', 'achievement', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', 'Shipped', '--kind', 'delivery', '--source', 'chat'], { env, encoding: 'utf8' });
-  const failed = (step: string) => `cvault: the ${step} of the shared vault failed, so its commits stay local: the branch has no upstream: set one with git push -u <remote> <branch>\n`;
+  const failed = (step: string) => `cvault: the ${step} of the vault failed, so its commits stay local: the branch has no upstream: set one with git push -u <remote> <branch>\n`;
   expect([result.stderr, result.status]).toEqual([failed('pull') + failed('push'), 0]);
   expect(spawnSync('git', ['log', '-1', '--format=%s'], { cwd: vault, env, encoding: 'utf8' }).stdout).toMatch(/^cvault: append a[0-9a-z]+ to projects\/shop\.md\n$/);
 });
