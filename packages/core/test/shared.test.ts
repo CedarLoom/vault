@@ -224,6 +224,7 @@ test('shared batch merges diverged branches under a git config of fast-forward o
   git(vault, 'config', 'merge.ff', 'only');
   git(vault, 'config', 'branch.main.mergeoptions', '--squash --no-commit');
   git(vault, 'config', 'submodule.recurse', 'true');
+  git(vault, 'config', 'merge.autoStash', 'true');
   theirs('other.md', 'their other\n');
   writeFileSync(join(vault, path), `${plain}- mine\n`);
   await write();
@@ -248,4 +249,15 @@ test('shared batch whose commit fails pushes nothing, not even the user\'s edits
     .rejects.toThrow(/were written but not committed/);
   expect(events.map((event) => event.type)).toEqual(['item.added']);
   expect(git(remote, 'rev-parse', 'main')).toBe(start);
+});
+
+test('shared batch stops on a merge over an uncommitted edit, also with git config merge.autoStash, and the edit stays', async () => {
+  profile('shared');
+  git(vault, 'config', 'merge.autoStash', 'true');
+  theirs('other.md', 'their other\n');
+  writeFileSync(join(vault, 'other.md'), 'my other\n');
+  await expect(write()).rejects.toThrow(/^git merge failed in .*other\.md/s);
+  expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('my other\n');
+  expect(readFileSync(join(vault, path), 'utf8')).toBe(plain);
+  expect(git(vault, 'stash', 'list')).toBe('');
 });

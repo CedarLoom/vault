@@ -501,7 +501,7 @@ function fence(schema: Schema, root: string, notes: string[]) {
 // the commit leaves the note uncommitted, until the user's-edits commit of the next batch that writes that note takes
 // it in (git.ts). In a vault whose config names the shared profile, the branch's upstream is merged after git's checks,
 // and the notes read again, before the writes, and the branch pushed after the commit (git.ts pull, push): a merge
-// conflict throws ConflictError and writes nothing; a failed fetch or push gives a `sync.failed` event, and the batch
+// conflict, or a line the merged rules.md refuses, throws ConflictError and writes nothing; a failed fetch or push gives a `sync.failed` event, and the batch
 // stands. A note the caller read before a merge changed it conflicts. After the lock, `onEvent` gets the events
 // `eventsOf` gives, and the `sync.failed` ones; its error propagates, inside the error
 // below when there is one. Throws RuleError, and writes nothing to the vault, when a line breaks a rule of the screen
@@ -583,6 +583,7 @@ async function batch(
         }
         list = steps(true, locked);
         prepared = prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
+        if (!prepared) throw new Error(`${note}: the merge left the repository unable to commit, and the batch wrote nothing: check git status`);
       }
     }
     let done = 0;

@@ -215,11 +215,11 @@ export function pull({ root, timeout }: Base): { merged: boolean; failed?: strin
   let merge;
   let conflicts;
   try {
-    // The options the user's git config could change: a merge commit, never a fast-forward only, squash or
-    // stop before the commit, and no submodule work.
+    // The options the user's git config could change: a merge commit, never a fast-forward only, squash, autostash
+    // or stop before the commit, and no submodule work.
     merge = run(root, [
       '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', '-c', 'submodule.recurse=false', 'merge', '--no-edit', '--no-stat',
-      '--no-overwrite-ignore', '--ff', '--commit', '--no-squash', '-q', '@{upstream}',
+      '--no-overwrite-ignore', '--ff', '--commit', '--no-squash', '--no-autostash', '-q', '@{upstream}',
     ], { timeout });
     if (merge.status === 0) return { merged: git(root, ['rev-parse', 'HEAD'], timeout) !== before };
     conflicts = entries(git(root, ['diff', '--name-only', '--diff-filter=U', '-z'], timeout)).map(nfc);
