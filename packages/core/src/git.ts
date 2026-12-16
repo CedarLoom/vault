@@ -236,11 +236,40 @@ export function pull({ root, timeout }: Base): { merged: boolean; failed?: strin
   throw new Error(`git merge failed in ${root}: ${redact(merge.stderr.trim())}`);
 }
 
-// Pushes the branch to its upstream with no hook of the vault, and returns why it failed, or undefined. The commits
-// stay local on a failure; the next batch's push takes them along.
-export function push({ root, timeout }: Base) {
+// Pushes the branch to its upstream with no hook of the vault, and returns why it failed, or undefined. A team vault's
+// review branch without an upstream (review) is pushed to its remote and gets it as its upstream. The commits stay
+// local on a failure; the next batch's push takes them along.
+export function push({ root, timeout }: Base, branch?: Review) {
   const up = upstream(root, timeout);
-  return up ? remote(root, ['push', '--quiet', '--recurse-submodules=no', up.remote, `HEAD:${up.ref}`], timeout) : noUpstream;
+  if (up) return remote(root, ['push', '--quiet', '--recurse-submodules=no', up.remote, `HEAD:${up.ref}`], timeout);
+  return branch ? remote(root, ['push', '--quiet', '--recurse-submodules=no', '--set-upstream', branch.remote, `HEAD:${branch.ref}`], timeout) : noUpstream;
+}
+
+export type Review = { remote: string; ref: string; upstream: boolean };
+
+// The review branch a team vault's batch commits on and pushes to: the current branch, pushed to its upstream or, when
+// it has none, to the same name on the repository's only remote. Undefined when the batch gets no commit
+// (uncommittable). Throws before git writes anything when the branch is, or pushes to, the default branch of its remote
+// (the remote's HEAD), when that default is not known, or when a branch without an upstream has no single remote.
+export function review(root: string, timeout: number): Review | undefined {
+  if (uncommittable(root, timeout)) return undefined;
+  const branch = git(root, ['symbolic-ref', '-q', 'HEAD'], timeout);
+  const up = upstream(root, timeout);
+  const remotes = up ? [up.remote] : git(root, ['remote'], timeout).split('\n').filter((name) => name !== '');
+  const [name] = remotes;
+  if (remotes.length !== 1 || name === undefined) {
+    throw new Error(`a team vault pushes its review branch, and the repository has ${remotes.length === 0 ? 'no remote' : 'several remotes'}: push the branch once with git push -u <remote> <branch>`);
+  }
+  const head = run(root, ['symbolic-ref', '-q', `refs/remotes/${name}/HEAD`], { timeout });
+  if (head.status !== 0) throw new Error(`the default branch of the remote ${name} is not known: run git remote set-head ${name} --auto`);
+  const base = `refs/heads/${head.stdout.trim().slice(`refs/remotes/${name}/`.length)}`;
+  const ref = up?.ref ?? branch;
+  if (branch === base || ref === base) {
+    const short = (full: string) => full.replace(/^refs\/heads\//, '');
+    const what = branch === base ? `the branch ${short(branch)} is` : `the branch ${short(branch)} pushes to`;
+    throw new Error(`a team vault writes on a review branch, and ${what} ${short(base)}, the default branch of ${name}: switch to a review branch with git switch -c <name>`);
+  }
+  return { remote: name, ref, upstream: up !== undefined };
 }
 
 // Starts a repository in the vault `root`, which must have none, and commits `paths` as its first commit: the commit

@@ -69,7 +69,7 @@ async function write() {
   return { id: added!.id, events };
 }
 
-test('shared batch pulls and pushes: their commit is merged first, the batch commit reaches the remote; a personal or team batch stays local', async () => {
+test('shared batch pulls and pushes: their commit is merged first, the batch commit reaches the remote; a personal batch stays local', async () => {
   profile('shared');
   theirs('other.md', 'their other\n');
   const { id, events } = await write();
@@ -81,13 +81,11 @@ test('shared batch pulls and pushes: their commit is merged first, the batch com
   expect(git(vault, 'status', '--porcelain')).toBe('');
 
   theirs('other.md', 'their second\n');
-  for (const [name, ahead] of [['personal', '1'], ['team', '2']] as const) {
-    profile(name);
-    await write();
-    expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('their other\n');
-    expect(git(remote, 'rev-parse', 'main')).toBe(git(other, 'rev-parse', 'HEAD'));
-    expect(git(vault, 'rev-list', '--count', 'origin/main..HEAD')).toBe(ahead);
-  }
+  profile('personal');
+  await write();
+  expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('their other\n');
+  expect(git(remote, 'rev-parse', 'main')).toBe(git(other, 'rev-parse', 'HEAD'));
+  expect(git(vault, 'rev-list', '--count', 'origin/main..HEAD')).toBe('1');
 });
 
 test('shared batch pulls and pushes a plan: their change to its note is merged first, and the plan line lands beside it', async () => {

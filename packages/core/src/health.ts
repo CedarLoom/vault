@@ -24,7 +24,7 @@ const MONTHLY = ['person-quiet'];
 const PERSONAL = ['person-note', 'contact-detail'];
 const PERSON = ['person-unknown', 'person-quiet'];
 // The checks of a team vault only, whatever the cadence.
-const TEAM = ['note-stale'];
+const TEAM = ['note-stale', 'decision-owner'];
 // The folders whose notes go stale in a team vault when no commit changes them.
 const KNOWLEDGE = new Set(['projects', 'orgs', 'research']);
 // The files the daily run reads in inbox/ and its folders; other dot files (.DS_Store) are not the user's.
@@ -430,6 +430,19 @@ export function check(
       // The latest Log line counts; the note's date or last edit only when it has none.
       const last = dates.sort().at(-1) ?? since(n);
       if (last < minus(date, t.quietPersonDays)) find('person-quiet', n.path, '');
+    }
+  }
+
+  // In a team vault, each accepted decision under `## Decisions` that names no owner, by its line number.
+  if (profile === 'team') {
+    for (const n of notes) {
+      let inDecisions = false;
+      n.rows.forEach((r, i) => {
+        if (/^#{1,2}\s/.test(r)) inDecisions = /^## Decisions\s*$/.test(r);
+        if (inDecisions && /^\s*[-*+] /.test(r) && r.includes('[status:: accepted]') && !/\[owner::\s*[^\]\s]/.test(r)) {
+          find('decision-owner', n.path, `line ${i + 1}`);
+        }
+      });
     }
   }
 
