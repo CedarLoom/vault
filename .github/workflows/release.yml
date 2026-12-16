@@ -52,7 +52,7 @@ jobs:
 
   # The release's sb command to npm by trusted publishing: npm trades the job's OIDC token for a short-lived publish token
   # and signs the provenance; no npm token is stored. npmjs.com must name this repository and release.yml as the
-  # package's trusted publisher. The build step bundles schema, core, index and mcp into dist/sb.js before npm publish
+  # package's trusted publisher. The build step bundles schema, core and index into dist/sb.js before npm publish
   # reads package.json. After a failed publish, rerun failed jobs only: a rerun of all jobs finds the release made, and
   # the job npm then skips.
   npm:
