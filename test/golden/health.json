@@ -83,6 +83,30 @@
       "check": "note-long",
       "path": "research/long.md",
       "detail": ""
+    },
+    {
+      "id": "H-6fcddd97",
+      "check": "link-broken",
+      "path": "daily/2020-01-05.md",
+      "detail": "Sam"
+    },
+    {
+      "id": "H-8db3ac4c",
+      "check": "note-orphan",
+      "path": "research/broken.md",
+      "detail": ""
+    },
+    {
+      "id": "H-8d9842da",
+      "check": "note-orphan",
+      "path": "research/flow.md",
+      "detail": ""
+    },
+    {
+      "id": "H-52502e30",
+      "check": "note-orphan",
+      "path": "research/long.md",
+      "detail": ""
     }
   ],
   "unreadable": [],

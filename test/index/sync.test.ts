@@ -90,9 +90,10 @@ test('derived tables: sync of an index of an older schema version drops every ta
   const db = read(home);
   expect(rows(db, "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").map((row) => row.name)).toEqual([
     'fts', 'fts_config', 'fts_content', 'fts_data', 'fts_docsize', 'fts_idx', 'items', 'meta', 'notes',
+    'notes_fts', 'notes_fts_config', 'notes_fts_content', 'notes_fts_data', 'notes_fts_docsize', 'notes_fts_idx',
   ]);
   expect(rows(db, 'SELECT id, text FROM items')).toEqual([{ id: 'task-1', text: 'Order boxes' }]);
-  expect(rows(db, "SELECT value FROM meta WHERE key = 'schema_version'")).toEqual([{ value: '5' }]);
+  expect(rows(db, "SELECT value FROM meta WHERE key = 'schema_version'")).toEqual([{ value: '6' }]);
 });
 
 test.each(['invalid UTF-8', 'a second hard link'])('a first and a later sync skip a note with %s', (reason) => {
@@ -132,7 +133,7 @@ test('two fresh syncs give identical row dumps', () => {
     const home = folder();
     sync(ask, home);
     const db = read(home);
-    const tables = ['notes', 'items', 'fts', 'meta'];
+    const tables = ['notes', 'items', 'fts', 'notes_fts', 'meta'];
     const all = Object.fromEntries(tables.map((table) => [table, rows(db, `SELECT * FROM ${table} ORDER BY rowid`)]));
     db.close();
     return all;
@@ -227,7 +228,7 @@ test.each(['index.sqlite', 'index.sqlite-wal', 'index.sqlite-shm'])('a symbolic 
 // Every row of the index, in key order, so an incremental index and a rebuild compare by content.
 function dump(db: DatabaseSync) {
   const order: Record<string, string> = {
-    notes: 'path', items: 'id', fts: 'id', meta: 'key',
+    notes: 'path', items: 'id', fts: 'id', notes_fts: 'path', meta: 'key',
   };
   return Object.fromEntries(Object.entries(order).map(([table, by]) => [table, rows(db, `SELECT * FROM ${table} ORDER BY ${by}`)]));
 }
@@ -311,4 +312,33 @@ test('schema.json change: a sync after the vault\'s schema.json changed rebuilds
   writeFileSync(join(source, 'schema.json'), JSON.stringify(schema));
   sync(source, home);
   expect(rows(read(home), 'SELECT id, kind, note FROM items')).toEqual([{ id: 'n1abc', kind: 'note', note: 'projects/a.md' }]);
+});
+
+test('notes_fts holds each note body without front matter, outside inbox/ and archive/, and follows each change', () => {
+  const source = vault({
+    'research/agents.md': '---\nsource: "[[secretword]]"\n---\n# Agents\n\nCafé notes on agents.\n',
+    'research/open.md': '---\n# Open\n',
+    'projects/shop.md': '# Shop\n',
+    'inbox/raw.md': '# Raw agents\n',
+    'archive/2026-12-01/old.md': '# Old agents\n',
+  });
+  const home = folder();
+  sync(source, home);
+  const bodies = () => rows(read(home), 'SELECT path, body FROM notes_fts ORDER BY path');
+  expect(bodies()).toEqual([
+    { path: 'projects/shop.md', body: '# Shop\n' },
+    { path: 'research/agents.md', body: '# Agents\n\nCafé notes on agents.\n' },
+    { path: 'research/open.md', body: '---\n# Open\n' },
+  ]);
+  // The tokenizer folds case and diacritics; front matter is not indexed.
+  const match = (query: string) => rows(read(home), 'SELECT path FROM notes_fts WHERE notes_fts MATCH ? ORDER BY path', query);
+  expect(match('cafe')).toEqual([{ path: 'research/agents.md' }]);
+  expect(match('secretword')).toEqual([]);
+  writeFileSync(join(source, 'research/agents.md'), '# Agents\n\nNow about tools.\n');
+  rmSync(join(source, 'projects/shop.md'));
+  sync(source, home);
+  expect(bodies()).toEqual([{ path: 'research/agents.md', body: '# Agents\n\nNow about tools.\n' }, { path: 'research/open.md', body: '---\n# Open\n' }]);
+  const fresh = folder();
+  sync(source, fresh);
+  expect(dump(read(home))).toEqual(dump(read(fresh)));
 });

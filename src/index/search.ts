@@ -1,4 +1,4 @@
-// Full-text search over the line records of the index in `home`/index.sqlite. It opens the index read-only and writes
+// Full-text search over the line records and the note bodies of the index in `home`/index.sqlite. It opens the index read-only and writes
 // nothing; the caller syncs the index first.
 import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
@@ -59,4 +59,18 @@ export function search(home: string, query: string, filters: Filters = {}): Hit[
     ORDER BY bm25(fts), i.note, i.line${limit === undefined ? '' : ' LIMIT ?'}`)
     .all(...params, ...limit === undefined ? [] : [limit])
     .map((row) => ({ ...row }) as Hit));
+}
+
+// A note whose body holds every word of a query: its path and a snippet of about 12 words around the match, on one line.
+export type NoteHit = { path: string; snippet: string };
+
+// The notes whose body, without front matter, holds every word of the query, best match first by bm25, then by path.
+export function searchNotes(home: string, query: string, limit?: number): NoteHit[] {
+  const terms = words(query);
+  if (terms.length === 0) throw new Error('the query holds no word to search for');
+  return reading(home, (db) => db.prepare(`SELECT n.path, snippet(notes_fts, 1, '', '', '...', 12) AS snippet
+    FROM notes_fts JOIN notes n ON n.rowid = notes_fts.rowid WHERE notes_fts MATCH ?
+    ORDER BY bm25(notes_fts), n.path${limit === undefined ? '' : ' LIMIT ?'}`)
+    .all(terms.map((word) => `"${word}"`).join(' '), ...limit === undefined ? [] : [limit])
+    .map((row) => ({ path: String(row.path), snippet: String(row.snippet).replace(/\s+/g, ' ').trim() })));
 }

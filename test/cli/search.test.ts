@@ -94,3 +94,22 @@ test('get search id: finds Obsidian block ids and provisional ids, including a c
     [0, 'projects/z-copy.md:3 - [ ] Collect the receipt ^task-1\n', ''],
   ]);
 });
+
+test('search notes: --notes finds note bodies by bm25 with a snippet, as text or JSON, and takes no record filter', () => {
+  const dir = home();
+  mkdirSync(join(dir, 'vault', 'research'), { recursive: true });
+  writeFileSync(join(dir, 'vault', 'research', 'tides.md'), '---\nsource: zebrafish\n---\n# Tides\n\nThe moon pulls the tides twice a day.\n');
+  writeFileSync(join(dir, 'vault', 'research', 'moon.md'), '# Moon\n\nThe moon, the moon and the moon again: its tides.\n');
+  const text = run(dir, ['search', 'moon tides', '--notes']);
+  expect([text.stdout, text.stderr, text.status]).toEqual([
+    'research/moon.md # Moon The moon, the moon and the moon again: its tides.\nresearch/tides.md # Tides The moon pulls the tides twice a day.\n', '', 0,
+  ]);
+  const json = run(dir, ['search', 'tides', '--notes', '--limit', '1', '--json']);
+  expect([JSON.parse(json.stdout), json.stderr, json.status]).toEqual([[{ path: 'research/tides.md', snippet: '# Tides The moon pulls the tides twice a day.' }], '', 0]);
+  // Front matter is no body: its words find nothing.
+  const none = run(dir, ['search', 'zebrafish', '--notes']);
+  expect([none.stdout, none.stderr, none.status]).toEqual(['', 'cvault search: no note matches\n', 1]);
+  const filtered = run(dir, ['search', 'moon', '--notes', '--kind', 'task']);
+  expect([filtered.status, filtered.stderr.split('\n').at(-2)]).toEqual([2, '--notes takes no --kind, --state, --since or --until']);
+  expect(run(dir, ['search', 'moon', '--notes', '--since', '2026-01-01']).status).toBe(2);
+});
