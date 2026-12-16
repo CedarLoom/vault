@@ -88,18 +88,15 @@ test.each([
   expect(note()).toBe(plain);
 });
 
-test('a Slack webhook refuses at a host boundary, not inside another host name', async () => {
+test('a Slack webhook path refuses regardless of host prefix', async () => {
   rmSync(join(vault, 'rules.md'));
-  const hook = `hooks.slack.com/services/T0QX7WZ3K/B0RT2VM5N/${tail.slice(0, 24)}`;
-  expect(screen([], [hook])?.rule).toBe('secret: Slack webhook');
-  for (const text of [hook, `https://${hook}`]) {
+  const pathPart = `/services/T0QX7WZ3K/B0RT2VM5N/${tail.slice(0, 24)}`;
+  expect(screen([], [pathPart])?.rule).toBe('secret: Slack webhook');
+  for (const text of [`https://hooks.slack.com${pathPart}`, `https://sub.hooks.slack.com${pathPart}`, `https://proxy.example${pathPart}`]) {
     const error = await refused([line(text)]);
     expect(error.rule).toBe('secret: Slack webhook');
     expect(note()).toBe(plain);
   }
-  const safe = [line(`https://not-${hook}`), line(`https://sub.${hook}`)];
-  const added = await append(brain, home, read(vault, path), safe, { client: 'cli' });
-  expect(added).toHaveLength(2);
 });
 
 // R7: a refusal and a screen drop are reported by their rule alone, never the text.

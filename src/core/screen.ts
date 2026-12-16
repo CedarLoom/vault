@@ -42,7 +42,7 @@ export const secrets: [string, RegExp][] = [
   ['GitHub token', /gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}/],
   ['GitLab token', /glpat-[A-Za-z0-9_-]{20}/],
   ['Slack token', /(?:xox[abposr]|xapp)-\d+-[A-Za-z0-9-]{8,}/],
-  ['Slack webhook', /(?:^|[^\w.-])hooks\.slack\.com\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/[A-Za-z0-9]+/],
+  ['Slack webhook', /\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/[A-Za-z0-9]+/],
   ['Stripe secret key', /[sr]k_live_[A-Za-z0-9]{20,}/],
   ['Anthropic API key', /sk-ant-[A-Za-z0-9_-]{20,}/],
   ['OpenAI API key', /sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}/],
