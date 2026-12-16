@@ -300,7 +300,7 @@ test('link-broken: a wikilink or embed that no file of the vault resolves, by pa
   write('research/sub/deep.md', '# deep\n');
   write('research/image.png', 'png');
   write('projects/a.md', [
-    '---', 'related: "[[present]]"', '---', '# a', '',
+    '---', 'related: "[[present]]"', 'up: "[[{{date}} x]]"', '---', '# a', '',
     '[[present]], [[present#Heading|shown]], [[PRESENT]], [[research/present.md]], [[#Heading]] and ![[image.png]]',
     '[[sub/deep]], [[deep#^b1c2d3]] and `[[inline]]`', '',
     '| cell | [[present\\|shown]] |', '%% [[commented]] %% <!-- [[hidden]] -->', '',
@@ -321,13 +321,15 @@ test('link-broken: a wikilink or embed that no file of the vault resolves, by pa
 test('note-orphan: a note of a linked kind that no other note links to, a merged note\'s links not counted; other kinds never', () => {
   const { write, health } = scratch();
   write('research/linked.md', '# linked\n\nSee [[self]].\n');
-  write('research/self.md', '# self\n\n[[self]]\n');
+  write('research/self.md', '# self\n\n[[self]] and [[{{title}}]]\n');
+  write('research/{{title}}.md', '# braces\n');
   write('research/kept.md', '# kept\n');
   write('research/folded.md', '---\nmerged_into: "[[kept]]"\n---\n# folded\n\n[[only]] and [[kept]]\n');
   write('research/only.md', '# only\n\n[[linked]]\n');
   write('research/alone.md', '# alone\n\n[[alone]]\n');
   write('projects/lonely.md', '# lonely\n');
   // folded is merged away, so it is not reported; its links to kept and only do not count, and alone links only itself.
+  // A file named like a template variable resolves the link to it, so it is linked.
   assert.deepEqual(strip(health()).filter(([c]) => c === 'note-orphan'), [
     ['note-orphan', 'research/alone.md', ''],
     ['note-orphan', 'research/kept.md', ''],

@@ -70,6 +70,11 @@ function fits(type: string, v: unknown) {
   return typeof v === 'string' && isDate(DATETIME.exec(v)?.[1]);
 }
 
+// Any `{{...}}`, such as `{{title}}`, `{{date}}` or `{{date:YYYY-MM-DD}}`, is a template variable the Templates core
+// plugin (https://obsidian.md/help/plugins/templates) or another plugin, such as Daily notes, fills in: a target holding
+// one that no file resolves is no broken link yet.
+const PLACEHOLDER = /\{\{[^{}]*\}\}/;
+
 // The link targets of a note's rows outside fenced and inline code, as Obsidian reads `[[target]]`, `[[target|shown]]`,
 // `[[target#heading]]`, `[[target#^block]]` and `![[file]]` (https://obsidian.md/help/links): each without its heading,
 // block or display part, and without the backslash that escapes `|` in a table cell. A link to a heading of the same
@@ -77,16 +82,12 @@ function fits(type: string, v: unknown) {
 // also over several lines, hold none; an opener never closed is plain text. In front matter only a text value holds
 // links, such as `project: "[[shop]]"`, as Obsidian reads properties; an unquoted [[link]] is a front-matter-value
 // finding instead.
-// A template variable, such as `{{title}}`, `{{date}}` or `{{date:YYYY-MM-DD}}`, that the Templates core plugin fills in
-// when it inserts a template (https://obsidian.md/help/plugins/templates): a target holding one is no link yet.
-const PLACEHOLDER = /\{\{[^{}]*\}\}/;
-
 function linkTargets(n: Note) {
   const targets = new Set<string>();
   const add = (text: string) => {
     for (const m of uncommented(text.replace(/`[^`\n]*`/g, '')).matchAll(/!?\[\[([^\]|#]*)[^\]]*\]\]/g)) {
       const target = (m[1] ?? '').replace(/\\$/, '').trim();
-      if (target !== '' && !PLACEHOLDER.test(target)) targets.add(target);
+      if (target !== '') targets.add(target);
     }
   };
   const texts = (value: unknown): string[] => (typeof value === 'string' ? [value] :
@@ -398,8 +399,9 @@ export function check(vault: string, schema: Schema, { date = localDate(), filed
     for (const target of linkTargets(n)) {
       const found = resolve(n.path, target);
       // A vault that keeps no personal data gets a contact detail in a target masked, as its Health lines do.
-      if (found === undefined) find('link-broken', n.path, noPersonal ? masked(target) : target);
-      else if (found !== n.path && !merged(n)) inbound.add(found);
+      if (found === undefined) {
+        if (!PLACEHOLDER.test(target)) find('link-broken', n.path, noPersonal ? masked(target) : target);
+      } else if (found !== n.path && !merged(n)) inbound.add(found);
     }
   }
   for (const n of notes) {
