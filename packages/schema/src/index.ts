@@ -30,6 +30,8 @@ export const InlineFields = z.strictObject({
   ref: text,
   owe: Person,
   wait: Person,
+  // Who owns a decision, by name.
+  owner: Person,
   project: text,
   reopens: blockId('t'),
   supersedes: blockId('d'),
@@ -74,7 +76,7 @@ export const Decision = record('decision', 'd', {
   // Decision lines of existing vaults have no leading date.
   date: IsoDate.optional(),
   text,
-  fields: InlineFields.pick({ supersedes: true, ref: true }).extend({ status: DecisionStatus }),
+  fields: InlineFields.pick({ supersedes: true, ref: true, owner: true }).extend({ status: DecisionStatus }),
 });
 export const Log = record('log', 'l', {
   date: IsoDate,
@@ -173,8 +175,8 @@ export const DailyFront = NoteFront;
 // lie is checked where it is used.
 const path = z.string().regex(/^(\/|~\/|~$)/);
 // Who uses the vault: one person, a few people on one vault, or a team with review. A missing key means personal.
-// Setup writes it; a shared vault's batches pull and push (packages/core git.ts), and cvault check reads it for the
-// checks of a team vault.
+// Setup writes it; a shared vault's batches, and a team vault's on a review branch, pull and push (packages/core
+// git.ts), and cvault check reads it for the checks of a team vault.
 export const Profile = z.enum(['personal', 'shared', 'team']);
 export const Config = z.looseObject({
   vault: path,

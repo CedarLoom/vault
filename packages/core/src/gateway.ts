@@ -19,7 +19,7 @@ import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { profileOf } from './config.ts';
-import { commit, first, GIT_TIMEOUT_MS, prepare, pull, push } from './git.ts';
+import { commit, first, GIT_TIMEOUT_MS, prepare, pull, push, review } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { checkSchema, keepsNoPersonalData, meetingOf, parseSchema, type Schema } from './schema.ts';
@@ -504,7 +504,8 @@ function fence(schema: Schema, root: string, notes: string[], noPersonal: Return
 // repository, leaves no record. When a note write fails after earlier ones landed, the batch commits those and throws
 // an error that names the rest; when the first fails, it writes nothing. Known limit: a crash between a note write and
 // the commit leaves the note uncommitted, until the user's-edits commit of the next batch that writes that note takes
-// it in (git.ts). In a vault whose config names the shared profile, the branch's upstream is merged after git's checks,
+// it in (git.ts). In a vault whose config names the shared profile, or the team one on a review branch (git.ts review,
+// which refuses the remote's default branch before git writes anything), the branch's upstream is merged after git's checks,
 // and the notes read again, before the writes, and the branch pushed after the commit (git.ts pull, push): a merge
 // conflict, or a line the merged rules.md refuses, throws ConflictError and writes nothing; a failed fetch or push gives a `sync.failed` event, and the batch
 // stands. A note the caller read before a merge changed it conflicts. After the lock, `onEvent` gets the events
@@ -571,12 +572,20 @@ async function batch(
     fence(schema, locked, targets, noPersonal, op);
     let list = steps(true, locked);
     if (list.length === 0) return [];
+    // A team batch's review branch, before git writes anything: a batch on the remote's default branch writes nothing.
+    let branch;
+    try {
+      branch = profile === 'team' ? review(locked, gitTimeout) : undefined;
+    } catch (error) {
+      throw new Error(`${note}: ${(error as Error).message}; the batch wrote nothing`);
+    }
     // Before the write, so an error of git writes nothing.
     let prepared = list.some((step) => step.keep) ? undefined : prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
     const at = new Date().toISOString();
-    const synced = shared && prepared !== undefined;
+    const synced = (shared || branch !== undefined) && prepared !== undefined;
     const unsynced: VaultEvent[] = [];
-    if (synced && prepared) {
+    // A review branch without an upstream has nothing to merge: its first push makes it.
+    if (synced && prepared && (shared || branch?.upstream)) {
       const { merged, failed, conflicts } = pull(prepared);
       if (conflicts) {
         throw new ConflictError(`${note}: merging the upstream branch conflicts in ${conflicts.join(', ')}; the merge was aborted and the batch wrote nothing: merge it by hand and run again`);
@@ -624,7 +633,7 @@ async function batch(
     }
     // A batch whose commit failed pushes nothing: its writes are not in the branch.
     if (synced && prepared && failures.every(({ what }) => what !== 'not committed')) {
-      const failed = push(prepared);
+      const failed = push(prepared, branch);
       if (failed !== undefined) unsynced.push({ type: 'sync.failed', step: 'push', reason: failed, client, at });
     }
     const added = landed.flatMap((step) => step.added);

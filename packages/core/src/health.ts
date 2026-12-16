@@ -12,6 +12,9 @@ import { keepsNoPersonalData, type Schema } from './schema.ts';
 import { contacts } from './screen.ts';
 import { profileOf } from './config.ts';
 import { inboxFiles, localDate } from './inbox.ts';
+import { parseLine } from './line.ts';
+import { parse } from './note.ts';
+import { unfenced } from './records.ts';
 import { bare, levels } from './sections.ts';
 import { coreFields } from './templates.ts';
 import { DUE, isDate, uncomment } from './values.ts';
@@ -24,7 +27,7 @@ const MONTHLY = ['person-quiet'];
 const PERSONAL = ['person-note', 'contact-detail'];
 const PERSON = ['person-unknown', 'person-quiet'];
 // The checks of a team vault only, whatever the cadence.
-const TEAM = ['note-stale'];
+const TEAM = ['note-stale', 'decision-owner'];
 // The folders whose notes go stale in a team vault when no commit changes them.
 const KNOWLEDGE = new Set(['projects', 'orgs', 'research']);
 // The files the daily run reads in inbox/ and its folders; other dot files (.DS_Store) are not the user's.
@@ -430,6 +433,25 @@ export function check(
       // The latest Log line counts; the note's date or last edit only when it has none.
       const last = dates.sort().at(-1) ?? since(n);
       if (last < minus(date, t.quietPersonDays)) find('person-quiet', n.path, '');
+    }
+  }
+
+  // In a team vault, each accepted decision under `## Decisions` that names no owner, by its line number: the list
+  // lines and fields as records.ts reads them, outside fenced code and the source.
+  if (profile === 'team') {
+    for (const n of notes) {
+      const note = parse(n.text);
+      let line = (note.front?.lines.length ?? 0) + note.lines.length;
+      for (const section of note.sections) {
+        const at = ++line;
+        line += section.lines.length;
+        if (section.level !== 2 || section.title !== 'Decisions') continue;
+        unfenced(section.lines).forEach((text, i) => {
+          const parts = text === undefined ? undefined : parseLine(text);
+          const accepted = parts?.indent === '' && parts.fields.status?.some((v) => v.trim() === 'accepted');
+          if (accepted && !parts.fields.owner?.some((v) => v.trim() !== '')) find('decision-owner', n.path, `line ${at + 1 + i}`);
+        });
+      }
     }
   }
 

@@ -43,9 +43,10 @@ The vault's `schema.json` declares, as `packages/schema` (`VaultSchema`) checks 
 
 `cvault init --profile personal|shared|team` records who uses the vault in `$SECOND_BRAIN_HOME/config.json`; a missing key means `personal`.
 
-- `personal` and `team`: each batch commits to the vault's local repository only.
+- `personal`: each batch commits to the vault's local repository only.
 - `shared`: under the vault lock, each batch fetches the upstream of the current branch and merges it, with no editor, after it commits the user's own edits and before it writes; after its commit it pushes the branch. A merge conflict aborts the merge, names the conflicting files and writes nothing; so does a merge that would overwrite an uncommitted or ignored file. A failed fetch or push goes to stderr: the batch's commits stay local and the next batch's push takes them along.
-- `team`: `cvault check` reports each note of `projects/`, `orgs/` or `research/` whose last commit is 90 days old or more as `<path> note-stale <date>`, from one `git log`. A note with uncommitted changes is left out.
+- `team`: each batch commits on a review branch and syncs as in `shared`, merging and pushing the branch's own upstream and never the default branch. A branch without an upstream is pushed to the repository's only remote under its own name and gets it as its upstream. A batch on the remote's default branch (the `HEAD` of the repository the push goes to, or, when it cannot be reached, as `refs/remotes/<remote>/HEAD` records it, in any letter case), on a branch that pushes to it, with no default known or named, on a detached `HEAD`, during a merge or rebase, without a git identity, or with no single remote or push URL to push to writes nothing and says what to do, such as `git switch --no-track -c <name>`; the host's review then decides what reaches the default branch. A team vault without a repository writes uncommitted, as any profile does. Decision lines take `[owner:: <name>]`, and `cvault check` reports each accepted decision without one as `<path> decision-owner line <n>`.
+- `team`, in `cvault check`: it also reports each note of `projects/`, `orgs/` or `research/` whose last commit is 90 days old or more as `<path> note-stale <date>`, from one `git log`. A note with uncommitted changes is left out.
 
 ## Development
 
