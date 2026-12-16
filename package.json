@@ -22,7 +22,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "rm -rf dist && tsc",
     "prepack": "pnpm build",
     "test": "vitest run",
     "vt": "node .github/scripts/vt.mjs"

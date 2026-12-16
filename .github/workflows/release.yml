@@ -2,8 +2,9 @@ name: Release
 
 # Nothing releases until the owner merges the release pull request. release-please keeps one release pull request open
 # from the Conventional Commits on main (release-please-config.json: one version, in package.json). Its merge creates
-# the tag v<x.y.z> and the GitHub Release, and the job npm publishes the package @cedarloom/vault from that tag. A
-# failed publish is recovered by re-running the failed job.
+# the tag v<x.y.z> and the GitHub Release, and the job npm publishes the package @cedarloom/vault from the tagged
+# commit. A failed npm job is recovered by re-running it. When release-please fails after it created the Release, a
+# re-run reports no new release and publishes nothing: the next release, such as a patch, publishes then.
 #
 # The release pull request opens with a GitHub App token when one is configured, so that its required checks run without
 # approval (a pull request changed with GITHUB_TOKEN starts no runs until someone approves them). Without one the job
@@ -33,7 +34,7 @@ jobs:
     outputs:
       release_created: ${{ steps.rp.outputs.release_created }}
       tag_name: ${{ steps.rp.outputs.tag_name }}
-      version: ${{ steps.rp.outputs.version }}
+      sha: ${{ steps.rp.outputs.sha }}
     steps:
       - id: app-token
         if: ${{ vars.RELEASE_APP_CLIENT_ID != '' }}
@@ -67,7 +68,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          # The commit release-please tagged: a bare tag name would check out a branch of that name first.
+          ref: ${{ needs.release-please.outputs.sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       # Node.js 26 ships npm 11, which trusted publishing needs (11.5.1 or later).

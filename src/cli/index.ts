@@ -14,7 +14,7 @@ import { decisionCommand } from './supersede.ts';
 
 type Command = (args: string[]) => number | Promise<number>;
 
-// src/ and dist/ both sit one level below the package root.
+// src/cli/ and dist/cli/ both sit two levels below the package root.
 const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
 
 // The commands of `cvault`, by name: a new command registers here.
