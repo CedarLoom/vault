@@ -1,5 +1,4 @@
-# Version updates for the `uses:` pins (SHA plus version comment) and the npm dependencies of the workspace's
-# package.json files.
+# Version updates for the `uses:` pins (SHA plus version comment) and the npm dependencies of package.json.
 # Not covered: node-version, pinned by hand in the workflows, and the tool versions pinned in the reusable workflows of
 # CedarLoom/.github and LandinHaus/workflows. Each version update waits until the release is 3 days old (cooldown): a
 # release withdrawn within that time never reaches a version-update pull request. Security updates of the actions are

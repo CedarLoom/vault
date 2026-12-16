@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The packages' build, the tests under Vitest from the dev dependencies, and the packed cli, on Node.js 26, on Linux.
+  # The build, the tests under Vitest from the dev dependencies, and the packed package, on Node.js 26, on Linux.
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -29,35 +29,19 @@ jobs:
           node-version: 26.15.0
       - name: Install
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build the packages
-        run: pnpm -r build
+      - name: Build
+        run: pnpm build
       - name: Strict TypeScript configs
         run: node .github/scripts/strict-tsconfig.mjs
       - name: Tests
         run: pnpm test
-      # The tarball that release.yml publishes: installed alone, without the workspace, cvault runs.
-      - name: The packed cli installs and runs alone
+      # The tarball that release.yml publishes: installed alone, without the repository, cvault runs.
+      - name: The packed package installs and runs alone
         run: |
           T=$(mktemp -d)
-          (cd packages/cli && npm pack --dry-run --json --foreground-scripts=false > "$T/pack.json" 2> "$T/pack.err")
-          if grep -Eq 'bin\[cvault\].*removed|No bin file found' "$T/pack.err"; then
-            cat "$T/pack.err" >&2
-            exit 1
-          fi
-          node -e 'const [p] = process.argv.slice(1); const files = JSON.parse(require("node:fs").readFileSync(p, "utf8"))[0]?.files?.map((f) => f.path) ?? []; for (const need of ["dist/cvault.js", "package.json"]) if (!files.includes(need)) throw new Error(`missing ${need} in ${JSON.stringify(files)}`);' "$T/pack.json"
-          mkdir -p "$T/pkg/dist"
-          cp packages/cli/package.json "$T/pkg/package.json"
-          cp packages/cli/dist/cvault.js "$T/pkg/dist/cvault.js"
-          env -i PATH="$PATH" HOME="$T" npm_config_cache="$T/npm-cache" npm_config_update_notifier=false npm_config_offline=true npm --prefix "$T/pkg" pkg fix --offline --no-update-notifier > "$T/fix.out" 2> "$T/fix.err"
-          if [ -s "$T/fix.err" ]; then
-            cat "$T/fix.err" >&2
-            exit 1
-          fi
-          diff -u packages/cli/package.json "$T/pkg/package.json"
-          (cd packages/cli && npm pack --pack-destination "$T")
-          tar -xzOf "$T"/*.tgz package/package.json | node -e 'const fs = require("node:fs"); const bin = JSON.parse(fs.readFileSync(0, "utf8")).bin; if (JSON.stringify(bin) !== "{\"cvault\":\"dist/cvault.js\"}") throw new Error(`unexpected bin ${JSON.stringify(bin)}`);'
+          npm pack --pack-destination "$T"
           npm install --global --prefix "$T" "$T"/*.tgz
-          test "$("$T/bin/cvault" --version)" = "$(node -p 'require("./packages/cli/package.json").version')"
+          test "$("$T/bin/cvault" --version)" = "$(node -p 'require("./package.json").version')"
           export HOME="$T" CVAULT_HOME="$T/config"
           "$T/bin/cvault" init --vault "$T/vault" --schema test/fixtures/product/schema.json
 

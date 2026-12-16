@@ -19,7 +19,7 @@ Initialize a vault with a product's `schema.json`, such as the one of CedarLoom/
 cvault init --vault ~/my-vault --schema /path/to/schema.json
 ```
 
-Commands register in `packages/cli/src/index.ts`:
+Commands register in `src/cli/index.ts`:
 
 - `cvault init`, `cvault ensure`, `cvault starter`
 - `cvault add achievement`, `cvault decision supersede`, `cvault forget`
@@ -30,7 +30,7 @@ Commands register in `packages/cli/src/index.ts`:
 
 ## schema.json
 
-The vault's `schema.json` declares, as `packages/schema` (`VaultSchema`) checks it, everything the core knows of the vault. The core names no note kind or record kind of its own; only `cvault daily apply` files into the fixed folders of its daily run (`projects/`, `people/`, `daily/`, `research/`).
+The vault's `schema.json` declares, as `src/schema` (`VaultSchema`) checks it, everything the core knows of the vault. The core names no note kind or record kind of its own; only `cvault daily apply` files into the fixed folders of its daily run (`projects/`, `people/`, `daily/`, `research/`).
 
 - `type` and `version`: the product and the schema version, 2. Any other version is refused.
 - `folders`: the top-level folders `cvault init` and `cvault ensure` create, each with optional rules: `refuse` (no write lands there), `forgettable` (the folder of person notes `cvault forget` deletes from) and `noSymlink`.
@@ -58,7 +58,7 @@ The config folder is `$CVAULT_HOME`, else `~/.config/cvault`. Its `config.json` 
 
 ```sh
 pnpm install
-pnpm -r build
+pnpm build
 node .github/scripts/strict-tsconfig.mjs
 pnpm test
 ```

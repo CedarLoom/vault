@@ -1,10 +1,10 @@
 name: Release
 
 # Nothing releases until the owner merges the release pull request. release-please keeps one release pull request open
-# from the Conventional Commits on main (release-please-config.json: one version for every package under packages/).
-# Its merge creates the tag v<x.y.z> and the GitHub Release, and the job npm publishes the cvault command
-# (packages/cli) as @cedarloom/vault. A manual dispatch with the `tag` input skips release-please and publishes that
-# existing release tag to npm directly.
+# from the Conventional Commits on main (release-please-config.json: one version, in package.json). Its merge creates
+# the tag v<x.y.z> and the GitHub Release, and the job npm publishes the package @cedarloom/vault from the tagged
+# commit. A failed npm job is recovered by re-running it. When release-please fails after it created the Release, a
+# re-run reports no new release and publishes nothing: the next release, such as a patch, publishes then.
 #
 # The release pull request opens with a GitHub App token when one is configured, so that its required checks run without
 # approval (a pull request changed with GITHUB_TOKEN starts no runs until someone approves them). Without one the job
@@ -12,24 +12,19 @@ name: Release
 on:
   push:
     branches: [main]
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Existing release tag to publish to npm (v<x.y.z>); leave empty to run release-please"
-        required: false
-        type: string
 
 permissions: {}
 
 jobs:
   release-please:
-    if: github.repository == 'CedarLoom/vault' && github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    if: github.repository == 'CedarLoom/vault'
     runs-on: ubuntu-latest
     # The App's private key is a secret of this environment, which only runs on main.
     environment: release
     timeout-minutes: 10
     # A later push never cancels a running run. It can replace a pending one, the release merge's included: the later
-    # run then creates the tag and the Release from the merged release pull request, so the job npm checks out the tag.
+    # run then creates the tag and the Release from the merged release pull request, and the job npm checks out the
+    # tagged commit.
     concurrency:
       group: ${{ github.workflow }}-release-please
       cancel-in-progress: false
@@ -40,7 +35,7 @@ jobs:
     outputs:
       release_created: ${{ steps.rp.outputs.release_created }}
       tag_name: ${{ steps.rp.outputs.tag_name }}
-      version: ${{ steps.rp.outputs.version }}
+      sha: ${{ steps.rp.outputs.sha }}
     steps:
       - id: app-token
         if: ${{ vars.RELEASE_APP_CLIENT_ID != '' }}
@@ -56,117 +51,27 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
 
-  # The release's cvault command to npm by trusted publishing: npm trades the job's OIDC token for a short-lived publish
-  # token and signs the provenance; no npm token is stored. npmjs.com must name this repository, release.yml and the
-  # `release` environment as the package's trusted publisher. The build step bundles schema, core and index into
-  # dist/cvault.js before npm publish reads package.json. If a publish fails or release-please fails after creating the
-  # tag and Release, dispatch this workflow manually with `tag=v<x.y.z>` on main.
+  # The release to npm by trusted publishing: npm trades the job's OIDC token for a short-lived publish token and signs
+  # the provenance; no npm token is stored. npmjs.com must name this repository, release.yml and the `release`
+  # environment as the package's trusted publisher (https://docs.npmjs.com/trusted-publishers).
   npm:
     needs: release-please
-    if: |
-      !cancelled() &&
-      github.repository == 'CedarLoom/vault' &&
-      github.ref == 'refs/heads/main' &&
-      (
-        (needs.release-please.result == 'success' && needs.release-please.outputs.release_created == 'true') ||
-        (needs.release-please.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.tag != '')
-      )
+    if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 10
     concurrency:
-      group: ${{ github.workflow }}-npm-${{ needs.release-please.outputs.tag_name || inputs.tag || github.sha }}
+      group: ${{ github.workflow }}-npm-${{ needs.release-please.outputs.tag_name }}
       cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
     steps:
-      - name: Resolve and validate release tag
-        id: target
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          DISPATCH_TAG: ${{ inputs.tag }}
-          RP_TAG: ${{ needs.release-please.outputs.tag_name }}
-          RP_VERSION: ${{ needs.release-please.outputs.version }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          export LC_ALL=C
-          re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-          sha_re='^[0-9a-f]{40}$'
-          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$DISPATCH_TAG" ]]; then
-            if [[ ! "$DISPATCH_TAG" =~ $re ]]; then
-              echo "Invalid tag input (expected v<x.y.z>)" >&2
-              exit 1
-            fi
-            rel=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${DISPATCH_TAG}" --jq 'select(.draft == false and .prerelease == false) | .tag_name')
-            if [[ "$rel" != "$DISPATCH_TAG" ]]; then
-              echo "Published non-prerelease GitHub Release ${DISPATCH_TAG} not found in ${GITHUB_REPOSITORY}" >&2
-              exit 1
-            fi
-            TAG="$DISPATCH_TAG"
-            VERSION="${DISPATCH_TAG#v}"
-          else
-            if [[ ! "$RP_TAG" =~ $re || "$RP_VERSION" != "${RP_TAG#v}" ]]; then
-              echo "Invalid release-please tag or version" >&2
-              exit 1
-            fi
-            TAG="$RP_TAG"
-            VERSION="$RP_VERSION"
-          fi
-          ref_info=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq 'if type == "object" then [.ref, .object.type, .object.sha] | @tsv else empty end')
-          IFS=$'\t' read -r ref_name obj_type obj_sha <<< "$ref_info"
-          if [[ "$ref_name" != "refs/tags/${TAG}" || ! "$obj_sha" =~ $sha_re ]]; then
-            echo "Git tag refs/tags/${TAG} not found in ${GITHUB_REPOSITORY}" >&2
-            exit 1
-          fi
-          if [[ "$obj_type" == "commit" ]]; then
-            commit_sha="$obj_sha"
-          elif [[ "$obj_type" == "tag" ]]; then
-            tag_info=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${obj_sha}" --jq 'if type == "object" then [.object.type, .object.sha] | @tsv else empty end')
-            IFS=$'\t' read -r target_type commit_sha <<< "$tag_info"
-            if [[ "$target_type" != "commit" || ! "$commit_sha" =~ $sha_re ]]; then
-              echo "Annotated tag ${TAG} does not resolve to a commit" >&2
-              exit 1
-            fi
-          else
-            echo "Git tag ${TAG} points to unsupported object type" >&2
-            exit 1
-          fi
-          main_info=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq 'if type == "object" then [.ref, .object.type, .object.sha] | @tsv else empty end')
-          IFS=$'\t' read -r main_ref main_type main_sha <<< "$main_info"
-          if [[ "$main_ref" != "refs/heads/main" || "$main_type" != "commit" || ! "$main_sha" =~ $sha_re ]]; then
-            echo "Unable to resolve refs/heads/main in ${GITHUB_REPOSITORY}" >&2
-            exit 1
-          fi
-          cmp_status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${commit_sha}...${main_sha}" --jq 'if type == "object" then .status else empty end')
-          if [[ "$cmp_status" != "identical" && "$cmp_status" != "ahead" ]]; then
-            echo "Tag ${TAG} commit ${commit_sha} is not on main (${cmp_status:-unknown})" >&2
-            exit 1
-          fi
-          printf 'tag=%s\nversion=%s\ncommit=%s\n' "$TAG" "$VERSION" "$commit_sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.target.outputs.commit }}
+          # The commit release-please tagged: a bare tag name would check out a branch of that name first.
+          ref: ${{ needs.release-please.outputs.sha }}
           persist-credentials: false
-      - name: Verify package version
-        shell: bash
-        env:
-          VERSION: ${{ steps.target.outputs.version }}
-          COMMIT_SHA: ${{ steps.target.outputs.commit }}
-        run: |
-          set -euo pipefail
-          head_sha=$(git rev-parse HEAD)
-          if [[ "$head_sha" != "$COMMIT_SHA" ]]; then
-            echo "Checked-out HEAD ($head_sha) does not match validated tag commit ($COMMIT_SHA)" >&2
-            exit 1
-          fi
-          pkg_version=$(jq -er .version packages/cli/package.json)
-          if [[ "$pkg_version" != "$VERSION" ]]; then
-            echo "packages/cli/package.json version ($pkg_version) does not match release tag version ($VERSION)" >&2
-            exit 1
-          fi
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       # Node.js 26 ships npm 11, which trusted publishing needs (11.5.1 or later).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -175,28 +80,9 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Build
-        run: pnpm --filter @cedarloom/vault... build
+        run: pnpm build
       - name: Publish @cedarloom/vault
-        shell: bash
-        env:
-          VERSION: ${{ steps.target.outputs.version }}
-        run: |
-          set -euo pipefail
-          err_file=$(mktemp "${RUNNER_TEMP:-/tmp}/npm-view.XXXXXX")
-          trap 'rm -f "$err_file"' EXIT
-          status=0
-          found=$(npm view "@cedarloom/vault@${VERSION}" version 2>"$err_file") || status=$?
-          if [[ "$status" -eq 0 && "$found" == "$VERSION" ]]; then
-            echo "@cedarloom/vault ${VERSION} is on npm already"
-            exit 0
-          fi
-          if [[ "$status" -eq 0 && -z "$found" ]] || { [[ "$status" -ne 0 ]] && grep -Fq 'code E404' "$err_file"; }; then
-            npm publish ./packages/cli --provenance
-            exit 0
-          fi
-          cat "$err_file" >&2
-          echo "Unexpected npm view result for @cedarloom/vault@${VERSION} (exit ${status}, stdout: ${found})" >&2
-          exit 1
+        run: npm publish --provenance --ignore-scripts
 
   # Names the release "<repository> v<version>" and rewrites its notes as one flat list (LandinHaus/handbook decision
   # 0020). A job of its own, so a failed rename reruns alone and holds back nothing else.
