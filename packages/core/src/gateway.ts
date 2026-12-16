@@ -23,7 +23,7 @@ import { commit, first, GIT_TIMEOUT_MS, prepare, pull, push } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { checkSchema, keepsNoPersonalData, meetingOf, parseSchema, type Schema } from './schema.ts';
-import { breaking, rules } from './screen.ts';
+import { breaking, masked, rules } from './screen.ts';
 import { addLines, fenced, homeEntry, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
 
@@ -930,6 +930,13 @@ export async function writeNotes(
   const writes: NoteWrite[] = structuredClone(given);
   let notes = [...new Set(writes.map((write) => write.note))];
   if (notes.length === 0) return { added: [], changed: [], skipped: [] };
+  // In a vault that keeps no personal data, a view line the core built, which the screen does not read, such as a Health
+  // line that names an inbox file, gets each contact detail masked.
+  if (keepsNoPersonalData(schema, profileOf(home))) {
+    for (const write of writes) {
+      if (write.kind === 'view' && write.screen !== undefined) write.lines = write.lines.map((line) => (write.screen!.includes(line) ? line : masked(line)));
+    }
+  }
   if (!isMulti(op) && (notes.length > 1 || writes.some((write) => write.kind !== op))) throw new Error(`a ${op} batch makes ${op} writes to one note`);
   for (const note of notes) noteParts(vault, note);
   const dropped: string[] = [];

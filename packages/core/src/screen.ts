@@ -52,13 +52,22 @@ export const secrets: [string, RegExp][] = [
   ['URL with password', /:\/\/[^\s\/?#@:"<>{|[\]]*:(?!\$\([A-Z_][A-Z0-9_]*\)@|\$[A-Z_][A-Z0-9_]*@|\*+@)[^\s\/?#@"<>{|[\]]+@/],
 ];
 
-// Likely contact details of a person, by kind, which a vault that keeps no personal data refuses. An address followed by
-// a colon, such as git@host:org/repo, is a git remote; a phone number takes a country code, an area code in brackets
-// or the 3-3-4 digits of North America, so a date or a version is none.
+// Likely contact details of a person, by kind, which a vault that keeps no personal data refuses. A git remote is no
+// email address: the user of a URL, as in ssh://git@host/repo, nor an address followed by a colon and a path, as in
+// git@host:org/repo. A phone number takes a country code, an area code in brackets other than a year, a local number
+// that starts with 0, or the 3-3-4 digits of North America; a date, a version or a page range is none.
 export const contacts: [string, RegExp][] = [
-  ['email address', /(?<![\w.%+-])[\w.%+-]+@[a-z\d-]+(?:\.[a-z\d-]+)*\.[a-z]{2,}(?![\w-])(?!\.\w)(?!:)/i],
-  ['phone number', /(?<![\w+])(?:\+\d[\d ().-]{6,}\d|\(\d{2,5}\) ?\d[\d .-]{4,}\d|\d{3}[-. ]\d{3}[-. ]\d{4})(?!\w)/],
+  ['email address', /(?<![\w.%+-])(?<!\/\/)[\w.%+-]+@[a-z\d-]+(?:\.[a-z\d-]+)*\.[a-z]{2,}(?![\w-])(?!\.\w)(?!:\S)/i],
+  ['phone number', new RegExp([
+    String.raw`(?<![\w+.])(?:\+\d{1,3}(?:[ .-]?\(\d{1,4}\))?(?:[ .-]?\d{2,5}){2,5}`,
+    String.raw`\((?!(?:19|20)\d\d\))\d{2,5}\) ?\d{3,4}[ .-]?\d{3,4}`,
+    String.raw`0\d{2,4}[ /-]\d{4,}`,
+    String.raw`\d{3}[-. ]\d{3}[-. ]\d{4})(?![\w.])`,
+  ].join('|'))],
 ];
+
+// The text with each likely contact detail as `?`.
+export const masked = (text: string) => contacts.reduce((out, [, pattern]) => out.replace(new RegExp(pattern.source, `${pattern.flags}g`), '?'), text);
 
 // Each text that breaks a rule, in order, with the first rule it breaks: its name, a rule's heading, `secret: <kind>`
 // or, where `noPersonal` names the vault's profile that keeps no personal data, `personal: <kind>`; and the refusal that

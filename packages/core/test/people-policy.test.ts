@@ -8,6 +8,7 @@ import { healthStep } from '../src/health.ts';
 import {
   type Addition, append, check, forgetPerson, keepsNoPersonalData, parseSchema, read, RuleError, type VaultEvent,
 } from '../src/index.ts';
+import { breaking } from '../src/screen.ts';
 import { schemaFile } from './shipped.ts';
 
 // Second-brain's schema with noPersonalData for the shared and team profiles, in a scratch vault and config folder.
@@ -83,6 +84,39 @@ test('people writes: the daily run plan refuses a person note whole and drops a 
   profile('personal');
   await add('people/Riya Patel.md', 'Mail riya@acme.example, call +49 30 1234 5678');
   expect(note('people/Riya Patel.md')).toContain('riya@acme.example');
+});
+
+test('people writes: the contact patterns refuse addresses and phone numbers, and take remotes, dates, versions and citations', () => {
+  const kinds = (text: string) => breaking([], [text], 'team').get(text)?.rule ?? '-';
+  expect(Object.fromEntries([
+    'Mail riya.patel@acme.example', 'riya@acme.example: she answers', 'Owner riya@acme.example:',
+    'Call +49 30 1234 5678', '+1-202-555-0143', 'Call (030) 123 4567', 'Call 555-123-4567', 'Call Riya on 0151 23456789', '030 1234567',
+    'repo git@github.com:acme/shop.git', 'Repo ssh://git@github.com/acme/shop.git', 'Read Smith (2019) 123-130',
+    'Sprint (14) 2026-12-16 review', 'Velocity +5 (2026-12-16)', 'diff +1234 -567 lines', 'Release v2.0.0 (2026) 12.5.1-beta2',
+    'on 2026-12-16 10:30', '+1 for this', '192.168.100.1',
+  ].map((text) => [text, kinds(text)]))).toEqual({
+    'Mail riya.patel@acme.example': 'personal: email address', 'riya@acme.example: she answers': 'personal: email address',
+    'Owner riya@acme.example:': 'personal: email address', 'Call +49 30 1234 5678': 'personal: phone number',
+    '+1-202-555-0143': 'personal: phone number', 'Call (030) 123 4567': 'personal: phone number',
+    'Call 555-123-4567': 'personal: phone number', 'Call Riya on 0151 23456789': 'personal: phone number', '030 1234567': 'personal: phone number',
+    'repo git@github.com:acme/shop.git': '-', 'Repo ssh://git@github.com/acme/shop.git': '-', 'Read Smith (2019) 123-130': '-',
+    'Sprint (14) 2026-12-16 review': '-', 'Velocity +5 (2026-12-16)': '-', 'diff +1234 -567 lines': '-',
+    'Release v2.0.0 (2026) 12.5.1-beta2': '-', 'on 2026-12-16 10:30': '-', '+1 for this': '-', '192.168.100.1': '-',
+  });
+  expect(breaking([], ['Mail riya@acme.example']).size).toBe(0);
+});
+
+test('people writes: a view line the core built gets its contact details masked in a team vault, and kept in a personal one', async () => {
+  const health = '- Done H-1: moved "inbox/riya@acme.example.eml" to "archive/2026-12-16/riya@acme.example.eml"';
+  const review = (date: string) => writeNotes(schema, home, vault, 'view', [
+    { note: `daily/${date}.md`, fresh: `# ${date}\n`, kind: 'view', view: 'Review', lines: ['### Health', health], screen: [] },
+  ], { client: 'cli', drop: true });
+  profile('team');
+  await review('2026-12-16');
+  expect(note('daily/2026-12-16.md')).toContain('- Done H-1: moved "inbox/?" to "archive/2026-12-16/?"');
+  profile('personal');
+  await review('2026-12-17');
+  expect(note('daily/2026-12-17.md')).toContain(health);
 });
 
 test('people health: a team vault reports each person note and contact detail by kind and line, never the text', () => {
