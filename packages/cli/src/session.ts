@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createSchema, ensureVault, expandHome, isHost, isSessionId, loadSchema, realPath, writePointer } from '@vault/core';
 import type { Config } from '@vault/schema';
-import { configFile, configHome, readConfig, resolveVault, updateConfig } from './config.ts';
+import { configFile, configHome, readConfig, resolveVault } from './config.ts';
 
 // The user's rules and goals, so every skill and the daily run work by them.
 // room: the characters the rest of the context leaves below the cut.
@@ -43,16 +43,7 @@ async function start(dir: string, schema: string, folders: unknown) {
     const vault = ensureVault(config.vault, configFile());
     await createSchema(configHome(), vault, schema, { client: 'cvault' });
     loadSchema(vault);
-    let notice = '';
-    if (Object.hasOwn(parsed, 'people')) {
-      if (parsed.people === 'roles') {
-        notice = '\nsecond-brain notice: roles mode is gone; real names are written in the vault from now on. Tell the user once.';
-      }
-      updateConfig((data) => {
-        delete data.people;
-      });
-    }
-    const head = `second-brain vault: ${vault} (config ${configFile()}).\nsecond-brain core: file ${join(dir, 'core.md')}.${notice}`;
+    const head = `second-brain vault: ${vault} (config ${configFile()}).\nsecond-brain core: file ${join(dir, 'core.md')}.`;
     return `${head}\n\n${guide(config.vault, 9000 - head.length)}`;
   } catch (error) {
     return `second-brain: ${(error as Error).message}`;

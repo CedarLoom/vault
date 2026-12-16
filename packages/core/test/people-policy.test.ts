@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 import { writeNotes } from '../src/gateway.ts';
 import { healthStep } from '../src/health.ts';
 import {
-  type Addition, addAchievement, append, check, forgetPerson, keepsNoPersonalData, parseSchema, read, RuleError, type VaultEvent,
+  type Addition, addAchievement, append, check, forgetPerson, keepsNoPersonalData, parseSchema, read, RuleError,
 } from '../src/index.ts';
 import { breaking, masked } from '../src/screen.ts';
 import { schemaFile } from './shipped.ts';
@@ -73,13 +73,12 @@ test('people writes: the daily run plan refuses a person note whole and drops a 
   await expect(writeNotes(schema, home, vault, 'plan', [
     { note: 'people/Riya Patel.md', kind: 'append', additions: [{ kind: 'log', text: '- 2026-12-16 Met (source: chat)' }] },
   ], { client: 'cli', drop: true })).rejects.toThrow('people/Riya Patel.md is a person note in people/, and the team profile');
-  const events: VaultEvent[] = [];
-  await writeNotes(schema, home, vault, 'plan', [{ note: 'projects/shop.md', kind: 'append', additions: [
+  const { skipped } = await writeNotes(schema, home, vault, 'plan', [{ note: 'projects/shop.md', kind: 'append', additions: [
     { kind: 'log', text: '- 2026-12-16 Shipped (source: chat)' },
     { kind: 'log', text: '- 2026-12-16 Riya is at riya@acme.example (source: chat)' },
-  ] }], { client: 'cli', drop: true, onEvent: (event) => events.push(event) });
+  ] }], { client: 'cli', drop: true });
   expect(note('projects/shop.md')).toMatch(/^# Shop\n\n## Log\n\n- 2026-12-16 Shipped \(source: chat\) \^l[0-9a-z]+\n$/);
-  expect(events.filter((event) => event.type === 'rule.blocked').map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['personal: email address']);
+  expect(skipped).toEqual(['a line for projects/shop.md was left out by the rule "personal: email address"']);
 
   profile('personal');
   await add('people/Riya Patel.md', 'Mail riya@acme.example, call +49 30 1234 5678');
@@ -137,7 +136,7 @@ test('people writes: the person folder is found in any case, and a schema withou
   mkdirSync(join(vault, 'People'));
   writeFileSync(join(vault, 'People/Sam Lee.md'), '# Sam Lee\n');
   await expect(add('People/Sam Lee.md', 'Met Sam')).rejects.toThrow('People/Sam Lee.md is a person note in People/, and the team profile');
-  expect(check(vault, templates, { date: '2026-12-16', all: true, noPersonal: keepsNoPersonalData(schema, 'team') }).findings
+  expect(check(vault, templates, { date: '2026-12-16', noPersonal: keepsNoPersonalData(schema, 'team') }).findings
     .filter((f) => f.check === 'person-note').map((f) => f.path)).toEqual(['People/Sam Lee.md']);
 
   const open = parseSchema(readFileSync(schemaFile, 'utf8'), 'schema.json');
@@ -162,7 +161,7 @@ test('people writes: a view line the core built gets its contact details masked 
 test('people health: a team vault reports each person note and contact detail by kind and line, never the text', () => {
   writeFileSync(join(vault, 'projects/shop.md'), '# Shop\n\n## Commitments\n\n- [ ] Send it [owe:: Sam Lee] (source: chat)\n- Mail sam@acme.example, call +49 30 1234 5678\n');
   const found = (noPersonal: ReturnType<typeof keepsNoPersonalData>) =>
-    check(vault, templates, { date: '2026-12-16', all: true, noPersonal }).findings
+    check(vault, templates, { date: '2026-12-16', noPersonal }).findings
       .filter((f) => ['person-note', 'contact-detail', 'person-unknown'].includes(f.check)).map((f) => `${f.path} ${f.check} ${f.detail}`);
   expect(found(keepsNoPersonalData(schema, 'team'))).toEqual([
     'people/Riya Patel.md person-note ',
@@ -172,15 +171,16 @@ test('people health: a team vault reports each person note and contact detail by
   expect(found(keepsNoPersonalData(schema, 'personal'))).toEqual(['projects/shop.md person-unknown Sam Lee']);
 });
 
-test('people health: the daily run Health step of a team vault counts person notes and skips the person checks', async () => {
+test('people health: the daily run Health step of a team vault finds the person note a personal vault keeps', async () => {
   profile('team');
   const { lines } = await healthStep(schema, home, vault, templates, '2026-12-16', [], { client: 'cli' });
-  const { counts } = JSON.parse(lines.at(-1)!.replace(/^<!-- health (.*) -->$/, '$1'));
-  expect([counts['person-note'], counts['contact-detail'], 'person-unknown' in counts]).toEqual([1, 0, false]);
+  expect(lines).toEqual(['- Ok: 2 notes checked, inbox empty, 1 finding (cvault check lists them).', '- Not checked: inbox (ENOENT).']);
+  profile('personal');
+  expect((await healthStep(schema, home, vault, templates, '2026-12-16', [], { client: 'cli' })).lines).toEqual(['- Ok: 2 notes checked, inbox empty, nothing for you.', '- Not checked: inbox (ENOENT).']);
 });
 
 test('people health: a team vault reports no quiet person, which a personal vault does', () => {
   const quiet = (noPersonal: ReturnType<typeof keepsNoPersonalData>) =>
-    check(vault, templates, { date: '2030-12-16', all: true, noPersonal }).findings.filter((f) => f.check === 'person-quiet').map((f) => f.path);
+    check(vault, templates, { date: '2030-12-16', noPersonal }).findings.filter((f) => f.check === 'person-quiet').map((f) => f.path);
   expect([quiet(keepsNoPersonalData(schema, 'team')), quiet(keepsNoPersonalData(schema, 'personal'))]).toEqual([[], ['people/Riya Patel.md']]);
 });

@@ -24,7 +24,6 @@ const stays = [
   'git history keeps the note as last committed',
   'daily-plan.json in the config folder until the next daily run',
   'index.sqlite in the config folder until its next sync, and its freed pages until SQLite reuses them',
-  'dashboard.html in the config folder, left by an earlier version, until the user deletes it',
 ];
 
 // The matchers of the person: certain by a name or alias no other person note has, unsure by the first name or a

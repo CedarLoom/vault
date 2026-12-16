@@ -3,8 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// A rule of `rules.md`: its heading and its `Skip:` terms, lowercase as typed. An older `Skip line:` line reads as
-// `Skip:`.
+// A rule of `rules.md`: its heading and its `Skip:` terms, lowercase as typed.
 export type Rule = { heading: string; terms: string[] };
 
 // Lowercase in one Unicode form, so a term matches a text whatever form each was typed or pasted in.
@@ -28,7 +27,7 @@ export function rules(root: string): Rule[] {
   for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const heading = /^#{1,6}\s+(.*\S)/.exec(line)?.[1];
     if (heading !== undefined) found.push({ heading, terms: [] });
-    const skip = /^Skip(?: line)?:\s*(.*\S)/i.exec(line)?.[1];
+    const skip = /^Skip:\s*(.*\S)/i.exec(line)?.[1];
     if (skip !== undefined) found.at(-1)?.terms.push(skip.toLowerCase());
   }
   return found;

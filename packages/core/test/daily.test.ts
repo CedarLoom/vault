@@ -186,10 +186,9 @@ test('a conflict names a note of the vault or of the plan: a made-up note is ref
   expect(snapshot()).toEqual(before);
 });
 
-test('screen drops the line: a note the plan creates whose name breaks a rule is not created, nor its Home.md entry, and the message names no note', async () => {
-  // The rule matches only the folder project's path, as its Home.md entry holds it.
+test('a Skip: term in the path of a note the plan creates skips the whole file: nothing of it is filed, and the output names no note', async () => {
+  // The rule matches only the folder project's path.
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Folder\nSkip: clientx/\n');
-  writeFileSync(join(vault, 'Home.md'), '# Home\n\n## Tasks by project\n');
   writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');
   writeFileSync(join(vault, 'inbox/a.txt'), 'a');
   const out = await run({
@@ -198,12 +197,12 @@ test('screen drops the line: a note the plan creates whose name breaks a rule is
       { note: 'projects/web-shop.md', heading: 'Log', lines: ['- 2026-12-06 Shipped'] },
     ] }],
   });
-  expect(out.filter((line) => line.startsWith('Error: '))).toEqual(['Error: a new note was left out by the rule "Folder"']);
+  expect(out.filter((line) => line.startsWith('Error: '))).toEqual([]);
+  expect(out).toContain('skipped a.txt by the rule "Folder"');
   expect(out.join('\n')).not.toMatch(/clientx/i);
   expect(existsSync(join(vault, 'projects/clientx'))).toBe(false);
-  expect(readFileSync(join(vault, 'Home.md'), 'utf8')).toBe('# Home\n\n## Tasks by project\n');
-  expect(readFileSync(join(vault, 'projects/web-shop.md'), 'utf8')).toMatch(/^# web-shop\n\n## Log\n\n- 2026-12-06 Shipped \(source: file a\.txt 2026-12-06\) \^l[0-9a-z]{6}\n$/);
-  expect(existsSync(join(vault, 'inbox/a.txt'))).toBe(false);
+  expect(readFileSync(join(vault, 'projects/web-shop.md'), 'utf8')).toBe('# web-shop\n');
+  expect(existsSync(join(vault, 'inbox/skipped/a.txt'))).toBe(true);
 });
 
 test('a plan line over 4000 characters is refused before any write; one of 4000 is taken', async () => {
@@ -256,8 +255,8 @@ test('an inbox file that changed after the plan was checked stays in inbox/, and
 // A GitHub token built from parts, so no scanner takes it for a real one.
 const token = ['ghp', 'Zq7Xw3Kp9Rt2Vm5Ny8Lb4Hc6Jd1Fg0SaEZq7'].join('_');
 
-test('daily run skips a file: a Skip: term, written either way, in a line of a file skips it whole in any format, and its duplicate; a secret leaves out its line', async () => {
-  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n\n### Pay\nSkip line: salary\n');
+test('daily run skips a file: a Skip: term in a line of a file skips it whole in any format, and its duplicate; a secret leaves out its line', async () => {
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n\n### Pay\nSkip: salary\n');
   writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');
   // UTF-16, as Outlook stores a .msg: the inbox screen reads no term in it.
   const msg = Buffer.from('Deal notes', 'utf16le');
@@ -300,9 +299,8 @@ test('daily run skips a file: a Skip: term, written either way, in a line of a f
   for (const text of ['acmecorp', 'Deal', 'salary', token]) expect(said).not.toContain(text);
 });
 
-test('daily run skips a file: a new note only a skipped file writes gets no Home.md entry', async () => {
+test('daily run skips a file: a new note only a skipped file writes is not created', async () => {
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n');
-  writeFileSync(join(vault, 'Home.md'), '# Home\n\n## Tasks by project\n');
   writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');
   writeFileSync(join(vault, 'inbox/d.msg'), Buffer.from('Kickoff', 'utf16le'));
   writeFileSync(join(vault, 'inbox/e.txt'), 'e');
@@ -318,12 +316,11 @@ test('daily run skips a file: a new note only a skipped file writes gets no Home
       ] },
     ],
   });
-  expect(out.filter((line) => /^(added|skipped|Tasks embed|Error)/.test(line))).toEqual([
+  expect(out.filter((line) => /^(added|skipped|Error)/.test(line))).toEqual([
     'added e.txt to projects/web-shop.md',
     'skipped d.msg by the rule "Clients"',
     'skipped f.msg by the rule "Clients"',
   ]);
-  expect(readFileSync(join(vault, 'Home.md'), 'utf8')).toBe('# Home\n\n## Tasks by project\n');
   expect(existsSync(join(vault, 'projects/kickoff.md'))).toBe(false);
   expect(existsSync(join(vault, 'projects/acmecorp.md'))).toBe(false);
   expect(readFileSync(join(vault, 'projects/web-shop.md'), 'utf8')).toMatch(/^# web-shop\n\n## Log\n\n- 2026-12-06 Shipped \(source: file e\.txt 2026-12-06\) \^l[0-9a-z]{6}\n$/);

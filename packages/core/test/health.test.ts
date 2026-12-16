@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'vitest';
-import { check, ensureVault, summary } from '../src/index.ts';
+import { healthStep } from '../src/health.ts';
+import { check, ensureVault, parseSchema, summary } from '../src/index.ts';
+import { schemaFile } from './shipped.ts';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const dirs: string[] = [];
@@ -82,12 +84,11 @@ function fixture() {
 
 const strip = (r: ReturnType<typeof check>) => r.findings.map(({ check, path, detail }) => [check, path, detail]).sort((a, b) => a.join().localeCompare(b.join()));
 
-test('the check finds each kind of decay on the first run of the month, changes nothing and prints JSON and a summary', () => {
+test('the check finds each kind of decay, changes nothing and prints JSON and a summary', () => {
   const { home, health } = fixture();
   const before = snapshot(home);
   const r = health();
   assert.deepEqual(snapshot(home), before);
-  assert.equal(r.cadence, 'monthly');
   assert.equal(r.notes, 13);
   assert.equal(r.inbox, 2);
   assert.deepEqual(strip(r), [
@@ -116,7 +117,7 @@ test('the check finds each kind of decay on the first run of the month, changes 
   const by = (check, path) => r.findings.find((f) => f.check === check && f.path === path);
   assert.equal(by('inbox-old', 'inbox/scan.pdf').id, 'H-bf621042');
   assert.deepEqual(by('front-matter-missing', 'daily/2020-01-05.md'), { id: 'H-e08afbaa', check: 'front-matter-missing', path: 'daily/2020-01-05.md', detail: 'date' });
-  assert.equal(r.summary, '13 notes checked (monthly), 21 findings.');
+  assert.equal(r.summary, '13 notes checked, 21 findings.');
   assert.equal(health().findings.map((f) => f.id).join(), r.findings.map((f) => f.id).join());
 });
 
@@ -225,35 +226,24 @@ test('each sync conflict copy is named with its note on every run, gets no fix, 
   const missing = r.findings.find((f) => f.check === 'front-matter-missing' && f.path === 'projects/a.sync-conflict-20261209-101500-ABCDEFG.md');
   assert.equal(missing.detail, 'project');
   assert.deepEqual(r.findings.filter((f) => f.fix), []);
-
-  write(`daily/${today()}.md`, `# ${today()}\n\n## Review\n\n### Health\n\n<!-- health {"counts":{}} -->\n`, new Date());
-  const later = health();
-  assert.equal(later.cadence, 'daily');
-  assert.deepEqual(strip(later).filter(([c]) => c === 'conflict-copy'), copies);
+  assert.deepEqual(strip(health()).filter(([c]) => c === 'conflict-copy'), copies);
 });
 
-test('a run after a recorded one in the same week runs only the daily checks, with fixed defaults', () => {
-  const two = new Date(Date.now() - 2 * 864e5);
-  const eight = new Date(Date.now() - 8 * 864e5);
+test('every check runs on each run, also after a run today, with fixed defaults; the Health step writes only its lines, and the check makes nothing the vault lacks', async () => {
   const quiet = scratch();
-  quiet.write('inbox/call.txt', 'call', two);
   quiet.write('projects/billing.md', '# billing\n\n## Tasks\n\n- [ ] Send the draft [due:: 2020-01-02]\n');
-  // The check makes nothing the vault lacks.
   rmSync(quiet.at('poc'), { recursive: true });
-  assert.deepEqual(strip(quiet.health()), [['task-overdue', 'projects/billing.md', 'Send the draft']]);
-  assert.equal(existsSync(quiet.at('poc')), false);
-  quiet.write(`daily/${today()}.md`, `# ${today()}\n\n## Review\n\n### Health\n\n<!-- health {"counts":{}} -->\n`, new Date());
+  quiet.write(`daily/${today()}.md`, `# ${today()}\n\n## Review\n\n### Health\n\n- Ok: 1 notes checked, 1 findings.\n`, new Date());
   const r = quiet.health();
-  assert.equal(r.cadence, 'daily');
-  assert.deepEqual(r.findings, []);
-  assert.deepEqual(Object.keys(r.counts), ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown']);
-  assert.deepEqual(r.notChecked, ['weekly checks (on the first run of the week)', 'monthly checks (on the first run of the month)']);
-
-  const oldInbox = scratch();
-  mkdirSync(oldInbox.at('inbox/general'));
-  oldInbox.write('inbox/general/call.txt', 'call', eight);
-  oldInbox.write(`daily/${today()}.md`, `# ${today()}\n\n## Review\n\n### Health\n\n<!-- health {"counts":{}} -->\n`, new Date());
-  assert.deepEqual(strip(oldInbox.health()), [['inbox-old', 'inbox/general/call.txt', new Date(eight.getTime() - eight.getTimezoneOffset() * 60000).toISOString().slice(0, 10)]]);
+  assert.deepEqual(strip(r), [['task-overdue', 'projects/billing.md', 'Send the draft']]);
+  assert.equal(existsSync(quiet.at('poc')), false);
+  assert.deepEqual(Object.keys(r.counts), ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate',
+    'alias-twice', 'person-unknown', 'project-stale', 'task-undated', 'task-overdue', 'task-twice', 'note-long', 'person-quiet']);
+  assert.deepEqual(r.notChecked, []);
+  const config = quiet.at('../config');
+  mkdirSync(config);
+  const step = await healthStep(parseSchema(readFileSync(schemaFile, 'utf8'), 'schema.json'), config, quiet.vault, quiet.templates, today(), [], { client: 'cli' });
+  assert.deepEqual(step.lines, ['- Ok: 4 notes checked, inbox empty, 1 finding (cvault check lists them).']);
 });
 
 test('two open tasks with one ref are the same task, a ref tells tasks of one text apart, a URL ref keeps its path case, and a line without one matches by text', () => {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { LineRecord } from '@vault/schema';
-import { type Addition, append, check, read, records, type VaultEvent } from '../src/index.ts';
+import { type Addition, append, check, read, records } from '../src/index.ts';
 import { parse } from '../src/note.ts';
 import { brain } from './shipped.ts';
 
@@ -61,15 +61,13 @@ afterEach(() => {
 });
 
 async function write() {
-  const events: VaultEvent[] = [];
-  const [added] = await append(brain, home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) });
-  return { id: added!.id, events };
+  const [added] = await append(brain, home, read(vault, path), [log], { client: 'cli' });
+  return { id: added!.id };
 }
 
 test('team batch commits on its branch: the first batch pushes a new review branch with its upstream, a later one merges it first', async () => {
   git(vault, 'switch', '-q', '-c', 'riya-notes');
   const first = await write();
-  expect(first.events.map((event) => event.type)).toEqual(['item.added']);
   expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cli: append ${first.id} to projects/billing.md`);
   expect(git(remote, 'rev-parse', 'riya-notes')).toBe(git(vault, 'rev-parse', 'HEAD'));
   expect(git(vault, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/riya-notes');
@@ -81,7 +79,6 @@ test('team batch commits on its branch: the first batch pushes a new review bran
   git(other, 'commit', '-q', '-am', 'their other');
   git(other, 'push', '-q');
   const second = await write();
-  expect(second.events.map((event) => event.type)).toEqual(['item.added']);
   expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('their other\n');
   expect(git(remote, 'rev-parse', 'riya-notes')).toBe(git(vault, 'rev-parse', 'HEAD'));
   expect(git(remote, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'main'));
@@ -126,8 +123,7 @@ test('team batch pushes to its review branch: an unborn branch configured to tra
   git(vault, 'config', 'branch.fresh.remote', 'origin');
   git(vault, 'config', 'branch.fresh.merge', 'refs/heads/main');
   const main = git(remote, 'rev-parse', 'main');
-  const { events } = await write();
-  expect(events.map((event) => event.type)).toEqual(['item.added']);
+  await write();
   expect(git(remote, 'rev-parse', 'fresh')).toBe(git(vault, 'rev-parse', 'HEAD'));
   expect(git(remote, 'rev-parse', 'main')).toBe(main);
 });
@@ -183,7 +179,7 @@ test('team decision owner: a decision line takes an owner, and cvault check repo
   const templates = join(dir, 'templates');
   mkdirSync(templates);
   cpSync(join(repo, 'test/fixtures/product/templates/core.md'), join(templates, 'core.md'));
-  const report = (name: 'personal' | 'team') => check(vault, templates, { date: '2026-12-16', all: true, profile: name });
+  const report = (name: 'personal' | 'team') => check(vault, templates, { date: '2026-12-16', profile: name });
   expect([report('team').counts['decision-owner'], report('personal').counts['decision-owner']]).toEqual([0, undefined]);
   writeFileSync(join(vault, 'projects/shop.md'), [
     '# Shop', '', '## Decisions ##', '', '- Ship in March [status:: accepted] (source: chat)', '- Use one region [status:: superseded] (source: chat)',

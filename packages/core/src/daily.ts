@@ -347,11 +347,10 @@ function review(home: string, vault: string, plan: Plan, healthLines: string[]) 
   return { lines: out, screen: [...new Set(screen)] };
 }
 
-// `cvault daily apply`: checks the plan whole, then writes its lines and each new project note's Tasks embed in Home.md as
-// one batch (op `plan`), moves each planned file to archive/<date>/ (a file of inbox/<folder>/ to
+// `cvault daily apply`: checks the plan whole, then writes its lines as one batch (op `plan`), moves each planned file to archive/<date>/ (a file of inbox/<folder>/ to
 // archive/<date>/<folder>/), duplicates last, or a file a Skip: term marks to inbox/skipped/, records the archive moves
 // in one commit (commitMoves), runs the Health step and writes the review to daily/<date>.md. Yields each
-// line to print as its step is done, and the Error of a part left out, such as a Home.md entry, while the run goes on.
+// line to print as its step is done, and the Error of a part left out, such as a line a rule skips, while the run goes on.
 // A run that stops after the batch leaves the files it did not move in inbox/, each with its hash stored, so a rerun
 // refuses to file one again and takes it only as a duplicate.
 export async function* applyPlan(home: string, vault: string, templates: string, raw: unknown, date: string, options: Options) {
@@ -370,14 +369,16 @@ export async function* applyPlan(home: string, vault: string, templates: string,
   }
   if (fenced(rowsOf(day))) throw new Error(`${name} ends inside a code fence that never closes; close it and run again`);
   const exists = (note: string) => lstatSync(join(vault, note), { throwIfNoEntry: false })?.isFile() ?? false;
-  // A Skip: term, written either way (rules.ts), marks a whole message: a file whose planned lines, or the first line
-  // of a note it creates, hold one goes to inbox/skipped/ whole in every format, and so does a duplicate of it. The
-  // batch's drop leaves out a likely secret, and a term in a conflict line, in a note path or a
-  // Home.md entry. The plan goes on without them, and without a conflict on a note only they write.
+  // A Skip: term marks a whole message: a file whose planned lines, or the first line or the path below its folder of a
+  // note it creates, hold one goes to inbox/skipped/ whole in every format, and so does a duplicate of it, as the
+  // gateway's screen of the plan batch reads the same texts. The batch's drop leaves out a likely secret and a term in a
+  // conflict line. The plan goes on without them, and without a conflict on a note that does not exist after the batch.
   const marked = new Map<Entry, string>();
   const ruleSet = readRules(vault);
   for (const f of checked.files.filter((x) => !x.duplicate)) {
-    const texts = f.writes.flatMap((w) => [...textsOf(w), ...(w.fresh !== undefined && !exists(w.note) ? [w.fresh.replace(/\n$/, '')] : [])]);
+    const texts = f.writes.flatMap((w) => exists(w.note) ? textsOf(w) : [
+      ...textsOf(w), ...(w.fresh === undefined ? [] : [w.fresh.replace(/\n$/, '')]), w.note.slice(w.note.indexOf('/') + 1).replace(/\.md$/, ''),
+    ]);
     const rule = ruleSet.find((r) => r.terms.some((term) => texts.some((text) => holds(text, term))));
     if (rule) marked.set(f, rule.heading);
   }
@@ -386,19 +387,10 @@ export async function* applyPlan(home: string, vault: string, templates: string,
     if (twin) marked.set(f, twin[1]);
   }
   const files = checked.files.filter((f) => !marked.has(f));
-  const kept = (note: string) => exists(note) || files.some((f) => f.writes.some((w) => w.note === note));
-  const plan: Plan = {
-    files, conflicts: checked.conflicts.filter(([note]) => kept(note)),
-  };
-  const writes = plan.files.flatMap((f) => f.writes);
-  // A project note the plan creates gets its Tasks embed in Home.md.
-  const created = [...new Set(writes.filter((w) => w.note.startsWith('projects/') && !lstatSync(join(vault, w.note), { throwIfNoEntry: false })).map((w) => w.note))];
-  const home_ = created.map((note): NoteWrite => ({ note: 'Home.md', kind: 'home', project: note.slice('projects/'.length, -'.md'.length) }));
   // A line the screen finds is left out and reported, and the run goes on.
-  const { changed, skipped } = await writeNotes(schema, home, vault, 'plan', [...writes, ...home_], { ...options, drop: true });
+  const { changed, skipped } = await writeNotes(schema, home, vault, 'plan', files.flatMap((f) => f.writes), { ...options, drop: true });
+  const plan: Plan = { files, conflicts: checked.conflicts.filter(([note]) => exists(note)) };
   for (const f of plan.files) for (const note of new Set(f.writes.map((w) => w.note))) if (changed.includes(note)) yield `added ${f.file} to ${note}`;
-  const homeText = changed.includes('Home.md') ? readFileSync(join(vault, 'Home.md'), 'utf8') : '';
-  for (const note of created) if (homeText.includes(`![[${note.slice(0, -'.md'.length)}#Tasks]]`)) yield `Tasks embed of ${note} in Home.md`;
   for (const message of skipped) yield new Error(message);
   const archived: string[] = [];
   // When a move stops the run, the files moved before it still get their commit; the move's error is thrown after it.

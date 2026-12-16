@@ -1,7 +1,21 @@
 // Full-text search over the line records of the index in `home`/index.sqlite. It opens the index read-only and writes
 // nothing; the caller syncs the index first.
-import type { SQLInputValue } from 'node:sqlite';
-import { reading } from './query.ts';
+import { join } from 'node:path';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+
+// Runs `query` on the index in `home`, opened read-only, in one read transaction: every read of `query` sees the same
+// snapshot, though a sync commits in between. Closing the database ends a transaction a throw left open.
+function reading<T>(home: string, query: (db: DatabaseSync) => T): T {
+  const db = new DatabaseSync(join(home, 'index.sqlite'), { readOnly: true });
+  try {
+    db.exec('BEGIN');
+    const result = query(db);
+    db.exec('COMMIT');
+    return result;
+  } finally {
+    db.close();
+  }
+}
 
 export type Filters = {
   // A hit has one of the kinds or states given; none given lets every one pass.

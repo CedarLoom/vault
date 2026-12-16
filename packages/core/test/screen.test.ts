@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { writeNotes } from '../src/gateway.ts';
-import { type Addition, append, read, RuleError, type VaultEvent } from '../src/index.ts';
+import { rules as readRules } from '../src/screen.ts';
+import { type Addition, append, read, RuleError } from '../src/index.ts';
 import { brain } from './shipped.ts';
 
 // A scratch config folder and vault per test: never the real ones.
@@ -14,7 +15,7 @@ const path = 'projects/billing.md';
 const plain = '# Billing\n\n## Log\n\n- 2026-12-01 Started (source: chat)\n';
 const rules = [
   '# Rules', '', '## Employer rules', '', 'No figures before they are public.', '', '## Your rules', '',
-  '### Pay', '', 'Skip line: salary', '', '### Payroll channel', '', 'Skip: #payroll', '',
+  '### Pay', '', 'Skip: salary', '', '### Payroll channel', '', 'Skip: #payroll', '',
 ].join('\n');
 
 beforeEach(() => {
@@ -34,15 +35,20 @@ const note = () => readFileSync(join(vault, path), 'utf8');
 // Built from parts, so no scanner takes the test's fakes for real secrets.
 const tail = 'Zq7Xw3Kp9Rt2Vm5Ny8Lb4Hc6Jd1Fg0SaE'.repeat(2);
 
-async function refused(additions: Addition[], onEvent?: (event: VaultEvent) => void) {
-  const error = await append(brain, home, read(vault, path), additions, { client: 'cli', onEvent }).then(
+async function refused(additions: Addition[]) {
+  const error = await append(brain, home, read(vault, path), additions, { client: 'cli' }).then(
     () => undefined, (error: unknown) => error,
   );
   expect(error).toBeInstanceOf(RuleError);
   return error as RuleError;
 }
 
-test('a skip line term refuses the whole batch with the rule heading and leaves the note unchanged', async () => {
+test('a Skip line: heading of an older rules.md is no rule the screen applies', () => {
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n### Pay\n\nSkip line: salary\n');
+  expect(readRules(vault)).toEqual([{ heading: 'Rules', terms: [] }, { heading: 'Pay', terms: [] }]);
+});
+
+test('a Skip: term refuses the whole batch with the rule heading and leaves the note unchanged', async () => {
   const error = await refused([clean, line('Asked Sam about his SALARY band')]);
   expect(error.rule).toBe('Pay');
   expect(error.message).toBe('refused by the rule "Pay" in rules.md');
@@ -51,8 +57,8 @@ test('a skip line term refuses the whole batch with the rule heading and leaves 
   expect(note()).toBe(`${plain}${added.text}\n`);
 });
 
-test('a skip line term matches the text in another Unicode form', async () => {
-  writeFileSync(join(vault, 'rules.md'), `${rules}\n### Jose\n\nSkip line: Jos\u00e9\n`);
+test('a Skip: term matches the text in another Unicode form', async () => {
+  writeFileSync(join(vault, 'rules.md'), `${rules}\n### Jose\n\nSkip: Jos\u00e9\n`);
   const error = await refused([line('Met JOSE\u0301 at the fair')]);
   expect(error.rule).toBe('Jose');
   expect(note()).toBe(plain);
@@ -82,20 +88,16 @@ test.each([
   expect(note()).toBe(plain);
 });
 
-// R7: a refusal and a screen drop are reported by their rule.blocked event alone, which holds no text.
-test('blocked writes nothing: a refused append and a screen drop each emit one rule.blocked and leave the config folder as it was', async () => {
+// R7: a refusal and a screen drop are reported by their rule alone, never the text.
+test('blocked writes nothing: a refused append and a screen drop name their rule and leave the config folder as it was', async () => {
   const before = readdirSync(home);
-  const events: VaultEvent[] = [];
-  const error = await refused([line('Posted in #payroll')], (event) => events.push(event));
+  const error = await refused([line('Posted in #payroll')]);
   expect(error.rule).toBe('Payroll channel');
-  expect(events).toEqual([{ type: 'rule.blocked', rule: 'Payroll channel', client: 'cli', at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) }]);
   expect(readdirSync(home)).toEqual(before);
-  events.length = 0;
   const result = await writeNotes(brain, home, vault, 'plan', [{ note: path, kind: 'append', additions: [line('Salary band')] }], {
-    client: 'cli', drop: true, onEvent: (event) => events.push(event),
+    client: 'cli', drop: true,
   });
   expect(result.skipped).toEqual(['a line for projects/billing.md was left out by the rule "Pay"']);
-  expect(events).toEqual([{ type: 'rule.blocked', rule: 'Pay', client: 'cli', at: expect.any(String) }]);
   expect(readdirSync(home)).toEqual(before);
   expect(note()).toBe(plain);
 });

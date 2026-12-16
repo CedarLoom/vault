@@ -29,33 +29,12 @@ function setup(config: Record<string, unknown>) {
   return { start, readCfg, vault };
 }
 
-test('roles notice once: people "roles" prints one notice and drops the key; other values drop quietly; missing key gets none', () => {
-  const notice = 'second-brain notice: roles mode is gone; real names are written in the vault from now on. Tell the user once.';
-
-  // With people: "roles", the first session start prints the notice and removes the key; the second prints none.
-  const roles = setup({ profile: 'personal', people: 'roles' });
-  const first = roles.start();
-  expect([first.stderr, first.status]).toEqual(['', 0]);
-  expect(first.stdout).toContain(notice);
-  expect(roles.readCfg()).not.toHaveProperty('people');
-  expect(roles.readCfg().profile).toBe('personal');
-
-  const second = roles.start();
-  expect([second.stderr, second.status]).toEqual(['', 0]);
-  expect(second.stdout).not.toContain('roles mode is gone');
-
-  // With another people value, the key is dropped silently with no notice.
-  const names = setup({ people: 'names' });
-  const namesRun = names.start();
-  expect([namesRun.stderr, namesRun.status]).toEqual(['', 0]);
-  expect(namesRun.stdout).not.toContain('roles mode is gone');
-  expect(names.readCfg()).not.toHaveProperty('people');
-
-  // Without a people key, no notice is printed.
-  const plain = setup({});
-  const plainRun = plain.start();
-  expect([plainRun.stderr, plainRun.status]).toEqual(['', 0]);
-  expect(plainRun.stdout).not.toContain('roles mode is gone');
+test('people key: a session start leaves a config with a people key as it is and prints no notice for it', () => {
+  const { start, readCfg } = setup({ profile: 'personal', people: 'roles' });
+  const run = start();
+  expect([run.stderr, run.status]).toEqual(['', 0]);
+  expect(run.stdout).not.toContain('roles');
+  expect(readCfg()).toEqual(expect.objectContaining({ people: 'roles', profile: 'personal' }));
 });
 
 test('schema.json session start: a session start writes a missing schema.json, keeps one that is there and names an invalid one', () => {

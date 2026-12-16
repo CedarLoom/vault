@@ -4,7 +4,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { forgetPerson, previewForget } from '../src/forget.ts';
-import { ConflictError, type VaultEvent } from '../src/gateway.ts';
+import { ConflictError } from '../src/gateway.ts';
 import { withSchema } from './shipped.ts';
 
 // A scratch config folder and vault per test, and a git identity of their own.
@@ -76,11 +76,9 @@ test('forget deletes the note: the preview lists the mentions and writes nothing
   expect(tree()).toEqual(before);
   expect(readdirSync(home)).toEqual([]);
 
-  const events: VaultEvent[] = [];
-  expect(await forgetPerson(home, vault, person, { ...options, onEvent: (event) => events.push(event) })).toEqual(preview);
+  expect(await forgetPerson(home, vault, person, options)).toEqual(preview);
   const { [person]: _, ...rest } = before;
   expect(tree()).toEqual(rest);
-  expect(events).toEqual([{ type: 'person.forgotten', at: expect.any(String) }]);
   expect(git('log', '--format=%s').trim().split('\n')).toEqual(['test: forget a person', 'start']);
   expect(git('show', '--name-status', '--format=', 'HEAD').trim()).toBe('D\tpeople/Sam Lee.md');
 });

@@ -23,10 +23,10 @@ Commands register in `packages/cli/src/index.ts`:
 
 - `cvault init`, `cvault ensure`, `cvault starter`
 - `cvault add achievement`, `cvault decision supersede`, `cvault forget`
-- `cvault get`, `cvault search`, `cvault open`, `cvault check`
+- `cvault get`, `cvault search`, `cvault check`
 - `cvault rules screen`, `cvault rules audit`, `cvault inbox`
 - `cvault daily apply`, `cvault daily duplicates`, `cvault daily transcripts`, `cvault daily msg`
-- `cvault session start`, `cvault session end`, `cvault obsidian open`, `cvault obsidian prepare`
+- `cvault session start`, `cvault session end`, `cvault obsidian prepare`
 
 ## schema.json
 

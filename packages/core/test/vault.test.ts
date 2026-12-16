@@ -129,46 +129,35 @@ test('createStarter writes the missing notes through the gateway in one starter 
   mkdirSync(join(vault, 'reference'));
   writeFileSync(join(vault, 'reference/Reference.md'), 'mine\n');
   mkdirSync(join(vault, 'mine'));
-  symlinkSync('mine', join(vault, 'notes'));
+  symlinkSync('mine', join(vault, 'areas'));
   git('init', '-q', '-b', 'main');
   git('add', '.');
   git('commit', '-q', '-m', 'start');
-  expect(await createStarter(config, vault, plugin, 'work', ['areas=notes', 'ideas/Ideas.md=Later.md'], { client: 'cvault' }))
-    .toBe('created mine/Areas.md\ncreated Later.md\nkept reference/Reference.md');
-  expect(git('log', '--format=%s')).toBe('cvault: starter in mine/Areas.md, Later.md\nstart\n');
-  expect(git('show', '--name-only', '--format=', 'HEAD')).toBe('Later.md\nmine/Areas.md\n');
+  expect(await createStarter(config, vault, plugin, 'work', { client: 'cvault' }))
+    .toBe('created mine/Areas.md\ncreated ideas/Ideas.md\nkept reference/Reference.md');
+  expect(git('log', '--format=%s')).toBe('cvault: starter in mine/Areas.md, ideas/Ideas.md\nstart\n');
+  expect(git('show', '--name-only', '--format=', 'HEAD')).toBe('ideas/Ideas.md\nmine/Areas.md\n');
   expect(git('status', '--porcelain')).toBe('');
   expect(readFileSync(join(vault, 'mine/Areas.md'), 'utf8')).toBe('# Areas\n\nThe parts of your job that never end, such as hiring, on-call or a budget, one line each. A project ends; an area stays.\n');
-  expect(readFileSync(join(vault, 'Later.md'), 'utf8')).toBe('# Ideas\n\nIdeas for later, one line each. When one starts, it gets a project note in projects/.\n');
+  expect(readFileSync(join(vault, 'ideas/Ideas.md'), 'utf8')).toBe('# Ideas\n\nIdeas for later, one line each. When one starts, it gets a project note in projects/.\n');
   expect(readFileSync(join(vault, 'reference/Reference.md'), 'utf8')).toBe('mine\n');
 });
 
-test('createStarter checks every path before the first write: a fixed or dot folder, also through a symbolic link, a path out of the vault, a file on the way, a note two renames match, and two notes or a vault file at one path', async () => {
+test('createStarter checks every path before the first write: a fixed or dot folder through a symbolic link, a path out of the vault and a file on the way', async () => {
   const { config, vault, plugin } = starterVault();
-  const add = (names: string[], id = 'work') => createStarter(config, vault, plugin, id, names, { client: 'cvault' });
-  symlinkSync(home, join(vault, 'out'));
-  symlinkSync('inbox', join(vault, 'notes'));
-  symlinkSync('.obsidian', join(vault, 'dot'));
+  const add = (id = 'work') => createStarter(config, vault, plugin, id, { client: 'cvault' });
   mkdirSync(join(vault, '.obsidian'));
   const refused = (path: string) => `not a note path inside the vault and outside its fixed folders: ${path}`;
-  for (const [name, error] of [['areas=projects', refused('projects/Areas.md')], ['areas=Inbox', refused('Inbox/Areas.md')],
-    ['areas=.obsidian', refused('.obsidian/Areas.md')], ['areas=../x', refused('../x/Areas.md')], ['ideas/Ideas.md=Ideas.txt', refused('Ideas.txt')],
-    ['areas=notes', refused('notes/Areas.md')], ['areas=dot', refused('dot/Areas.md')], ['areas=out', 'out/Areas.md lies outside the vault'],
-    ['areas/Areas.md=ideas/Ideas.md', 'ideas/Ideas.md lands on ideas/Ideas.md, a vault file or another note of the starter'],
-    ['areas/Areas.md=Ideas/ideas.md', 'ideas/Ideas.md lands on ideas/Ideas.md, a vault file or another note of the starter'],
-    ['ideas/Ideas.md=Goals.md', 'Goals.md lands on Goals.md, a vault file or another note of the starter'],
-    ['ideas/Ideas.md=Home.md', 'Home.md lands on Home.md, a vault file or another note of the starter']]) {
-    await expect(add([name]), name).rejects.toThrow(error);
+  for (const [target, error] of [['projects', refused('areas/Areas.md')], ['inbox', refused('areas/Areas.md')],
+    ['.obsidian', refused('areas/Areas.md')], [home, 'areas/Areas.md lies outside the vault']]) {
+    symlinkSync(target, join(vault, 'areas'));
+    await expect(add(), target).rejects.toThrow(error);
+    rmSync(join(vault, 'areas'));
   }
-  await expect(add(['areas=x', 'areas/Areas.md=y.md'])).rejects.toThrow('more than one rename matches areas/Areas.md: areas=x, areas/Areas.md=y.md');
-  await expect(add(['area=x'])).rejects.toThrow('not <from>=<to> with a note or folder of the starter "work" as <from>: area=x');
-  await expect(add([], 'nope')).rejects.toThrow(`no starter "nope" in ${join(plugin, 'starters')}`);
-  symlinkSync('projects', join(vault, 'areas'));
-  await expect(add([])).rejects.toThrow(refused('areas/Areas.md'));
-  rmSync(join(vault, 'areas'));
+  await expect(add('nope')).rejects.toThrow(`no starter "nope" in ${join(plugin, 'starters')}`);
   writeFileSync(join(vault, 'reference'), 'a file\n');
-  await expect(add([])).rejects.toThrow('reference/Reference.md: reference is not a folder');
-  expect(readdirSync(vault).sort()).toEqual(['.obsidian', 'archive', 'daily', 'dot', 'goals.md', 'inbox', 'notes', 'out', 'people', 'projects', 'reference', 'research', 'rules.md', 'schema.json']);
+  await expect(add()).rejects.toThrow('reference/Reference.md: reference is not a folder');
+  expect(readdirSync(vault).sort()).toEqual(['.obsidian', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'reference', 'research', 'rules.md', 'schema.json']);
   expect(readdirSync(join(vault, 'inbox'))).toEqual([]);
   expect(readdirSync(join(vault, 'projects'))).toEqual([]);
   expect(readdirSync(home).sort()).toEqual(['brain', 'config']);

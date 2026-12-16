@@ -250,3 +250,12 @@ test('schema.json init: init --schema writes a missing schema.json and keeps one
     expect([existsSync(join(cVault, '.git')), existsSync(cHome)], label).toEqual([false, false]);
   }
 });
+
+test('starter add takes no rename: a=b prints the usage, exits 2 and writes nothing', () => {
+  const { home, run } = setup();
+  const plugin = fileURLToPath(new URL('../../../test/fixtures/product', import.meta.url));
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
+  const r = run(['starter', '--dir', plugin, 'add', 'work', 'a=b']);
+  expect([r.status, r.stdout, r.stderr]).toEqual([2, '', 'usage: cvault starter --dir <plugin folder> [add <id>]\n']);
+  expect(existsSync(join(home, 'brain/ideas'))).toBe(false);
+});

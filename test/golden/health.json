@@ -1,6 +1,5 @@
 {
   "date": "DATE",
-  "cadence": "monthly",
   "notes": 13,
   "inbox": 2,
   "counts": {
@@ -22,8 +21,6 @@
   },
   "unreadable": [],
   "notChecked": [],
-  "previous": {},
-  "streaks": [],
   "findings": [
     {
       "id": "H-bf621042",
@@ -107,29 +104,25 @@
       "id": "H-0350083e",
       "check": "task-undated",
       "path": "daily/2020-01-05.md",
-      "detail": "Pay it back",
-      "heading": null
+      "detail": "Pay it back"
     },
     {
       "id": "H-e8853086",
       "check": "task-overdue",
       "path": "projects/billing.md",
-      "detail": "Send the draft",
-      "heading": "Tasks"
+      "detail": "Send the draft"
     },
     {
       "id": "H-8a5b3eb7",
       "check": "task-undated",
       "path": "projects/billing.md",
-      "detail": "Call Sam",
-      "heading": "Tasks"
+      "detail": "Call Sam"
     },
     {
       "id": "H-ae41b17d",
       "check": "task-twice",
       "path": "projects/billing.md",
-      "detail": "Call Sam projects/web-shop.md",
-      "heading": "Tasks"
+      "detail": "Call Sam projects/web-shop.md"
     },
     {
       "id": "H-23bd5652",

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('../../..', import.meta.url));
 const scratch: string[] = [];
 afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
-test('cvault obsidian prepares and opens the vault; removed tools and plugins commands are refused', () => {
+test('cvault obsidian prepares the vault; open and the removed tools and plugins commands print the usage', () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'cvault-obsidian-')));
   scratch.push(home);
   const plugin = join(home, 'plugin');
@@ -32,12 +32,5 @@ test('cvault obsidian prepares and opens the vault; removed tools and plugins co
   expect(run(['obsidian', 'prepare']).status).toBe(2);
   expect(run(['obsidian', 'plugins', '--dir', plugin]).status).toBe(2);
 
-  // open hands Obsidian's vault list to the platform's opener, a fake one here, as Obsidian does not know the vault.
-  const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
-  writeFileSync(join(bin, opener), `#!/bin/sh\necho "$@" >> "${join(home, 'opener.calls')}"\n`);
-  chmodSync(join(bin, opener), 0o755);
-  expect(run(['obsidian', 'open'])).toMatchObject({ status: 0, stdout: `opened Obsidian's vault list. In Obsidian, choose Open folder as vault and pick ${vault}; Obsidian then knows the vault.\n` });
-  const calls = () => (existsSync(join(home, 'opener.calls')) ? readFileSync(join(home, 'opener.calls'), 'utf8') : '');
-  for (let i = 0; i < 100 && calls() !== 'obsidian://choose-vault\n'; i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-  expect(readFileSync(join(home, 'opener.calls'), 'utf8')).toBe('obsidian://choose-vault\n');
+  expect(run(['obsidian', 'open'])).toMatchObject({ status: 2, stderr: 'usage: cvault obsidian prepare --dir <plugin folder>\n' });
 });

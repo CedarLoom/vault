@@ -202,8 +202,8 @@ test('schema.json shipped: the plugin\'s schema.json loads, passes checkSchema a
     },
   });
   expect(schema.views).toEqual({
-    Review: { notes: daily, line: /^(|### [^\s#].*|- .*|<!-- health \{.*\} -->)$/, place: { at: 'end' } },
-    Health: { notes: daily, line: /^(- .*|<!-- health \{.*\} -->)$/, place: { under: ['## Review', '### Health'] } },
+    Review: { notes: daily, line: /^(|### [^\s#].*|- .*)$/, place: { at: 'end' } },
+    Health: { notes: daily, line: /^- .*$/, place: { under: ['## Review', '### Health'] } },
     'Working with': {
       notes: { path: /^people\/(?:[^/]+\/)?[^/]+\.md$/, label: 'a people note' }, line: viewLine,
       place: { under: ['## Working with'] },

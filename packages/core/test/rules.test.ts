@@ -214,25 +214,9 @@ test('audit names the note, line and kind of each likely secret, never the secre
   }
 });
 
-test('skip line reads as skip: a Skip line: term in a file\'s content skips the file whole, and a write that holds it is refused', () => {
-  const at = (p: string) => join(vault, p);
-  writeFileSync(at('rules.md'), '# Rules\n\n## No salaries\nskip line: salary\n');
-  writeFileSync(at('inbox/notes.txt'), 'lunch plan\nThe Salary list\n');
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date(2026, 11, 14, 12));
-  const r = run('screen');
-  vi.useRealTimers();
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, '2026-12-14\tnotes.txt\tNo salaries\n');
-  assert.equal(readFileSync(at('skipped.log'), 'utf8'), '2026-12-14\tnotes.txt\tNo salaries\n');
-  assert.equal(readFileSync(at('inbox/skipped/notes.txt'), 'utf8'), 'lunch plan\nThe Salary list\n');
-  assert.ok(!existsSync(at('inbox/notes.txt')));
-  assert.deepEqual(screen(rules(vault), ['- 2026-12-06 Talked salary']), { rule: 'No salaries', reason: 'refused by the rule "No salaries" in rules.md' });
-});
-
 test('a term matches text in another Unicode form: a bare term before a combining accent, and a composed term in decomposed text', () => {
   const at = (p: string) => join(vault, p);
-  writeFileSync(at('rules.md'), '# Rules\n\n## No Jose\nSkip line: jose\n\n## No Muller\nSkip: Müller\n');
+  writeFileSync(at('rules.md'), '# Rules\n\n## No Jose\nSkip: jose\n\n## No Muller\nSkip: Müller\n');
   // Decomposed: e and o with a combining accent, as macOS file names and some mail hold them.
   writeFileSync(at('inbox/n.md'), 'keep\nmet José today\n');
   writeFileSync(at('inbox/m.txt'), 'from Müller\n');

@@ -127,33 +127,21 @@ export function starters(dir: string) {
     }));
 }
 
-// Creates the notes of the starter `id` of the plugin folder `dir` that are missing in the vault, each `<from>=<to>` of
-// `names` renaming a note or folder of the starter, in one `starter` batch of the write gateway (writeNotes), and
-// returns one line per note, created or kept, with its path as it lands on disk. `home` is the config folder. Every path
-// is checked before the batch: a note goes into no fixed folder and no dot folder, also through a symbolic link, lies
-// inside the vault, has folders only on its way, and lands where no other note of the starter or vault file does.
-export async function createStarter(home: string, vault: string, dir: string, id: string, names: string[], options: Options) {
+// Creates the notes of the starter `id` of the plugin folder `dir` that are missing in the vault, in one `starter` batch
+// of the write gateway (writeNotes), and returns one line per note, created or kept, with its path as it lands on disk.
+// `home` is the config folder. Every path is checked before the batch: a note goes into no fixed folder and no dot
+// folder, also through a symbolic link, lies inside the vault, has folders only on its way, and lands where no vault file
+// does.
+export async function createStarter(home: string, vault: string, dir: string, id: string, options: Options) {
   const starter = starters(dir).find((entry) => entry.id === id);
   if (starter === undefined) throw new Error(`no starter "${id}" in ${join(dir, 'starters')}`);
-  const under = (path: string, from: string) => path === from || path.startsWith(`${from}/`);
-  const renames: [string, string][] = names.map((name) => {
-    const [from, to, ...rest] = name.split('=');
-    if (rest.length > 0 || !from || !to || !starter.notes.some((note) => under(note, from))) {
-      throw new Error(`not <from>=<to> with a note or folder of the starter "${id}" as <from>: ${name}`);
-    }
-    return [from, to];
-  });
   // shortcut: folds case as APFS does by default, so Inbox/ is refused also on a case-sensitive volume; fold by volume
   // when a user needs such a folder.
   const taken = new Set([...Object.keys(vaultFiles), 'Home.md'].map((name) => name.toLowerCase()));
-  const plan = starter.notes.map((note) => {
-    const matched = renames.filter(([from]) => under(note, from));
-    if (matched.length > 1) throw new Error(`more than one rename matches ${note}: ${matched.map((pair) => pair.join('=')).join(', ')}`);
-    const [from, to] = matched[0] ?? ['', ''];
-    const path = to + note.slice(from.length);
+  const plan = starter.notes.map((path) => {
     const parts = path.split('/');
     const refused = new Error(`not a note path inside the vault and outside its fixed folders: ${path}`);
-    if (!path.endsWith('.md') || /[\\\0]/.test(path) || parts.some((part) => part === '' || part.startsWith('.')) ||
+    if (/[\\\0]/.test(path) || parts.some((part) => part === '' || part.startsWith('.')) ||
       fixedFolders.includes((parts[0] ?? '').toLowerCase())) throw refused;
     // The real folders, so a symbolic link into a fixed or dot folder is refused too; throws for a file on the way.
     const { root, folder, missing, name } = locateNew(vault, path);
@@ -163,7 +151,7 @@ export async function createStarter(home: string, vault: string, dir: string, id
     if (taken.has(landed.toLowerCase())) throw new Error(`${path} lands on ${landed}, a vault file or another note of the starter`);
     taken.add(landed.toLowerCase());
     const exists = missing.length === 0 && lstatSync(join(folder, name), { throwIfNoEntry: false }) !== undefined;
-    return { landed, exists, text: readFileSync(join(dir, 'starters', id, note), 'utf8') };
+    return { landed, exists, text: readFileSync(join(dir, 'starters', id, path), 'utf8') };
   });
   const writes = plan.filter((note) => !note.exists).map(({ landed, text }): NoteWrite => ({ note: landed, kind: 'create', text }));
   const { changed } = await writeNotes(loadSchema(vault), home, vault, 'starter', writes, options);

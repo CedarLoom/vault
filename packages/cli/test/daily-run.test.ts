@@ -132,14 +132,9 @@ test('two mails and a session pointer give project notes, a meeting, a fix, arch
     '- [projects/web-shop.md](<../projects/web-shop.md>): Customer data stays out of notes (source: rules.md)', '',
     '### Duplicates', '', '- None', '',
   ].join('\n');
-  // The first run of the month runs every check; a second run that day only the daily ones, which find nothing new.
-  const daily = '"inbox-processed":0,"inbox-old":0,"conflict-copy":0,"front-matter-broken":0,"front-matter-missing":0,"front-matter-value":0,"duplicate":0,"alias-twice":0,"person-unknown":0';
-  const health = [
-    '', '### Health', '',
-    '- Moved: task-undated 1 (was 0), task-overdue 3 (was 0).',
-    `<!-- health {"counts":{${daily},"project-stale":0,"task-undated":1,"task-overdue":3,"task-twice":0,"note-long":0,"person-quiet":0}} -->`, '',
-  ].join('\n');
-  const ok = `\n### Health\n\n- Ok: 8 notes checked, inbox 2 files, nothing for you.\n<!-- health {"counts":{${daily}}} -->\n`;
+  const health = '\n### Health\n\n- Ok: 7 notes checked, inbox 2 files, 4 findings (cvault check lists them).\n';
+  // A later run checks the review note too.
+  const ok = '\n### Health\n\n- Ok: 8 notes checked, inbox 2 files, 4 findings (cvault check lists them).\n';
   assert.equal(readNote(`daily/${day}.md`), `# ${day}\n\n${review}${health}`);
 
   // A conflict line that breaks a rule is left out of the review, and the run says so and goes on; a later run's audit
@@ -263,9 +258,8 @@ test('an unreadable .md folder in projects/ is reported in Health so the review 
     '### Possible rule conflicts', '', '- None', '',
     '### Duplicates', '', '- None', '',
     '### Health', '',
-    '- Moved: task-overdue 1 (was 0).',
-    '- Not checked: projects/locked.md (EACCES).',
-    '<!-- health {"counts":{"inbox-processed":0,"inbox-old":0,"conflict-copy":0,"front-matter-broken":0,"front-matter-missing":0,"front-matter-value":0,"duplicate":0,"alias-twice":0,"person-unknown":0,"project-stale":0,"task-undated":0,"task-overdue":1,"task-twice":0,"note-long":0,"person-quiet":0}} -->', '',
+    '- Ok: 3 notes checked, inbox empty, 1 finding (cvault check lists them).',
+    '- Not checked: projects/locked.md (EACCES).', '',
   ].join('\n'));
 });
 
@@ -348,8 +342,7 @@ test('the daily run writes only the run report blocks into the review', () => {
     `# ${day}`, '',
     '## Review', '', '### Possible rule conflicts', '', '- None', '',
     '### Duplicates', '', '- None', '',
-    '### Health', '', '- Ok: 2 notes checked, inbox empty, nothing for you.',
-    '<!-- health {"counts":{"inbox-processed":0,"inbox-old":0,"conflict-copy":0,"front-matter-broken":0,"front-matter-missing":0,"front-matter-value":0,"duplicate":0,"alias-twice":0,"person-unknown":0,"project-stale":0,"task-undated":0,"task-overdue":0,"task-twice":0,"note-long":0,"person-quiet":0}} -->', '',
+    '### Health', '', '- Ok: 2 notes checked, inbox empty, nothing for you.', '',
   ].join('\n'));
 });
 
@@ -376,6 +369,29 @@ test('daily run skips a line: a filed line that holds a likely secret stays out,
   assert.match(r.stdout, /^added a\.txt to projects\/billing\.md\n/);
   assert.match(readNote('projects/billing.md'), /^# billing\n\n## Log\n\n- 2026-12-06 Sent the invoice \(source: file a\.txt 2026-12-06\)\n$/);
   assert.ok(!existsSync(at('inbox/a.txt')));
+});
+
+test('a Skip: term in the path of a note the run creates, such as daily, refuses no write: the review is written', () => {
+  const { at, apply } = scratch();
+  writeFileSync(at('rules.md'), '# Rules\n\n## Your rules\n\n### Routine\nSkip: daily\n');
+  const run = apply({ files: [] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(readFileSync(at(`daily/${today()}.md`), 'utf8'), /^## Review$/m);
+});
+
+test('daily run skips a file: a Skip: term in the path of a note it creates moves it to inbox/skipped/ whole, with no conflict on that note', () => {
+  const { vault, at, apply } = scratch();
+  writeFileSync(at('rules.md'), '# Rules\n\n## Your rules\n\n### Clients\nSkip: clientx\n');
+  writeFileSync(at('inbox/c.txt'), 'c');
+  const r = apply({
+    files: [{ file: 'c.txt', source: 'file c.txt 2026-12-06', fixes: [{ slug: 'clientx-login', error: 'Error: login fails', lines: ['- Reset the token'] }] }],
+    conflicts: [{ note: 'research/fix-clientx-login.md', rule: 'Clients' }],
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^skipped c\.txt by the rule "Clients"$/m);
+  assert.deepEqual(readdirSync(join(vault, 'inbox/skipped')), ['c.txt']);
+  assert.equal(existsSync(at('research/fix-clientx-login.md')), false);
+  assert.doesNotMatch(readFileSync(at(`daily/${today()}.md`), 'utf8'), /fix-clientx-login/);
 });
 
 test('daily run skips a file: a Skip: term in a line of a .msg moves it to inbox/skipped/ whole and files the rest', () => {
@@ -445,7 +461,7 @@ test('the Health step makes only its fix, never over a file, reports the other f
   const moved = `- Done H-893b9c55: moved "inbox/notes.txt" to "archive/${day}/notes-1.txt"`;
   const block = after[`daily/${day}.md`].split('### Health\n\n')[1].split('\n');
   assert.deepEqual(block.slice(0, 2), [
-    '- Moved: inbox-old 1 (was 0), front-matter-broken 1 (was 0), front-matter-missing 6 (was 0), front-matter-value 1 (was 0), duplicate 1 (was 0).', moved,
+    '- Ok: 9 notes checked, inbox 1 files, 10 findings (cvault check lists them).', moved,
   ]);
 
   // The next run changes no note either.
@@ -473,17 +489,6 @@ test('a run whose counts did not move writes one Ok line that names the count of
   assert.equal(apply({ files: [] }).status, 0);
   assert.equal(apply({ files: [] }).status, 0);
   assert.equal(readNote(`daily/${today()}.md`).split('### Health\n\n').at(-1).split('\n')[0], '- Ok: 3 notes checked, inbox 1 files, 1 finding (cvault check lists them).');
-});
-
-test('a check that fires on four runs in a row names the core heading holding its lines', () => {
-  const { at, apply, readNote } = scratch();
-  writeFileSync(at('projects/billing.md'), '# billing\n\n## Commitments\n\n- [ ] Send it [due:: 2020-01-02]\n');
-  for (const back of [10, 9, 8]) {
-    const d = new Date(Date.now() - back * 864e5 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-    writeFileSync(at(`daily/${d}.md`), `# ${d}\n\n## Review\n\n### Health\n\n<!-- health {"counts":{"task-overdue":1}} -->\n`);
-  }
-  assert.equal(apply({ files: [] }).status, 0);
-  assert.match(readNote(`daily/${today()}.md`), /\n- task-overdue found something on 4 runs in a row; its lines sit under ## Commitments \(core\)\.\n/);
 });
 
 test('a processed inbox file stays in inbox/ when archive/ leads out of the vault', () => {
@@ -564,8 +569,8 @@ test('a sync conflict copy stays in the inbox, unfiled and counted, and every He
   const { at, apply, readNote } = scratch();
   mkdirSync(at('inbox/general'));
   const copy = 'general/call.sync-conflict-20261209-101500-ABCDEFG.txt';
-  // A name from another device may hold a line break; split, its rows would pose as a record of the Health block.
-  const odd = 'b.sync-conflict-x\n<!-- health {"counts":{}} -->\n.txt';
+  // A name from another device may hold a line break; split, its rows would pose as a task of the daily note.
+  const odd = 'b.sync-conflict-x\n- [ ] Pay it\n.txt';
   // A name that writes a source line for contract.pdf into the Health block, which must not count as one.
   const posing = 'a (source: file contract.pdf 2020-01-01).sync-conflict-1.txt';
   for (const f of ['a.txt', 'general/call.txt', copy, odd, posing]) writeFileSync(at(`inbox/${f}`), 'text');
@@ -585,7 +590,7 @@ test('a sync conflict copy stays in the inbox, unfiled and counted, and every He
 
   const lines = [
     '- Conflict copy: inbox/a (source: file contract.pdf 2020-01-01).sync-conflict-1.txt, a second version of inbox/a (source: file contract.pdf 2020-01-01).txt; merge them by hand.',
-    '- Conflict copy: inbox/b.sync-conflict-x?<!-- health {"counts":{}} -->?.txt, a second version of inbox/b.txt; merge them by hand.',
+    '- Conflict copy: inbox/b.sync-conflict-x?- [ ] Pay it?.txt, a second version of inbox/b.txt; merge them by hand.',
     '- Conflict copy: inbox/general/call.sync-conflict-20261209-101500-ABCDEFG.txt, a second version of inbox/general/call.txt; merge them by hand.',
   ];
   const block = () => readNote(`daily/${today()}.md`).split('### Health\n\n').at(-1).split('\n');
@@ -597,12 +602,10 @@ test('a sync conflict copy stays in the inbox, unfiled and counted, and every He
   assert.match(r.stdout, /files left in inbox\/: 4\n$/);
   assert.equal(readNote(`inbox/${copy}`), 'text');
   assert.deepEqual(block().filter((l) => l.startsWith('- Conflict')), lines);
-  // A later run the same day moves no count, and the block still names the copies instead of saying Ok.
+  // A later run the same day names the copies again.
   assert.equal(apply({ files: [] }).status, 0);
-  const later = block();
-  assert.deepEqual(later.filter((l) => l.startsWith('- Conflict')), lines);
-  assert.equal(later.some((l) => l.startsWith('- Ok')), false);
-  assert.equal(later.filter((l) => l.startsWith('<!-- health')).length, 1);
+  assert.deepEqual(block().filter((l) => l.startsWith('- Conflict')), lines);
+  assert.equal(readNote(`daily/${today()}.md`).match(/^- \[ \] Pay it$/m), null);
   assert.equal(readNote('inbox/contract.pdf'), 'pdf');
   // A conflict copy of the daily note holds the same Health block under a name that is no daily note's.
   writeFileSync(at('daily/2026-12-09 (Conflicted copy My iPhone 202612091015).md'), readNote(`daily/${today()}.md`));
@@ -800,48 +803,15 @@ function filing(at, names, tag) {
   };
 }
 
-test('each new project note gets its Tasks embed under Tasks by project in Home.md once, in name order, and no other Home.md changes', () => {
-  const { home: dir, at, apply, readNote } = scratch();
-  // A missing Home.md stays missing; one without the section, or with it only in a code block, stays as it is.
-  const none = apply(filing(at, ['p', 'q#'], 'a'));
-  assert.equal(none.status, 0);
-  assert.equal(none.stderr, '');
-  assert.equal(existsSync(at('Home.md')), false);
-  for (const [k, text] of ['# Home\n\n## Tasks\n', '# Home\n\n```\n## Tasks by project\n```\n'].entries()) {
-    writeFileSync(at('Home.md'), text);
-    const r = apply(filing(at, [`p${k}`], 'a'));
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal(readNote('Home.md'), text);
-  }
-  // The template's section at the end of the file gets the first entry; a name no link can carry gets none.
+test('a plan that creates a project note leaves Home.md unchanged', () => {
+  const { at, apply, readNote } = scratch();
   const home = readFileSync(join(root, 'test/fixtures/product/obsidian/Home.md'), 'utf8');
   writeFileSync(at('Home.md'), home);
-  let r = apply(filing(at, ['gamma', 'c#'], 'a'));
+  const r = apply(filing(at, ['gamma'], 'a'));
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /no Tasks embed of projects\/c#\.md in Home\.md: c# holds a character a link cannot carry, or ends in \.md/);
-  assert.equal(readNote('Home.md'), `${home}\n### [[projects/gamma|gamma]]\n\n![[projects/gamma#Tasks]]\n`);
-  // A heading written by hand in another link form counts as the project's entry; later text in Home.md stays.
-  const kappa = '###  [[kappa.md]]\n\n![[projects/kappa#Tasks]]\n\n### [My lambda](projects/my%20lambda.md)\n\n![[projects/my lambda#Tasks]]\n\n';
-  writeFileSync(at('Home.md'), `${readNote('Home.md')}\n${kappa}## Notes\n\nKeep this.\n`);
-  r = apply(filing(at, ['beta', 'gamma', 'alpha', 'kappa', 'my lambda', 'Zulu'], 'b'));
-  assert.equal(r.status, 0, r.stderr);
-  const entry = (n) => `### [[projects/${n}|${n}]]\n\n![[projects/${n}#Tasks]]\n\n`;
-  const want = `${home}\n${entry('alpha')}${entry('beta')}${entry('gamma')}${kappa}${entry('Zulu')}## Notes\n\nKeep this.\n`;
-  assert.equal(readNote('Home.md'), want);
-  // Notes that exist add no entry, also one without an entry, such as p from before Home.md had the section.
-  assert.equal(apply(filing(at, ['alpha', 'Zulu', 'p'], 'c')).status, 0);
-  assert.equal(readNote('Home.md'), want);
-  // A symlinked Home.md is not written through; the run files the new note and goes on.
-  const outside = join(dir, 'Home-outside.md');
-  writeFileSync(outside, want);
-  rmSync(at('Home.md'));
-  symlinkSync(outside, at('Home.md'));
-  r = apply(filing(at, ['omega'], 'a'));
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /no Tasks embed of projects\/omega\.md in Home\.md/);
-  assert.equal(readFileSync(outside, 'utf8'), want);
-  assert.equal(existsSync(at('projects/omega.md')), true);
-  assert.equal(existsSync(at('inbox/omega-a.txt')), false);
+  assert.equal(r.stderr, '');
+  assert.equal(existsSync(at('projects/gamma.md')), true);
+  assert.equal(readNote('Home.md'), home);
 });
 
 test('an inbox file files into a flat or a folder project note', () => {
@@ -850,7 +820,6 @@ test('an inbox file files into a flat or a folder project note', () => {
   mkdirSync(at('projects/big/designs'), { recursive: true });
   writeFileSync(at('projects/big/big.md'), '# big\n\n## Tasks\n- [ ] Big task [due:: 2020-01-03]\n');
   writeFileSync(at('projects/big/designs/cart.md'), '# cart\n\n## Tasks\n- [ ] Cart task [due:: 2020-01-04]\n');
-  writeFileSync(at('Home.md'), '# Home\n\n## Tasks by project\n');
   mkdirSync(at('people/team'));
   writeFileSync(at('people/team/Kim Ng.md'), '# Kim Ng\n\n## Log\n');
   for (const [file, text] of [['flat/a.txt', 'A'], ['big/b.txt', 'B'], ['c.txt', 'C'], ['d.txt', 'D'], ['e.txt', 'E']]) {
@@ -895,12 +864,11 @@ test('an inbox file files into a flat or a folder project note', () => {
   assert.equal(existsSync(at('people/Kim Ng.md')), false);
   assert.equal(readNote('projects/newer.md'), '# newer\n\n## Log\n\n- 2020-01-01 E (source: file e.txt 2020-01-01)\n- 2020-01-01 F (source: file e.txt 2020-01-01)\n');
   assert.equal(existsSync(at('projects/newer')), false);
-  assert.equal(readNote('Home.md'), '# Home\n\n## Tasks by project\n\n### [[projects/new/new|new]]\n\n![[projects/new/new#Tasks]]\n\n### [[projects/newer|newer]]\n\n![[projects/newer#Tasks]]\n');
   assert.doesNotMatch(readNote(`daily/${today()}.md`), /### Tasks/);
   assert.deepEqual(readdirSync(join(vault, 'inbox')).sort(), ['big', 'flat']);
 });
 
-test('a name two notes share is refused, a merged note is passed over, and Home.md keeps a folder project in name order', () => {
+test('a name two notes share is refused, a merged note is passed over, and a folder project is created', () => {
   const { at, apply, readNote } = scratch();
   for (const d of ['people/team', 'people/customer', 'projects/big']) mkdirSync(at(d), { recursive: true });
   writeFileSync(at('people/team/Sam.md'), '# Sam\n');
@@ -914,7 +882,6 @@ test('a name two notes share is refused, a merged note is passed over, and Home.
   // A person named by the path, in another Unicode form of its folder, is no shared name.
   mkdirSync(at('people/Zoe\u0308'));
   writeFileSync(at('people/Zoe\u0308/Sam.md'), '# Sam\n');
-  writeFileSync(at('Home.md'), '# Home\n\n## Tasks by project\n\n### [[projects/big-data|big-data]]\n\n![[projects/big-data#Tasks]]\n');
   mkdirSync(at('inbox/big'));
   writeFileSync(at('inbox/big/a.txt'), 'A\n');
   writeFileSync(at('inbox/d.txt'), 'D\n');
@@ -936,14 +903,13 @@ test('a name two notes share is refused, a merged note is passed over, and Home.
   assert.equal(existsSync(at('projects/old.md')), false);
   assert.equal(readNote('people/Zoe\u0308/Sam.md'), '# Sam\n\n## Log\n\n- 2020-01-01 E (source: file e.txt 2020-01-01)\n');
   assert.equal(readNote('people/customer/Sam.md'), '# Sam\n\n## Log\n\n- 2020-01-01 B (source: file b.txt 2020-01-01)\n');
-  assert.equal(readNote('Home.md'), '# Home\n\n## Tasks by project\n\n### [[projects/apex/apex|apex]]\n\n![[projects/apex/apex#Tasks]]\n\n### [[projects/big-data|big-data]]\n\n![[projects/big-data#Tasks]]\n');
+  assert.equal(readNote('projects/apex/apex.md'), '# apex\n\n## Log\n\n- 2020-01-01 C (source: file c.txt 2020-01-01)\n');
 });
 
-test('a new project of an inbox folder gets the folder form the plan names, and Home.md sorts a folder project in another Unicode form by its name', () => {
+test('a new project of an inbox folder gets the folder form the plan names', () => {
   const { at, apply, readNote } = scratch();
   mkdirSync(at('projects/Cafe\u0301'));
   writeFileSync(at('projects/Cafe\u0301/Caf\u00e9.md'), '# Caf\u00e9\n');
-  writeFileSync(at('Home.md'), '# Home\n\n## Tasks by project\n\n### [[projects/Cafe\u0301/Caf\u00e9|Caf\u00e9]]\n\n![[projects/Cafe\u0301/Caf\u00e9#Tasks]]\n');
   mkdirSync(at('inbox/fresh'));
   writeFileSync(at('inbox/fresh/a.txt'), 'A\n');
   writeFileSync(at('inbox/fresh/c.txt'), 'C\n');
@@ -954,12 +920,7 @@ test('a new project of an inbox folder gets the folder form the plan names, and 
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readNote('projects/fresh/fresh.md'), '# fresh\n\n## Log\n\n- 2020-01-01 A (source: file fresh/a.txt 2020-01-01)\n');
   assert.equal(existsSync(at('projects/fresh.md')), false);
-  assert.equal(readNote('Home.md'), [
-    '# Home', '', '## Tasks by project', '',
-    '### [[projects/Cafe\u0301/Caf\u00e9|Caf\u00e9]]', '', '![[projects/Cafe\u0301/Caf\u00e9#Tasks]]', '',
-    '### [[projects/Caf\u00e9-a|Caf\u00e9-a]]', '', '![[projects/Caf\u00e9-a#Tasks]]', '',
-    '### [[projects/fresh/fresh|fresh]]', '', '![[projects/fresh/fresh#Tasks]]', '',
-  ].join('\n'));
+  assert.equal(readNote('projects/Caf\u00e9-a.md'), '# Caf\u00e9-a\n\n## Log\n\n- 2020-01-01 B (source: file b.txt 2020-01-01)\n');
 });
 
 test('cvault daily refuses a config with a bad value', () => {

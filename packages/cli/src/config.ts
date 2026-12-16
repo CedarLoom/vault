@@ -18,14 +18,8 @@ export const configFile = () => join(configHome(), 'config.json');
 // $SECOND_BRAIN_HOME/config.json as the schema checks it, without checking the vault path on disk, or null when missing.
 export const readConfig = () => readCoreConfig(configHome());
 
-// The options of a write by cvault. A shared vault's pull or push the gateway could not make goes to stderr; the write
-// stands, its commits stay local and the next write's push takes them along.
-export const writer: Options = {
-  client: 'cvault',
-  onEvent: (event) => {
-    if (event.type === 'sync.failed') process.stderr.write(`cvault: the ${event.step} of the vault failed, so its commits stay local: ${event.reason}\n`);
-  },
-};
+// The options of a write by cvault.
+export const writer: Options = { client: 'cvault' };
 
 // Checks the vault path of a parsed config and returns the config with its resolved vault path.
 export function resolveVault(config: Config): Config {

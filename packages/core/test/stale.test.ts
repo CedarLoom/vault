@@ -48,7 +48,7 @@ function commitAt(date: string, ...paths: string[]) {
 }
 // The note-stale findings of a check on 2026-12-16 in a vault of `profile`.
 const stale = (profile?: 'personal' | 'shared' | 'team') =>
-  check(vault, templates, { date: '2026-12-16', all: true, ...(profile && { profile }) }).findings
+  check(vault, templates, { date: '2026-12-16', ...(profile && { profile }) }).findings
     .filter((f) => f.check === 'note-stale').map((f) => `${f.path} ${f.check} ${f.detail}`);
 
 function vaultOfDates() {
@@ -81,14 +81,14 @@ test('stale report personal: personal and shared vaults, and a vault without a p
 test('stale report: a team vault without a repository says the check did not run', () => {
   rmSync(join(vault, '.git'), { recursive: true });
   writeFileSync(join(vault, 'projects/old.md'), '# old\n');
-  const report = check(vault, templates, { date: '2026-12-16', all: true, profile: 'team' });
+  const report = check(vault, templates, { date: '2026-12-16', profile: 'team' });
   expect(report.findings.filter((f) => f.check === 'note-stale')).toEqual([]);
   expect(report.notChecked).toContain('note-stale (not a git repository)');
   expect(report.counts['note-stale']).toBeUndefined();
 });
 
 test('stale report: a note taken out of git and ignored, and a branch without a commit, give no stale finding', () => {
-  const team = () => check(vault, templates, { date: '2026-12-16', all: true, profile: 'team' });
+  const team = () => check(vault, templates, { date: '2026-12-16', profile: 'team' });
   writeFileSync(join(vault, 'projects/kept.md'), '# kept\n');
   expect([team().findings.filter((f) => f.check === 'note-stale'), team().counts['note-stale'], team().notChecked]).toEqual([[], 0, []]);
   commitAt('2026-08-01', 'projects/gone.md');
