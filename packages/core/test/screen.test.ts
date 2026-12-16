@@ -48,7 +48,7 @@ test('a Skip line: heading of an older rules.md is no rule the screen applies', 
   expect(readRules(vault)).toEqual([{ heading: 'Rules', terms: [] }, { heading: 'Pay', terms: [] }]);
 });
 
-test('a skip line term refuses the whole batch with the rule heading and leaves the note unchanged', async () => {
+test('a Skip: term refuses the whole batch with the rule heading and leaves the note unchanged', async () => {
   const error = await refused([clean, line('Asked Sam about his SALARY band')]);
   expect(error.rule).toBe('Pay');
   expect(error.message).toBe('refused by the rule "Pay" in rules.md');
@@ -57,7 +57,7 @@ test('a skip line term refuses the whole batch with the rule heading and leaves 
   expect(note()).toBe(`${plain}${added.text}\n`);
 });
 
-test('a skip line term matches the text in another Unicode form', async () => {
+test('a Skip: term matches the text in another Unicode form', async () => {
   writeFileSync(join(vault, 'rules.md'), `${rules}\n### Jose\n\nSkip: Jos\u00e9\n`);
   const error = await refused([line('Met JOSE\u0301 at the fair')]);
   expect(error.rule).toBe('Jose');
