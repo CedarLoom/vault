@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'vitest';
 import { healthStep } from '../../src/core/health.ts';
-import { check, parseSchema, summary } from '../../src/core/index.ts';
+import { check, summary } from '../../src/core/index.ts';
 import { brain, newVault } from './shipped.ts';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
