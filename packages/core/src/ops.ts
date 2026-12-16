@@ -3,7 +3,7 @@
 // supersede, after its preview and checked again under the vault lock.
 import { realpathSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { Achievement, Decision, IsoDate } from '@second-brain/schema';
+import { Achievement, Decision, IsoDate } from '@vault/schema';
 import {
   type Added, append, ConflictError, type Options, outsideVault, read, type Snapshot, supersede,
 } from './gateway.ts';

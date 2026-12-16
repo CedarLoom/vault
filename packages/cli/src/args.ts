@@ -1,4 +1,4 @@
-// The command line helpers of the commands that take free text, such as `sb add achievement` and `sb decision supersede`.
+// The command line helpers of the commands that take free text, such as `cvault add achievement` and `cvault decision supersede`.
 
 // parseArgs reads a value that starts with `-` after its option, as in `--text -1`, as a missing value: join such a value
 // to its string option, as `--text=-1`. A value that starts with `--` stays an option, so a missing value and an unknown

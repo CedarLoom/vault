@@ -441,8 +441,8 @@ async function timeouts(run: () => Promise<unknown>) {
 }
 
 test('git timeout: every git call of a batch, a move commit and a repository start gets the timeout, 60 s by default', async () => {
-  expect(await timeouts(() => startRepository(home, vault, [read(vault, path)], { client: 'sb', gitTimeout: 1234 }))).toEqual([1234]);
-  expect(await timeouts(() => commitMoves(home, vault, 1, '2026-12-15', { client: 'sb', gitTimeout: 1234 }))).toEqual([1234]);
+  expect(await timeouts(() => startRepository(home, vault, [read(vault, path)], { client: 'cvault', gitTimeout: 1234 }))).toEqual([1234]);
+  expect(await timeouts(() => commitMoves(home, vault, 1, '2026-12-15', { client: 'cvault', gitTimeout: 1234 }))).toEqual([1234]);
   expect(await timeouts(() => write())).toEqual([60000]);
   expect(subjects()).toHaveLength(3);
 });

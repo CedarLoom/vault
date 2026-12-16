@@ -29,7 +29,7 @@ function setup() {
   vi.stubEnv('HOME', home);
   vi.stubEnv('XDG_CONFIG_HOME', '');
   const plugin = join(home, 'plugin');
-  cpSync(join(root, 'obsidian'), join(plugin, 'obsidian'), { recursive: true });
+  cpSync(join(root, 'test/fixtures/product/obsidian'), join(plugin, 'obsidian'), { recursive: true });
   const bin = join(home, 'bin');
   mkdirSync(bin);
   vi.stubEnv('PATH', bin);

@@ -1,4 +1,4 @@
-// `sb search <query> [--kind <kind>]... [--state <state>]... [--since <date>] [--until <date>] [--limit <n>] [--json]`:
+// `cvault search <query> [--kind <kind>]... [--state <state>]... [--since <date>] [--until <date>] [--limit <n>] [--json]`:
 // the line records of the configured vault whose text holds every word of the query, in any case and without
 // diacritics, best match first. `--kind` and `--state` are repeatable, and a hit has one of the values given; `--since`
 // and `--until` bound a record's date, inclusive: its leading date, else its due date, else its completion date. It
@@ -7,11 +7,11 @@
 // heading, text, state and occurred_on. `--limit` keeps the first n hits, 20 by default. Exit 0 with hits, 1 with
 // none, 2 on a bad call or an error.
 import { parseArgs } from 'node:util';
-import { search as find, sync } from '@second-brain/index';
-import { Claim, Decision, IsoDate, LineRecord, Task } from '@second-brain/schema';
+import { search as find, sync } from '@vault/index';
+import { Claim, Decision, IsoDate, LineRecord, Task } from '@vault/schema';
 import { configHome, configuredVault } from './config.ts';
 
-const usage = 'usage: sb search <query> [--kind <kind>]... [--state <state>]... [--since <date>] [--until <date>] ' +
+const usage = 'usage: cvault search <query> [--kind <kind>]... [--state <state>]... [--since <date>] [--until <date>] ' +
   '[--limit <n>] [--json]';
 const kinds = LineRecord.options.map((option) => option.shape.kind.value);
 const states = new Set<string>([
@@ -49,11 +49,11 @@ export function search(args: string[]): number {
       kinds: values.kind, states: values.state, since: values.since, until: values.until, limit: Number(values.limit),
     });
   } catch (error) {
-    console.error(`sb search: ${(error as Error).message}`);
+    console.error(`cvault search: ${(error as Error).message}`);
     return 2;
   }
   if (values.json) console.log(JSON.stringify(hits));
-  else if (hits.length === 0) console.error('sb search: no record matches');
+  else if (hits.length === 0) console.error('cvault search: no record matches');
   else for (const hit of hits) console.log(`${hit.note}:${hit.line} ${hit.id} ${hit.text}`);
   return hits.length > 0 ? 0 : 1;
 }

@@ -1,25 +1,25 @@
-// The daily run's commands of `sb`, on the configured vault:
-//   sb daily apply <plan.json> --dir <dir>   checks the plan whole, then adds its lines to the notes, each ending with its
+// The daily run's commands of `cvault`, on the configured vault:
+//   cvault daily apply <plan.json> --dir <dir>   checks the plan whole, then adds its lines to the notes, each ending with its
 //                                            source and, for a record, a block id, as one commit; adds each new project
 //                                            note's Tasks embed to Home.md; moves each planned file to archive/<date>/;
 //                                            runs the Health step; appends the review to daily/<date>.md. <dir> is the
 //                                            plugin folder, for its templates.
-//   sb daily duplicates                      prints each inbox file whose content was filed before, or matches an earlier
+//   cvault daily duplicates                      prints each inbox file whose content was filed before, or matches an earlier
 //                                            file of the list, as the JSON ["<file>", "<file it matches>"]; changes nothing
-//   sb daily transcripts                     prints each inbox session pointer whose host gave no transcript path, with the
+//   cvault daily transcripts                     prints each inbox session pointer whose host gave no transcript path, with the
 //                                            path its transcript is found at, as the JSON ["<file>", "<transcript>"]
-//   sb daily msg <file>                      prints the text of the Outlook mail inbox/<file>, a .msg, as UTF-16LE
+//   cvault daily msg <file>                      prints the text of the Outlook mail inbox/<file>, a .msg, as UTF-16LE
 // Exit 0 on success, 1 when a file was not checked or the core refused the plan by a rule, 2 on a bad call or an error.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { applyPlan, duplicates, ensureVault, localDate, msgText, RuleError, transcripts } from '@second-brain/core';
+import { applyPlan, duplicates, ensureVault, localDate, msgText, RuleError, transcripts } from '@vault/core';
 import { configFile, configHome, configuredVault } from './config.ts';
 import { print } from './inbox.ts';
 
-const client = 'sb';
-const usage = 'usage: sb daily apply <plan.json> --dir <plugin folder> | sb daily duplicates | ' +
-  'sb daily transcripts | sb daily msg <file>';
+const client = 'cvault';
+const usage = 'usage: cvault daily apply <plan.json> --dir <plugin folder> | cvault daily duplicates | ' +
+  'cvault daily transcripts | cvault daily msg <file>';
 
 function readPlan(file: string) {
   try {
@@ -54,12 +54,12 @@ async function daily(args: string[]) {
       const vault = ensureVault(configuredVault(), configFile());
       const plan = readPlan(file);
       for await (const line of applyPlan(configHome(), vault, join(dir, 'templates'), plan, localDate(), { client })) {
-        if (line instanceof Error) console.error(`sb daily: ${line.message}`);
+        if (line instanceof Error) console.error(`cvault daily: ${line.message}`);
         else console.log(line);
       }
       return 0;
     } catch (error) {
-      console.error(`sb daily: ${(error as Error).message}`);
+      console.error(`cvault daily: ${(error as Error).message}`);
       return error instanceof RuleError ? 1 : 2;
     }
   }

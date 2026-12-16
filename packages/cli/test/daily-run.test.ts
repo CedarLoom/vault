@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'vitest';
 import { schemaFile } from '../../core/test/shipped.ts';
 
-const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
+const cvault = fileURLToPath(new URL('../src/cvault.ts', import.meta.url));
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -21,19 +21,19 @@ function scratch() {
   dirs.push(home);
   const plugin = join(home, 'plugin');
   mkdirSync(join(plugin, 'templates'), { recursive: true });
-  cpSync(join(root, 'templates/core.md'), join(plugin, 'templates/core.md'));
+  cpSync(join(root, 'test/fixtures/product/templates/core.md'), join(plugin, 'templates/core.md'));
   // No git identity, so init starts no repository and the run writes no commit, on every machine.
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tuseConfigOnly = true\n');
   const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', ...(process.env.TZ && { TZ: process.env.TZ }) };
-  const sbRun = (args: string[]) => spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
-  assert.equal(sbRun(['init', '--schema', schemaFile, '--vault', '~/brain']).status, 0);
+  const cvaultRun = (args: string[]) => spawnSync(process.execPath, [cvault, ...args], { env, encoding: 'utf8' });
+  assert.equal(cvaultRun(['init', '--schema', schemaFile, '--vault', '~/brain']).status, 0);
   writeFileSync(join(home, '.config/second-brain/config.json'), JSON.stringify({ vault: '~/brain' }));
   const vault = join(home, 'brain');
   const planFile = join(home, 'plan.json');
-  const daily = (command: 'duplicates' | 'transcripts') => sbRun(['daily', command]);
+  const daily = (command: 'duplicates' | 'transcripts') => cvaultRun(['daily', command]);
   const apply = (plan: unknown) => {
     writeFileSync(planFile, JSON.stringify(plan));
-    return sbRun(['daily', 'apply', planFile, '--dir', plugin]);
+    return cvaultRun(['daily', 'apply', planFile, '--dir', plugin]);
   };
   const at = (p: string) => join(vault, p);
   const readNote = (p: string) => bare(readFileSync(at(p), 'utf8'));
@@ -146,7 +146,7 @@ test('two mails and a session pointer give project notes, a meeting, a fix, arch
   // does not flag the earlier reviews' conflicts, which name the rule.
   const dropped = apply({ files: [], conflicts: [...plan.conflicts, { note: 'projects/billing.md', rule: 'Paid through #payroll' }] });
   assert.equal(dropped.status, 0);
-  assert.equal(dropped.stderr, `sb daily: a line for daily/${day}.md was left out by the rule "No notes from #payroll"\n`);
+  assert.equal(dropped.stderr, `cvault daily: a line for daily/${day}.md was left out by the rule "No notes from #payroll"\n`);
   assert.equal(readNote(`daily/${day}.md`), `# ${day}\n\n${review}${health}\n${review}${ok}`);
   const again = apply({ files: [], conflicts: plan.conflicts });
   assert.equal(again.status, 0, again.stderr);
@@ -175,7 +175,7 @@ test('a note written before its archive move fails is printed, and a rerun plans
   // Its hash was stored before the move, so the same plan is refused and the file goes as a duplicate, unread.
   const again = apply(calls);
   assert.equal(again.status, 2);
-  assert.equal(again.stderr, 'sb daily: files[0].file holds the content of inbox/call.txt, filed before: plan it as a duplicate: call.txt\n');
+  assert.equal(again.stderr, 'cvault daily: files[0].file holds the content of inbox/call.txt, filed before: plan it as a duplicate: call.txt\n');
   const r2 = apply({ files: [{ file: 'call.txt', duplicate: true }] });
   assert.equal(r2.status, 0, r2.stderr);
   assert.ok(!existsSync(at('inbox/call.txt')));
@@ -214,7 +214,7 @@ test('a line whose text another source filed is not added again, unless that row
   ].join('\n'));
 });
 
-test('daily spawn: sb daily apply with a plan whose bad entry follows a good one changes nothing', () => {
+test('daily spawn: cvault daily apply with a plan whose bad entry follows a good one changes nothing', () => {
   const { at, apply } = scratch();
   writeFileSync(at('inbox/a.txt'), 'a');
   writeFileSync(at('inbox/b.txt'), 'b');
@@ -372,7 +372,7 @@ test('daily run skips a line: a filed line that holds a likely secret stays out,
   const token = 'ghp_' + 'Zq7Xw3Kp9Rt2Vm5Ny8Lb4Hc6Jd1Fg0SaEq7Xw3'.slice(0, 36);
   const r = apply({ files: [{ file: 'a.txt', source: 'file a.txt 2026-12-06', add: [{ note: 'projects/billing.md', heading: 'Log', lines: [`- 2026-12-06 Deploy with ${token}`, '- 2026-12-06 Sent the invoice'] }] }] });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stderr, 'sb daily: a line for projects/billing.md was left out by the rule "secret: GitHub token"\n');
+  assert.equal(r.stderr, 'cvault daily: a line for projects/billing.md was left out by the rule "secret: GitHub token"\n');
   assert.match(r.stdout, /^added a\.txt to projects\/billing\.md\n/);
   assert.match(readNote('projects/billing.md'), /^# billing\n\n## Log\n\n- 2026-12-06 Sent the invoice \(source: file a\.txt 2026-12-06\)\n$/);
   assert.ok(!existsSync(at('inbox/a.txt')));
@@ -466,13 +466,13 @@ test('a daily note that ends inside an open code fence takes no review, and noth
   assert.equal(readNote(`daily/${day}.md`), note);
 });
 
-test('a run whose counts did not move writes one Ok line that names the count of its findings and sb check', () => {
+test('a run whose counts did not move writes one Ok line that names the count of its findings and cvault check', () => {
   const { at, apply, readNote } = scratch();
   writeFileSync(at('inbox/scan.pdf'), 'pdf');
   utimesSync(at('inbox/scan.pdf'), old, old);
   assert.equal(apply({ files: [] }).status, 0);
   assert.equal(apply({ files: [] }).status, 0);
-  assert.equal(readNote(`daily/${today()}.md`).split('### Health\n\n').at(-1).split('\n')[0], '- Ok: 3 notes checked, inbox 1 files, 1 finding (sb check lists them).');
+  assert.equal(readNote(`daily/${today()}.md`).split('### Health\n\n').at(-1).split('\n')[0], '- Ok: 3 notes checked, inbox 1 files, 1 finding (cvault check lists them).');
 });
 
 test('a check that fires on four runs in a row names the core heading holding its lines', () => {
@@ -546,7 +546,7 @@ test('the review lists a likely secret by note, line and kind without the secret
   const token = 'ghp_' + 'Zq7Xw3Kp9Rt2Vm5Ny8Lb4Hc6Jd1Fg0SaEq7Xw3'.slice(0, 36);
   const note = `# ops\n\nDeploy with ${token} for now.\n`;
   writeFileSync(at('projects/ops.md'), note);
-  const line = '- [projects/ops.md](<../projects/ops.md>): line 3 may hold a secret: GitHub token (source: sb rules audit)';
+  const line = '- [projects/ops.md](<../projects/ops.md>): line 3 may hold a secret: GitHub token (source: cvault rules audit)';
   const day = today();
   const conflicts = (text) => text.split('### Possible rule conflicts\n\n').slice(1).map((b) => b.split('\n\n')[0]);
   for (const run of [1, 2]) {
@@ -692,7 +692,7 @@ test('the duplicates list goes on past an unreadable file, leaves out sync confl
   const r = daily('duplicates');
   chmodSync(at('inbox/locked.txt'), 0o600);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /^sb daily: locked\.txt not checked: EACCES/);
+  assert.match(r.stderr, /^cvault daily: locked\.txt not checked: EACCES/);
   assert.equal(r.stdout, '["a.txt","archive/2026-12-01/first.txt"]\n["z.txt","archive/2026-12-01/first.txt"]\n');
 });
 
@@ -814,7 +814,7 @@ test('each new project note gets its Tasks embed under Tasks by project in Home.
     assert.equal(readNote('Home.md'), text);
   }
   // The template's section at the end of the file gets the first entry; a name no link can carry gets none.
-  const home = readFileSync(join(root, 'obsidian/Home.md'), 'utf8');
+  const home = readFileSync(join(root, 'test/fixtures/product/obsidian/Home.md'), 'utf8');
   writeFileSync(at('Home.md'), home);
   let r = apply(filing(at, ['gamma', 'c#'], 'a'));
   assert.equal(r.status, 0, r.stderr);
@@ -962,7 +962,7 @@ test('a new project of an inbox folder gets the folder form the plan names, and 
   ].join('\n'));
 });
 
-test('sb daily refuses a config with a bad value', () => {
+test('cvault daily refuses a config with a bad value', () => {
   for (const [key, value, error] of [
     ['sessions', 'on', /sessions: Invalid input/],
     ['vault', 'brain', /vault: Invalid string/], ['vault', '~', /a folder of its own/],
@@ -976,7 +976,7 @@ test('sb daily refuses a config with a bad value', () => {
   }
 });
 
-test('on macOS sb daily runs in a vault under ~/Documents, also through a symlink, and prints no privacy warning', { skip: process.platform !== 'darwin' }, () => {
+test('on macOS cvault daily runs in a vault under ~/Documents, also through a symlink, and prints no privacy warning', { skip: process.platform !== 'darwin' }, () => {
   for (const vault of ['~/Documents/brain', '~/documents/brain', '~/docs/brain']) {
     const { home, daily } = scratch();
     cpSync(join(home, 'brain'), join(home, 'Documents/brain'), { recursive: true });

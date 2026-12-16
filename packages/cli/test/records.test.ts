@@ -7,7 +7,7 @@ import { afterEach, expect, test } from 'vitest';
 import { whileLocked } from './held.ts';
 import { withSchema } from '../../core/test/shipped.ts';
 
-const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
+const cvault = fileURLToPath(new URL('../src/cvault.ts', import.meta.url));
 
 // A scratch HOME per test that holds the config folder and the vault: no test reaches the real config or vault.
 const scratch: string[] = [];
@@ -15,7 +15,7 @@ afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true
 
 // A HOME with a vault holding projects/shop.md and daily/2026-12-13.md, and a config folder naming the vault.
 function home() {
-  const dir = mkdtempSync(join(tmpdir(), 'sb-records-'));
+  const dir = mkdtempSync(join(tmpdir(), 'cvault-records-'));
   scratch.push(dir);
   mkdirSync(join(dir, 'vault', 'projects'), { recursive: true });
   mkdirSync(join(dir, 'vault', 'daily'));
@@ -29,14 +29,14 @@ function home() {
 
 const envOf = (dir: string) => ({ PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: join(dir, 'config') });
 function run(dir: string, args: string[]) {
-  return spawnSync(process.execPath, [sb, ...args], { env: envOf(dir), encoding: 'utf8' });
+  return spawnSync(process.execPath, [cvault, ...args], { env: envOf(dir), encoding: 'utf8' });
 }
 
 const note = (dir: string, path: string) => readFileSync(join(dir, 'vault', path), 'utf8');
 // An achievement's block id as the gateway writes it: a and a base36 number.
 const ids = (text: string) => text.replace(/\^a[0-9a-z]+/g, '^aid');
 
-test('sb add achievement json: prints the line, note and block id, and the note holds the line', () => {
+test('cvault add achievement json: prints the line, note and block id, and the note holds the line', () => {
   const dir = home();
   const args = ['add', 'achievement', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', 'Shipped the shop', '--kind', 'delivery', '--source', 'chat'];
   const result = run(dir, [...args, '--json']);
@@ -53,7 +53,7 @@ test('sb add achievement json: prints the line, note and block id, and the note 
   // A line the core refuses, and a call without a required option.
   const refused = run(dir, ['add', 'achievement', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', 'Paid', '--kind', 'heroics', '--source', 'chat']);
   expect([refused.stdout, refused.stderr, refused.status]).toEqual([
-    '', 'sb add achievement: an achievement fields: kind: Invalid option: expected one of "delivery"|"collaboration"|"docs"|"company"|"learned"\n', 1,
+    '', 'cvault add achievement: an achievement fields: kind: Invalid option: expected one of "delivery"|"collaboration"|"docs"|"company"|"learned"\n', 1,
   ]);
   expect(run(dir, ['add', 'achievement', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', 'Paid', '--source', 'chat']).status).toBe(2);
   // An option of one value given twice would lose the first.
@@ -61,14 +61,14 @@ test('sb add achievement json: prints the line, note and block id, and the note 
   expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Wins\n\n${printed.text}\n`);
 });
 
-test('sb add achievement: a value that starts with a dash after its option, as in --text -1', () => {
+test('cvault add achievement: a value that starts with a dash after its option, as in --text -1', () => {
   const dir = home();
   const result = run(dir, ['add', 'achievement', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', '-20% load time', '--kind', 'delivery', '--source', 'chat']);
   expect([ids(result.stdout), result.stderr, result.status]).toEqual(['added projects/shop.md:5 ^aid\n', '', 0]);
   expect(ids(note(dir, 'projects/shop.md'))).toBe('# Shop\n\n## Wins\n\n- 2026-12-13 -20% load time [type:: win] [kind:: delivery] (source: chat) ^aid\n');
 });
 
-test('sb add achievement writes a win with a field given twice; the old add, derived add, task tick and evidence commands are gone', () => {
+test('cvault add achievement writes a win with a field given twice; the old add, derived add, task tick and evidence commands are gone', () => {
   const dir = home();
   const result = run(dir, [
     'add', 'achievement', '--note', 'daily/2026-12-13.md', '--date', '2026-12-13', '--text', 'Shipped the shop', '--kind', 'delivery',
@@ -78,7 +78,7 @@ test('sb add achievement writes a win with a field given twice; the old add, der
   const daily = '# 2026-12-13\n\n## Wins\n\n- 2026-12-13 Shipped the shop [type:: win] ' +
     '[kind:: delivery] [seen:: Sam Lee] [seen:: Ana] [criterion:: Impact] (source: chat) ^aid\n';
   expect(ids(note(dir, 'daily/2026-12-13.md'))).toBe(daily);
-  // The old add of an achievement, a section and a task, derived add, task tick and evidence are no command; `sb add`
+  // The old add of an achievement, a section and a task, derived add, task tick and evidence are no command; `cvault add`
   // takes achievement only.
   writeFileSync(join(dir, 'brag.md'), '# Brag\n');
   writeFileSync(join(dir, 'vault', 'projects', 'shop.md'), '# Shop\n\n## Tasks\n\n- [ ] Send the invoice (source: chat) ^t000001\n');
@@ -107,7 +107,7 @@ test('get by id: prints the line record of a block id, with or without its caret
   const text = run(dir, ['get', '^t1a2b3']);
   expect([text.stdout, text.stderr, text.status]).toEqual([
     'projects/shop.md:5 - [ ] Send the invoice [due:: 2026-12-20] (source: chat) ^t1a2b3\n',
-    'sb get: skipped projects/old.md: projects/old.md is not valid UTF-8\n', 0,
+    'cvault get: skipped projects/old.md: projects/old.md is not valid UTF-8\n', 0,
   ]);
   const json = run(dir, ['get', 't1a2b3', '--json']);
   expect([JSON.parse(json.stdout), json.status]).toEqual([{
@@ -115,7 +115,7 @@ test('get by id: prints the line record of a block id, with or without its caret
     record: { kind: 'task', id: 't1a2b3', source: 'chat', state: 'open', text: 'Send the invoice [due:: 2026-12-20]', fields: { due: '2026-12-20' } },
   }, 0]);
   const missing = run(dir, ['get', 't000000']);
-  expect([missing.stdout, missing.stderr.split('\n').at(-2), missing.status]).toEqual(['', 'sb get: no line holds ^t000000', 1]);
+  expect([missing.stdout, missing.stderr.split('\n').at(-2), missing.status]).toEqual(['', 'cvault get: no line holds ^t000000', 1]);
   expect(run(dir, ['get', 'projects/shop.md']).status).toBe(2);
 });
 
@@ -127,7 +127,7 @@ test('decision supersede with --yes: a note that changes while the edit waits fo
   const args = ['decision', 'supersede', 'd000001', '--date', '2026-12-14', '--text', 'Move', '--source', 'chat', '--yes'];
   writeFileSync(shop, text);
   const result = await whileLocked(join(dir, 'config'), envOf(dir), args, () => writeFileSync(shop, changed));
-  expect([result.stdout, result.stderr, result.status]).toEqual(['', 'sb decision supersede: projects/shop.md changed after it was read; read it again\n', 1]);
+  expect([result.stdout, result.stderr, result.status]).toEqual(['', 'cvault decision supersede: projects/shop.md changed after it was read; read it again\n', 1]);
   expect(note(dir, 'projects/shop.md')).toBe(changed);
 });
 
@@ -160,7 +160,7 @@ test('decision supersede preview then yes: the preview prints as JSON and writes
   expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Decisions\n\n${kept}\n${line} ^${d}\n`);
   const again = run(dir, ['decision', 'supersede', 'd000001', ...input, '--yes']);
   expect([again.stdout, again.stderr, again.status]).toEqual([
-    '', 'sb decision supersede: projects/shop.md:5 is no accepted decision the core can supersede: its status is not accepted once\n', 1,
+    '', 'cvault decision supersede: projects/shop.md:5 is no accepted decision the core can supersede: its status is not accepted once\n', 1,
   ]);
   // A text that starts with a dash is a value.
   const dash = run(dir, ['decision', 'supersede', d, '--date', '2026-12-15', '--text', '-20% budget', '--source', 'chat']);

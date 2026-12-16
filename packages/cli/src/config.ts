@@ -1,10 +1,10 @@
-// The config folder ($SECOND_BRAIN_HOME) and the vault its config.json names, for the commands of `sb`.
+// The config folder ($SECOND_BRAIN_HOME) and the vault its config.json names, for the commands of `cvault`.
 import { randomBytes } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { checkVaultPath } from '@second-brain/core';
-import { Config, issueText } from '@second-brain/schema';
+import { checkVaultPath } from '@vault/core';
+import { Config, issueText } from '@vault/schema';
 
 // $SECOND_BRAIN_HOME, else ~/.config/second-brain. A relative config folder is refused.
 export function configHome() {
@@ -52,7 +52,7 @@ export function loadConfig() {
 // The vault that $SECOND_BRAIN_HOME/config.json names.
 export function configuredVault() {
   const config = loadConfig();
-  if (config === null) throw new Error(`no config at ${configFile()}; run: sb init --vault <path>`);
+  if (config === null) throw new Error(`no config at ${configFile()}; run: cvault init --vault <path>`);
   return config.vault;
 }
 

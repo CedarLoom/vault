@@ -1,4 +1,4 @@
-// The brain's hygiene check: finds decay in the vault without a model and changes nothing (check); `sb check` reports
+// The brain's hygiene check: finds decay in the vault without a model and changes nothing (check); `cvault check` reports
 // its findings. The daily run (daily.ts) runs it, moves each inbox file a note already names as its source to the
 // archive, the one change it makes, and writes `### Health` (healthStep).
 import { createHash } from 'node:crypto';
@@ -430,7 +430,7 @@ const q = JSON.stringify;
 
 // The Health step of the daily run: the check, the one fix it makes (each processed inbox file moved to archive/<date>/,
 // its own batch, all recorded in one commit), and the lines of `### Health`, which the review writes. Every other
-// finding is reported only: `sb check` lists them, and the Ok line of a run with nothing else to say names their count.
+// finding is reported only: `cvault check` lists them, and the Ok line of a run with nothing else to say names their count.
 // A fix that fails is reported in the block and the run goes on. Returns the lines, the Done lines of the fixes made and
 // the error of their commit when it failed.
 export async function healthStep(
@@ -463,7 +463,7 @@ export async function healthStep(
   const open = r.findings.length - moves;
   const end = `<!-- health ${JSON.stringify({ counts })} -->`;
   if (!done.length && !failed.length && !moved.length && !copies.length && !r.streaks.length && !r.unreadable.length) {
-    const found = open ? `${open} finding${open === 1 ? '' : 's'} (sb check lists them)` : 'nothing for you';
+    const found = open ? `${open} finding${open === 1 ? '' : 's'} (cvault check lists them)` : 'nothing for you';
     return { lines: [`- Ok: ${r.notes.toLocaleString('en-US')} notes checked, ${left ? `inbox ${left} files` : 'inbox empty'}, ${found}.`, end], done, uncommitted };
   }
   const lines = [

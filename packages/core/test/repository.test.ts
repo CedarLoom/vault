@@ -43,7 +43,7 @@ test('repository lock: a held vault lock starts no repository', async () => {
   // A lock of this host whose process runs: this test's.
   writeFileSync(join(home, 'vault.lock'), `${JSON.stringify({ pid: process.pid, host: hostname() })}\n`);
   const snapshot = read(vault, path);
-  await expect(startRepository(home, vault, [snapshot], { client: 'sb', wait: 50 })).rejects.toThrow(LockError);
+  await expect(startRepository(home, vault, [snapshot], { client: 'cvault', wait: 50 })).rejects.toThrow(LockError);
   expect(readFileSync(join(vault, path), 'utf8')).toBe(before);
   expect(existsSync(join(vault, '.git'))).toBe(false);
 });
@@ -52,22 +52,22 @@ test('repository: a note changed after it was read starts no repository and keep
   const snapshot = read(vault, path);
   const changed = `${before}- 2026-12-03 Typed in Obsidian (source: chat)\n`;
   writeFileSync(join(vault, path), changed);
-  await expect(startRepository(home, vault, [snapshot], { client: 'sb' })).rejects.toThrow(ConflictError);
+  await expect(startRepository(home, vault, [snapshot], { client: 'cvault' })).rejects.toThrow(ConflictError);
   expect(readFileSync(join(vault, path), 'utf8')).toBe(changed);
   expect(existsSync(join(vault, '.git'))).toBe(false);
 });
 
 test('repository: the first commit holds only the notes given', async () => {
   writeFileSync(join(vault, 'projects/other.md'), '# Other\n\n## Log\n\n- 2026-12-01 Not given (source: chat)\n');
-  const first = await startRepository(home, vault, [read(vault, path)], { client: 'sb' });
-  expect(git('show', '--format=%s', '--name-only', first)).toBe('sb: start the repository with 1 notes\n\nprojects/billing.md\n');
+  const first = await startRepository(home, vault, [read(vault, path)], { client: 'cvault' });
+  expect(git('show', '--format=%s', '--name-only', first)).toBe('cvault: start the repository with 1 notes\n\nprojects/billing.md\n');
   expect(git('show', `${first}:${path}`)).toBe(before);
   expect(git('status', '--porcelain')).toBe('?? projects/other.md\n');
 });
 
 test('repository: with no note given the first commit holds no file', async () => {
-  const first = await startRepository(home, vault, [], { client: 'sb' });
-  expect(git('log', '--format=%H %s')).toBe(`${first} sb: start the repository with 0 notes\n`);
+  const first = await startRepository(home, vault, [], { client: 'cvault' });
+  expect(git('log', '--format=%H %s')).toBe(`${first} cvault: start the repository with 0 notes\n`);
   expect(git('ls-tree', '-r', '--name-only', 'HEAD')).toBe('');
   expect(git('status', '--porcelain')).toBe('?? projects/\n');
 });
@@ -75,8 +75,8 @@ test('repository: with no note given the first commit holds no file', async () =
 test('repository: a note an ignore rule matches stays out of the first commit and its count', async () => {
   writeFileSync(join(vault, 'projects/other.md'), '# Other\n');
   writeFileSync(join(vault, '.gitignore'), 'other.md\n');
-  const first = await startRepository(home, vault, [read(vault, path), read(vault, 'projects/other.md')], { client: 'sb' });
-  expect(git('show', '--format=%s', '--name-only', first)).toBe('sb: start the repository with 1 notes\n\nprojects/billing.md\n');
+  const first = await startRepository(home, vault, [read(vault, path), read(vault, 'projects/other.md')], { client: 'cvault' });
+  expect(git('show', '--format=%s', '--name-only', first)).toBe('cvault: start the repository with 1 notes\n\nprojects/billing.md\n');
 });
 
 test('repository identity: without a git identity no repository starts and no note changes', async () => {
@@ -86,7 +86,7 @@ test('repository identity: without a git identity no repository starts and no no
   }
   writeFileSync(join(dir, 'gitconfig'), '[user]\n\tuseConfigOnly = true\n');
   const snapshot = read(vault, path);
-  await expect(startRepository(home, vault, [snapshot], { client: 'sb' })).rejects.toThrow(/git var failed/);
+  await expect(startRepository(home, vault, [snapshot], { client: 'cvault' })).rejects.toThrow(/git var failed/);
   expect(existsSync(join(vault, '.git'))).toBe(false);
   expect(readFileSync(join(vault, path), 'utf8')).toBe(before);
 });

@@ -18,7 +18,7 @@ type Command = (args: string[]) => number | Promise<number>;
 // src/ and dist/ both sit one level below the package root.
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 
-// The commands of `sb`, by name: a new command registers here.
+// The commands of `cvault`, by name: a new command registers here.
 const commands = new Map<string, Command>([
   ...addCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...dailyCommands, ...forgetCommands, ['check', checkCommand], ['decision', decisionCommand], ['get', get],
   ['obsidian', obsidianCommand], ['search', search], ['session', session],
@@ -32,7 +32,7 @@ export async function run(argv: string[]): Promise<number> {
   }
   const command = name === undefined ? undefined : commands.get(name);
   if (command === undefined) {
-    console.error(`usage: sb --version | sb <command>\ncommands: ${[...commands.keys()].join(', ') || 'none'}`);
+    console.error(`usage: cvault --version | cvault <command>\ncommands: ${[...commands.keys()].join(', ') || 'none'}`);
     return 1;
   }
   return command(args);

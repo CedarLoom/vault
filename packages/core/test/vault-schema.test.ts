@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { forgetPerson, previewForget } from '../src/forget.ts';
 import { writeNotes } from '../src/gateway.ts';
-import { addAchievement, append, checkSchema, loadSchema, parse, read, records } from '../src/index.ts';
+import { addAchievement, append, applyPlan, checkSchema, loadSchema, parse, read, records } from '../src/index.ts';
 import { withSchema } from './shipped.ts';
 
 // A scratch config folder and vault per test, the vault a git repository with one note, and a git identity and config
@@ -144,7 +144,7 @@ test('schema.json missing or invalid: a command stops with its message and write
   const before = head();
   const file = join(vault, 'schema.json');
   const add = () => addAchievement(home, read(vault, 'projects/a.md'), { date: '2026-12-12', text: 'Shipped', kind: 'delivery', source: 'chat' }, options);
-  await expect(add()).rejects.toThrow(`no schema.json in the vault ${vault}: run the brain-setup skill, or sb init --vault ${vault} --schema <file>`);
+  await expect(add()).rejects.toThrow(`no schema.json in the vault ${vault}: run the brain-setup skill, or cvault init --vault ${vault} --schema <file>`);
   const kinds = { achievement: { prefix: 'a', heading: 'Wins', form: 'dated' } };
   const cases: [() => void, string][] = [
     [() => put('schema.json', 'not json'), `${file}: Unexpected token 'o', "not json" is not valid JSON`],
@@ -167,6 +167,8 @@ test('schema.json missing or invalid: a command stops with its message and write
     [() => put('schema.json', '{"type":"test","version":1,"kinds":{},"views":{},"fields":[],"folders":{"__proto__":{"refuse":true}}}'), `${file}: forbidden key: "__proto__"`],
     [() => put('schema.json', '{"type":"test","version":1,"kinds":{"__proto__":123},"views":{},"fields":[],"folders":{}}'), `${file}: forbidden key: "__proto__"`],
     [() => schemaFile({ kinds: { ...kinds, b: { prefix: 'a', heading: 'B', form: 'dated' } } }), `${file}: the kinds achievement and b have one prefix: a`],
+    [() => schemaFile({ kinds: { achievement: { prefix: 'a', heading: 'Wins ', form: 'dated' } } }), `${file}: the kind achievement has a heading that does not round-trip in Markdown: "Wins "`],
+    [() => schemaFile({ kinds: { achievement: { prefix: 'a', heading: 'Wins ##', form: 'dated' } } }), `${file}: the kind achievement has a heading that does not round-trip in Markdown: "Wins ##"`],
     [() => {
       rmSync(file);
       writeFileSync(join(dir, 'real.json'), '{}');
@@ -224,4 +226,29 @@ test('schema.json forgettable: a forget takes a note of its folder only, and a v
   schemaFile({ kinds: log });
   await expect(previewForget(home, vault, 'people/Sam Lee.md', options)).rejects.toThrow('the vault\'s schema.json names no forgettable folder: people/Sam Lee.md');
   expect(note('people/Sam Lee.md')).toBe('# Sam Lee\n');
+});
+
+test('schema.json daily preflight: applyPlan rejects missing Review view or refused daily folder before writing or archiving', async () => {
+  const templates = join(dir, 'templates');
+  mkdirSync(templates);
+  writeFileSync(join(templates, 'core.md'), '# Core\n');
+  put('rules.md', '# Rules\n');
+  put('inbox/a.txt', 'hello\n');
+  const plan = { files: [{ file: 'a.txt', source: 'file a.txt 2026-12-14', add: [{ note: 'projects/a.md', heading: 'Log', lines: ['- 2026-12-14 Filed'] }] }] };
+  const runPlan = async () => {
+    for await (const _ of applyPlan(home, vault, templates, plan, '2026-12-14', options)) { /* consume */ }
+  };
+  // Missing Review view stops before writing projects/a.md or archiving inbox/a.txt.
+  schemaFile({ kinds: log });
+  commitAll();
+  await expect(runPlan()).rejects.toThrow('no view under the heading Review');
+  expect([note('projects/a.md'), existsSync(join(vault, 'inbox/a.txt'))]).toEqual(['# A\n', true]);
+  // Refused daily folder stops before writing projects/a.md or archiving inbox/a.txt.
+  schemaFile({
+    kinds: log,
+    views: { Review: { notes: { path: '^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$', date: true, label: 'a daily note' }, line: '.*', place: { at: 'end' } } },
+    folders: { daily: { refuse: true } },
+  });
+  await expect(runPlan()).rejects.toThrow('daily/2026-12-14.md lands in daily/, a folder the vault\'s schema.json refuses writes to');
+  expect([note('projects/a.md'), existsSync(join(vault, 'inbox/a.txt'))]).toEqual(['# A\n', true]);
 });

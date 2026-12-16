@@ -1,12 +1,11 @@
 {
-  "name": "second-brain",
+  "name": "vault",
   "private": true,
   "packageManager": "pnpm@12.27.0",
   "engines": {
     "node": ">=26"
   },
   "scripts": {
-    "manifests": "node hosts/manifests.mjs",
     "test": "vitest run",
     "vt": "node .github/scripts/vt.mjs"
   },

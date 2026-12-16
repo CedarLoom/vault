@@ -5,6 +5,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSchema } from '../src/schema.ts';
 
-export const schemaFile = fileURLToPath(new URL('../../../schema.json', import.meta.url));
+export const schemaFile = fileURLToPath(new URL('../../../test/fixtures/product/schema.json', import.meta.url));
 export const brain = parseSchema(readFileSync(schemaFile, 'utf8'), schemaFile);
 export const withSchema = (vault: string) => copyFileSync(schemaFile, join(vault, 'schema.json'));

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import { withSchema } from '../../core/test/shipped.ts';
 
-const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
+const cvault = fileURLToPath(new URL('../src/cvault.ts', import.meta.url));
 const golden = fileURLToPath(new URL('../../../test/golden/second-brain/ask/vault', import.meta.url));
 
 // A scratch HOME per test that holds a copy of the golden ask vault and a config folder naming it: no test reaches the
@@ -14,7 +14,7 @@ const golden = fileURLToPath(new URL('../../../test/golden/second-brain/ask/vaul
 const scratch: string[] = [];
 afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 function home() {
-  const dir = mkdtempSync(join(tmpdir(), 'sb-search-'));
+  const dir = mkdtempSync(join(tmpdir(), 'cvault-search-'));
   scratch.push(dir);
   cpSync(golden, join(dir, 'vault'), { recursive: true });
   withSchema(join(dir, 'vault'));
@@ -25,7 +25,7 @@ function home() {
 
 function run(dir: string, args: string[]) {
   const env = { PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: join(dir, 'config') };
-  return spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
+  return spawnSync(process.execPath, [cvault, ...args], { env, encoding: 'utf8' });
 }
 
 test('search json: each hit holds note, line and id, after a sync of the index', () => {
@@ -54,18 +54,18 @@ test('search json: each hit holds note, line and id, after a sync of the index',
 test('search: no hit exits 1; a bad kind, date or limit exits 2', () => {
   const dir = home();
   expect(run(dir, ['search', 'budget', '--json'])).toMatchObject({ stdout: '[]\n', status: 1 });
-  expect(run(dir, ['search', 'budget'])).toMatchObject({ stdout: '', stderr: 'sb search: no record matches\n', status: 1 });
+  expect(run(dir, ['search', 'budget'])).toMatchObject({ stdout: '', stderr: 'cvault search: no record matches\n', status: 1 });
   for (const args of [['--kind', 'note'], ['--since', '2026-13-01'], ['--limit', '0'], ['--until']]) {
     expect(run(dir, ['search', 'paylane', ...args]).status).toBe(2);
   }
-  expect(run(dir, ['search', '"*"'])).toMatchObject({ stderr: 'sb search: the query holds no word to search for\n', status: 2 });
+  expect(run(dir, ['search', '"*"'])).toMatchObject({ stderr: 'cvault search: the query holds no word to search for\n', status: 2 });
 });
 
 test('search rejects an unknown state with usage and accepts task, decision and claim states', () => {
   const dir = home();
   const typo = run(dir, ['search', 'paylane', '--state', 'opne']);
   expect(typo).toMatchObject({ stdout: '', status: 2 });
-  expect(typo.stderr).toMatch(/^usage: sb search /);
+  expect(typo.stderr).toMatch(/^usage: cvault search /);
   const states = run(dir, ['search', 'paylane', '--state', 'done', '--state', 'accepted', '--state', 'hypothesis', '--json']);
   expect([states.status, states.stderr]).toEqual([0, '']);
   expect(JSON.parse(states.stdout).map(({ id }: { id: string }) => id))

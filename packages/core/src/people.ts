@@ -40,7 +40,7 @@ export function personNotes(root: string, folder: string) {
     const name = path.slice(0, -'.md'.length).split('/').at(-1)!;
     const front = parse(readFileSync(join(root, path), 'utf8')).front;
     // Its aliases are unknown, so one of them could reach the vault. The path could name the person.
-    if (front && 'error' in front) throw new Error(`a note in ${folder}/ has broken front matter: run sb check --dir <plugin folder>`);
+    if (front && 'error' in front) throw new Error(`a note in ${folder}/ has broken front matter: run cvault check --dir <plugin folder>`);
     const aliases = [front?.data.aliases].flat().filter((alias): alias is string => typeof alias === 'string');
     const names = [name, ...aliases].map(key).filter((each) => each.trim() !== '');
     return { path, names };

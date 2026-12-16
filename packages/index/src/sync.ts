@@ -10,7 +10,7 @@ import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlit
 import {
   ConflictError, type Item, loadSchema, normalized, noteKind, notePaths, parse, read, records, type Schema, type Snapshot,
   unfenced, type VaultEvent, type VaultRules,
-} from '@second-brain/core';
+} from '@vault/core';
 import { SCHEMA, SCHEMA_VERSION, TABLES } from './schema.ts';
 
 type Fields = Record<string, string[]>;

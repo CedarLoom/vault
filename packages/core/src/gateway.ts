@@ -1235,7 +1235,27 @@ export async function createSchema(
     if (!missing(locked)) return false;
     // Before the write, so an error of git writes nothing.
     const prepared = prepare(locked, ['schema.json'], client, 'schema.json', gitTimeout);
-    putNew(locked, [], file, text, 0o644, 'schema.json');
+    // Write and fsync a temp file, then publish via linkSync so concurrent readers never see a partial file and an
+    // existing schema.json or symlink is never replaced.
+    const temp = join(locked, `.schema.json.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
+    const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+    try {
+      try {
+        fchmodSync(fd, 0o644);
+        writeFileSync(fd, text);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      try {
+        linkSync(temp, file);
+      } catch (error) {
+        if (code(error) === 'EEXIST') return false;
+        throw error;
+      }
+    } finally {
+      rmSync(temp, { force: true });
+    }
     if (prepared && prepared.kept.length > 0) {
       try {
         commit(prepared, `${client}: schema.json`);
@@ -1250,7 +1270,7 @@ export async function createSchema(
 }
 
 // Starts the git repository of the vault, which must have none, under the vault lock, with a first commit that holds
-// the notes of the snapshots and the vault's schema.json, when it is a file, and nothing else (git.ts first). `sb init`
+// the notes of the snapshots and the vault's schema.json, when it is a file, and nothing else (git.ts first). `cvault init`
 // runs it on a vault without a repository, so each later commit of an agent can be reverted. A file that group or
 // others cannot read stays out, as git stores its objects readable by others; with no note left, the first commit
 // holds none. Throws ConflictError, and starts nothing, when a note changed after it was read. It writes no note, so it

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { append, read as readNote } from '@second-brain/core';
+import { append, read as readNote } from '@vault/core';
 import { afterEach, expect, test } from 'vitest';
 import { brain, withSchema } from '../../core/test/shipped.ts';
 import { apply, rebuild, sync } from '../src/index.ts';

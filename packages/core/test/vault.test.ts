@@ -95,7 +95,7 @@ test('on macOS a vault path through a link to home, another case, NFD/NFC or /Sy
 
 test('ensureVault creates the missing folders and starter files, keeps the user\'s, and makes no missing vault', () => {
   const vault = join(home, 'brain');
-  expect(() => ensureVault(vault, '/c/config.json')).toThrow(`the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in /c/config.json, or run sb init with it to create an empty vault there`);
+  expect(() => ensureVault(vault, '/c/config.json')).toThrow(`the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in /c/config.json, or run cvault init with it to create an empty vault there`);
   expect(existsSync(vault)).toBe(false);
   expect(ensureVault(vault, '/c/config.json', true)).toBe(vault);
   expect(readdirSync(vault).sort()).toEqual(['archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md']);
@@ -113,7 +113,7 @@ function starterVault() {
   mkdirSync(config);
   const vault = ensureVault(join(home, 'brain'), '/c/config.json', true);
   withSchema(vault);
-  return { config, vault, plugin: fileURLToPath(new URL('../../..', import.meta.url)) };
+  return { config, vault, plugin: fileURLToPath(new URL('../../../test/fixtures/product', import.meta.url)) };
 }
 
 test('createStarter writes the missing notes through the gateway in one starter commit, keeps a note that is there, and reports where each lands', async () => {
@@ -133,9 +133,9 @@ test('createStarter writes the missing notes through the gateway in one starter 
   git('init', '-q', '-b', 'main');
   git('add', '.');
   git('commit', '-q', '-m', 'start');
-  expect(await createStarter(config, vault, plugin, 'work', ['areas=notes', 'ideas/Ideas.md=Later.md'], { client: 'sb' }))
+  expect(await createStarter(config, vault, plugin, 'work', ['areas=notes', 'ideas/Ideas.md=Later.md'], { client: 'cvault' }))
     .toBe('created mine/Areas.md\ncreated Later.md\nkept reference/Reference.md');
-  expect(git('log', '--format=%s')).toBe('sb: starter in mine/Areas.md, Later.md\nstart\n');
+  expect(git('log', '--format=%s')).toBe('cvault: starter in mine/Areas.md, Later.md\nstart\n');
   expect(git('show', '--name-only', '--format=', 'HEAD')).toBe('Later.md\nmine/Areas.md\n');
   expect(git('status', '--porcelain')).toBe('');
   expect(readFileSync(join(vault, 'mine/Areas.md'), 'utf8')).toBe('# Areas\n\nThe parts of your job that never end, such as hiring, on-call or a budget, one line each. A project ends; an area stays.\n');
@@ -145,7 +145,7 @@ test('createStarter writes the missing notes through the gateway in one starter 
 
 test('createStarter checks every path before the first write: a fixed or dot folder, also through a symbolic link, a path out of the vault, a file on the way, a note two renames match, and two notes or a vault file at one path', async () => {
   const { config, vault, plugin } = starterVault();
-  const add = (names: string[], id = 'work') => createStarter(config, vault, plugin, id, names, { client: 'sb' });
+  const add = (names: string[], id = 'work') => createStarter(config, vault, plugin, id, names, { client: 'cvault' });
   symlinkSync(home, join(vault, 'out'));
   symlinkSync('inbox', join(vault, 'notes'));
   symlinkSync('.obsidian', join(vault, 'dot'));

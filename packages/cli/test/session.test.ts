@@ -6,15 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import { schemaFile } from '../../core/test/shipped.ts';
 
-const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
+const cvault = fileURLToPath(new URL('../src/cvault.ts', import.meta.url));
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
-const templates = join(repo, 'templates');
+const templates = join(repo, 'test/fixtures/product/templates');
 
 const scratch: string[] = [];
 afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 function setup(config: Record<string, unknown>) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sb-session-')));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cvault-session-')));
   scratch.push(dir);
   const vault = join(dir, 'vault');
   const configDir = join(dir, 'config');
@@ -22,7 +22,7 @@ function setup(config: Record<string, unknown>) {
   mkdirSync(configDir);
   writeFileSync(join(configDir, 'config.json'), JSON.stringify({ vault, ...config }, null, 2));
   const env = { PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: configDir };
-  const start = () => spawnSync(process.execPath, [sb, 'session', 'start', '--templates', templates, '--schema', schemaFile], {
+  const start = () => spawnSync(process.execPath, [cvault, 'session', 'start', '--templates', templates, '--schema', schemaFile], {
     env, input: JSON.stringify({ folders: [vault] }), encoding: 'utf8',
   });
   const readCfg = () => JSON.parse(readFileSync(join(configDir, 'config.json'), 'utf8'));

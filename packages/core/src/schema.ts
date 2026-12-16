@@ -4,7 +4,8 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { issueText, VaultSchema } from '@second-brain/schema';
+import { issueText, VaultSchema } from '@vault/schema';
+import { parse } from './note.ts';
 
 // How the text of a record's list line reads: with a checkbox such as `- [ ]`, after a YYYY-MM-DD date, after an
 // optional date, or as fields only with no text beside them.
@@ -60,6 +61,9 @@ export function checkSchema(schema: Schema) {
     if (!oneLine(heading)) {
       throw new Error(`the kind ${kind} has a heading that is empty, holds a line break or starts with #: ${JSON.stringify(heading)}`);
     }
+    if (parse(`## ${heading}\n`).sections[0]?.title !== heading) {
+      throw new Error(`the kind ${kind} has a heading that does not round-trip in Markdown: ${JSON.stringify(heading)}`);
+    }
     if (prefixes.has(prefix)) throw new Error(`the kinds ${prefixes.get(prefix)} and ${kind} have one prefix: ${prefix}`);
     if (headings.has(heading)) throw new Error(`the kinds ${headings.get(heading)} and ${kind} have one heading: ${heading}`);
     if (isMeeting && meeting !== undefined) throw new Error(`the kinds ${meeting} and ${kind} are both meetings`);
@@ -93,12 +97,12 @@ export function meetingOf(schema: Schema) {
   return found && { kind: found[0], heading: found[1].heading, ...found[1].meeting! };
 }
 
-// A schema loaded from a vault: `forgettable` names the one folder whose notes `sb forget` deletes, if any, and `hash`
+// A schema loaded from a vault: `forgettable` names the one folder whose notes `cvault forget` deletes, if any, and `hash`
 // is the sha256 of schema.json, so a change of it rebuilds the index.
 export type VaultRules = Schema & { forgettable?: string; hash: string };
 
 const noSchema = (vault: string) =>
-  `no schema.json in the vault ${vault}: run the brain-setup skill, or sb init --vault ${vault} --schema <file>`;
+  `no schema.json in the vault ${vault}: run the brain-setup skill, or cvault init --vault ${vault} --schema <file>`;
 
 // Zod's z.record drops an own "__proto__" key without checking it; refuse it anywhere in the parsed JSON so no
 // schema rule is silently ignored.

@@ -1,4 +1,4 @@
-// `sb check --dir <plugin folder> [--json]`: checks the configured vault by the templates of the plugin
+// `cvault check --dir <plugin folder> [--json]`: checks the configured vault by the templates of the plugin
 // folder and changes nothing. It prints, one line each: what the core cannot read (parse) and what packages/schema
 // rejects (schema) in the notes of projects/, people/, orgs/, research/ and daily/, as `<note>:<line> <kind> <message>`
 // (goals.md and rules.md are not checked); each finding of the health check (packages/core health.ts) as `<path> <check>
@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   check as health, ConflictError, loadSchema, noteKind, notePaths, parse, read, records, summary, uncommitted, type VaultRules,
-} from '@second-brain/core';
-import { DailyFront, issueText, LineRecord, OrganizationFront, PersonFront, ProjectFront, ResearchFront } from '@second-brain/schema';
+} from '@vault/core';
+import { DailyFront, issueText, LineRecord, OrganizationFront, PersonFront, ProjectFront, ResearchFront } from '@vault/schema';
 import { configFile, loadConfig } from './config.ts';
 
 type Finding = { kind: 'parse' | 'schema'; note: string; line: number; message: string };
@@ -26,7 +26,7 @@ const fronts = new Map<string, Schema>([
   ['project', ProjectFront], ['person', PersonFront], ['organization', OrganizationFront], ['research', ResearchFront],
   ['daily', DailyFront],
 ]);
-const usage = 'usage: sb check --dir <plugin folder> [--json]';
+const usage = 'usage: cvault check --dir <plugin folder> [--json]';
 
 // One line, so each finding stays one line of the text output.
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, ' ').trim();
@@ -91,7 +91,7 @@ export function checkCommand(args: string[]): number {
   let found: boolean;
   try {
     const config = loadConfig();
-    if (config === null) throw new Error(`no config at ${configFile()}; run: sb init --vault <path>`);
+    if (config === null) throw new Error(`no config at ${configFile()}; run: cvault init --vault <path>`);
     const { vault } = config;
     if (!existsSync(vault)) throw new Error(`the vault folder ${vault} is missing`);
     const schema = loadSchema(vault);
@@ -115,7 +115,7 @@ export function checkCommand(args: string[]): number {
       ...dirtyLines,
     ];
   } catch (error) {
-    console.error(`sb check: ${(error as Error).message}`);
+    console.error(`cvault check: ${(error as Error).message}`);
     return 2;
   }
   for (const line of out) console.log(line);

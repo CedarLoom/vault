@@ -6,16 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import { schemaFile } from '../../core/test/shipped.ts';
 
-const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
+const cvault = fileURLToPath(new URL('../src/cvault.ts', import.meta.url));
 
 const scratch: string[] = [];
 afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
-test('rules commands: sb rules screen skips and logs a forbidden inbox file, sb rules audit lists a note by its rule', () => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'sb-rules-')));
+test('rules commands: cvault rules screen skips and logs a forbidden inbox file, cvault rules audit lists a note by its rule', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'cvault-rules-')));
   scratch.push(home);
   const run = (args: string[]) =>
-    spawnSync(process.execPath, [sb, ...args], { env: { PATH: process.env.PATH, HOME: home, ...(process.env.TZ && { TZ: process.env.TZ }) }, encoding: 'utf8' });
+    spawnSync(process.execPath, [cvault, ...args], { env: { PATH: process.env.PATH, HOME: home, ...(process.env.TZ && { TZ: process.env.TZ }) }, encoding: 'utf8' });
   const vault = join(home, 'brain');
   expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');

@@ -110,7 +110,7 @@ export function privacyWarning(path: string) {
 // config file that names the vault, for the message. Returns the vault.
 export function ensureVault(vault: string, config: string, create = false) {
   if (!create && !existsSync(vault)) {
-    throw new Error(`the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in ${config}, or run sb init with it to create an empty vault there`);
+    throw new Error(`the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in ${config}, or run cvault init with it to create an empty vault there`);
   }
   for (const folder of vaultFolders) mkdirSync(join(vault, folder), { recursive: true });
   for (const [name, text] of Object.entries(vaultFiles)) createMissing(join(vault, name), text);

@@ -1,6 +1,6 @@
 {
-  "name": "@second-brain/core",
-  "version": "0.4.0",
+  "name": "@vault/core",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": "./dist/index.js",
@@ -8,7 +8,7 @@
     "build": "tsc"
   },
   "dependencies": {
-    "@second-brain/schema": "workspace:*",
+    "@vault/schema": "workspace:*",
     "yaml": "2.9.1"
   }
 }

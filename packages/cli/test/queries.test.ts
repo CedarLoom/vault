@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import { withSchema } from '../../core/test/shipped.ts';
 
-const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
+const cvault = fileURLToPath(new URL('../src/cvault.ts', import.meta.url));
 const golden = fileURLToPath(new URL('../../../test/golden/second-brain/ask/vault', import.meta.url));
 
 // A scratch HOME per test that holds a copy of the golden ask vault and a config folder naming it: no test reaches the
@@ -14,7 +14,7 @@ const golden = fileURLToPath(new URL('../../../test/golden/second-brain/ask/vaul
 const scratch: string[] = [];
 afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 function home() {
-  const dir = mkdtempSync(join(tmpdir(), 'sb-queries-'));
+  const dir = mkdtempSync(join(tmpdir(), 'cvault-queries-'));
   scratch.push(dir);
   cpSync(golden, join(dir, 'vault'), { recursive: true });
   withSchema(join(dir, 'vault'));
@@ -25,14 +25,14 @@ function home() {
 
 function run(dir: string, args: string[]) {
   const env = { PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: join(dir, 'config') };
-  const { stdout, stderr, status } = spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
+  const { stdout, stderr, status } = spawnSync(process.execPath, [cvault, ...args], { env, encoding: 'utf8' });
   return { stdout, stderr, status };
 }
 
 const testPlan = 'h:845df6ae0f1e24d9f867695e60cc77e0f8d368fa';
 const notes = 'h:74162b4b0b8bf621f230e1a4f264c56cfb780075';
 
-test('sb open prints open tasks and commitments as note:line id text, after a sync of the index', () => {
+test('cvault open prints open tasks and commitments as note:line id text, after a sync of the index', () => {
   const dir = home();
   // A commitment added to the vault is listed by the next call, as the command syncs the index first.
   writeFileSync(join(dir, 'vault', 'projects', 'shop.md'),
@@ -47,10 +47,10 @@ test('sb open prints open tasks and commitments as note:line id text, after a sy
   });
 });
 
-test('sb open: none found exits 1; a bad option or value exits 2; removed commands exit 1', () => {
+test('cvault open: none found exits 1; a bad option or value exits 2; removed commands exit 1', () => {
   const dir = home();
   expect(run(dir, ['open', '--kind', 'task', '--person', 'Sam Lee', '--json'])).toEqual({ stdout: '[]\n', stderr: '', status: 1 });
-  expect(run(dir, ['open', '--kind', 'task', '--person', 'Sam Lee'])).toEqual({ stdout: '', stderr: 'sb open: nothing found\n', status: 1 });
+  expect(run(dir, ['open', '--kind', 'task', '--person', 'Sam Lee'])).toEqual({ stdout: '', stderr: 'cvault open: nothing found\n', status: 1 });
   for (const args of [['open', '--kind', 'decision'], ['open', '--limit', '0'], ['open', 'extra']]) {
     expect(run(dir, args).status).toBe(2);
   }

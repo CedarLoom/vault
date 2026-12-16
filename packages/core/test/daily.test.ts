@@ -21,7 +21,7 @@ beforeEach(() => {
   for (const folder of ['projects', 'daily', 'inbox/web-shop', 'archive', 'people', 'research']) mkdirSync(join(vault, folder), { recursive: true });
   mkdirSync(home);
   mkdirSync(templates);
-  cpSync(join(repo, 'templates/core.md'), join(templates, 'core.md'));
+  cpSync(join(repo, 'test/fixtures/product/templates/core.md'), join(templates, 'core.md'));
   withSchema(vault);
   writeFileSync(join(dir, 'gitconfig'), '');
   vi.stubEnv('HOME', dir);

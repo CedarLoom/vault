@@ -1,4 +1,4 @@
-// `sb add achievement --note <path> ... [--json]`: adds one achievement line to a note of the configured vault through
+// `cvault add achievement --note <path> ... [--json]`: adds one achievement line to a note of the configured vault through
 // addAchievement of packages/core, which screens, checks and writes it. `--note` is the note's path in the vault; the
 // note must exist. It prints `added <note>:<line> ^<id>`, or `in the vault at <note>:<line>` for a line whose twin the
 // note holds; with --json the core's result as JSON: `id`, `note`, `line` and `text`, plus `skipped` for a twin. An
@@ -6,12 +6,12 @@
 // when the core refuses it by its shape or a rule, 2 on a bad call or another error. After an error such as a failed
 // commit the line can stand in the note: a second run finds it as the twin.
 import { parseArgs } from 'node:util';
-import { addAchievement, type AchievementInput, read, RuleError, ShapeError } from '@second-brain/core';
+import { addAchievement, type AchievementInput, read, RuleError, ShapeError } from '@vault/core';
 import { joinDashValues } from './args.ts';
 import { configHome, configuredVault } from './config.ts';
 
 // The writer the commits and events name.
-const client = 'sb';
+const client = 'cvault';
 
 // The options of an achievement besides --note and --json, each a string the core checks.
 const options = {
@@ -19,7 +19,7 @@ const options = {
   goal: {}, project: {},
 } as Record<string, { multiple?: true }>;
 const required = ['date', 'text', 'source', 'kind'];
-const usage = 'usage: sb add achievement --note <path> --date <date> --text <text> --source <source> --kind <kind> ' +
+const usage = 'usage: cvault add achievement --note <path> --date <date> --text <text> --source <source> --kind <kind> ' +
   '[--effect <effect>] [--part <part>] [--seen <seen>...] [--criterion <criterion>...] [--goal <goal>] [--project <project>] [--json]';
 
 async function add(args: string[]): Promise<number> {
@@ -49,7 +49,7 @@ async function add(args: string[]): Promise<number> {
     // Strings and lists are passed as given; the cast only names the input type.
     result = await addAchievement(configHome(), read(vault, note as string), { ...input, criteria: criterion } as AchievementInput, { client });
   } catch (error) {
-    console.error(`sb add achievement: ${(error as Error).message}`);
+    console.error(`cvault add achievement: ${(error as Error).message}`);
     return error instanceof ShapeError || error instanceof RuleError ? 1 : 2;
   }
   if (json) console.log(JSON.stringify(result));

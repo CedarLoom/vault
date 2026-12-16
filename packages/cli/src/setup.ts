@@ -1,5 +1,5 @@
-// The setup commands of `sb`: the config folder ($SECOND_BRAIN_HOME) names exactly one vault.
-//   sb init --vault <path> [--schema <file>] [--git] [--profile personal|shared|team]
+// The setup commands of `cvault`: the config folder ($SECOND_BRAIN_HOME) names exactly one vault.
+//   cvault init --vault <path> [--schema <file>] [--git] [--profile personal|shared|team]
 //                                        writes the config once, then creates the vault, its schema.json from the
 //                                        file when it has none, and, where it has none, its git repository with a
 //                                        first commit of its notes and schema.json; without --schema the vault must
@@ -7,9 +7,9 @@
 //                                        --profile sets the profile of a new config, personal when left out, or
 //                                        changes it in a config that names the same vault, whose stored profile a
 //                                        rerun without --profile keeps
-//   sb ensure [--schema <file>]          creates what is missing of the configured vault, its schema.json from the
+//   cvault ensure [--schema <file>]          creates what is missing of the configured vault, its schema.json from the
 //                                        file included, and prints its path
-//   sb starter --dir <plugin folder> [add <id> [<from>=<to>...]]
+//   cvault starter --dir <plugin folder> [add <id> [<from>=<to>...]]
 //                                        lists the starters of the plugin folder's starters/, one per line with its notes,
 //                                        or creates the missing notes of one in the vault, a note or folder renamed by
 //                                        each <from>=<to>
@@ -20,19 +20,19 @@ import { parseArgs } from 'node:util';
 import {
   checkVaultPath, createSchema, createStarter, ensureVault, gitStatus, loadSchema, notePaths, parseSchema,
   privacyWarning, read, type Snapshot, startRepository, starters,
-} from '@second-brain/core';
-import { Profile } from '@second-brain/schema';
+} from '@vault/core';
+import { Profile } from '@vault/schema';
 import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
 
 type Command = (args: string[]) => Promise<number>;
 
-// Runs the command's work, printing what it returns, or its error as `sb <name>: <message>` with exit 2.
+// Runs the command's work, printing what it returns, or its error as `cvault <name>: <message>` with exit 2.
 const command = (name: string, usage: string, work: (args: string[]) => string | undefined | Promise<string | undefined>): Command => async (args) => {
   let out;
   try {
     out = await work(args);
   } catch (error) {
-    console.error(`sb ${name}: ${(error as Error).message}`);
+    console.error(`cvault ${name}: ${(error as Error).message}`);
     return 2;
   }
   if (out === undefined) {
@@ -45,16 +45,16 @@ const command = (name: string, usage: string, work: (args: string[]) => string |
 
 const configured = () => {
   const config = loadConfig();
-  if (config === null) throw new Error(`no config at ${configFile()}; run: sb init --vault <path>`);
+  if (config === null) throw new Error(`no config at ${configFile()}; run: cvault init --vault <path>`);
   return config;
 };
 
 // Starts the vault's git repository with a first commit of its notes, where it has none and git can, and says what
-// happened; a note that is no valid UTF-8 stays out and is named. Git stays optional: without it, sb writes no commits.
+// happened; a note that is no valid UTF-8 stays out and is named. Git stays optional: without it, cvault writes no commits.
 async function repository(vault: string, nested: boolean) {
   if (existsSync(join(vault, '.git'))) return 'git: the vault keeps its repository';
   const status = gitStatus(vault, nested);
-  if (!status.ok) return `${status.reason}; the vault gets no commits until it has a repository${status.reason.startsWith('git: inside') ? ' (sb init --git)' : ''}`;
+  if (!status.ok) return `${status.reason}; the vault gets no commits until it has a repository${status.reason.startsWith('git: inside') ? ' (cvault init --git)' : ''}`;
   const snapshots: Snapshot[] = [];
   const skipped: string[] = [];
   for (const path of notePaths(vault)) {
@@ -66,14 +66,14 @@ async function repository(vault: string, nested: boolean) {
   }
   let sha;
   try {
-    sha = await startRepository(configHome(), vault, snapshots, { client: 'sb' });
+    sha = await startRepository(configHome(), vault, snapshots, { client: 'cvault' });
   } catch (error) {
     return `git: no repository started: ${(error as Error).message}`;
   }
   return `git: started the repository at ${sha}${skipped.length > 0 ? `, without the notes it could not read: ${skipped.join(', ')}` : ''}`;
 }
 
-const init = command('init', 'usage: sb init --vault <path> [--schema <file>] [--git] [--profile personal|shared|team]', async (args) => {
+const init = command('init', 'usage: cvault init --vault <path> [--schema <file>] [--git] [--profile personal|shared|team]', async (args) => {
   let values;
   try {
     let tokens;
@@ -104,7 +104,7 @@ const init = command('init', 'usage: sb init --vault <path> [--schema <file>] [-
   mkdirSync(configHome(), { recursive: true });
   // Before the repository, so its first commit holds it; loadSchema confirms a pre-existing schema.json is valid too.
   if (values.schema !== undefined) {
-    await createSchema(configHome(), vault, values.schema, { client: 'sb' });
+    await createSchema(configHome(), vault, values.schema, { client: 'cvault' });
     loadSchema(vault);
   }
   // On stderr: stdout stays the vault path.
@@ -121,21 +121,24 @@ const init = command('init', 'usage: sb init --vault <path> [--schema <file>] [-
   return vault;
 });
 
-const ensure = command('ensure', 'usage: sb ensure [--schema <file>]', async (args) => {
+const ensure = command('ensure', 'usage: cvault ensure [--schema <file>]', async (args) => {
   const [flag, file, ...rest] = args;
   if (args.length > 0 && (flag !== '--schema' || file === undefined || rest.length > 0)) return undefined;
   if (file !== undefined) parseSchema(readFileSync(file, 'utf8'), file);
   const vault = ensureVault(configured().vault, configFile());
-  if (file !== undefined) await createSchema(configHome(), vault, file, { client: 'sb' });
+  if (file !== undefined) {
+    await createSchema(configHome(), vault, file, { client: 'cvault' });
+    loadSchema(vault);
+  }
   return vault;
 });
 
-const starter = command('starter', 'usage: sb starter --dir <plugin folder> [add <id> [<from>=<to>...]]', async (args) => {
+const starter = command('starter', 'usage: cvault starter --dir <plugin folder> [add <id> [<from>=<to>...]]', async (args) => {
   const [flag, dir, action, id, ...names] = args;
   if (flag !== '--dir' || dir === undefined || (action !== undefined && (action !== 'add' || id === undefined))) return undefined;
   if (action === undefined) return starters(dir).map((entry) => `${entry.id}\t${entry.notes.join(', ')}`).join('\n');
   if (id === undefined) return undefined;
-  return await createStarter(configHome(), ensureVault(configured().vault, configFile()), dir, id, names, { client: 'sb' });
+  return await createStarter(configHome(), ensureVault(configured().vault, configFile()), dir, id, names, { client: 'cvault' });
 });
 
 export const setupCommands: [string, Command][] = [['ensure', ensure], ['init', init], ['starter', starter]];

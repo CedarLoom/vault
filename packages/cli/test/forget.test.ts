@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import { withSchema } from '../../core/test/shipped.ts';
 
-const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
+const cvault = fileURLToPath(new URL('../src/cvault.ts', import.meta.url));
 
 // A scratch HOME per test that holds the config folder and the vault: no test reaches the real config or vault.
 const scratch: string[] = [];
@@ -14,11 +14,11 @@ afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true
 
 function run(dir: string, args: string[], input = '') {
   const env = { PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: join(dir, 'config') };
-  return spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8', input });
+  return spawnSync(process.execPath, [cvault, ...args], { env, encoding: 'utf8', input });
 }
 
 test('forget preview then yes: the preview prints as JSON and writes nothing; --yes deletes only the person note and prints the same JSON', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'sb-forget-'));
+  const dir = mkdtempSync(join(tmpdir(), 'cvault-forget-'));
   scratch.push(dir);
   const vault = join(dir, 'vault');
   mkdirSync(join(vault, 'people'), { recursive: true });

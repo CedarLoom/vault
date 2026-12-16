@@ -204,13 +204,13 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@second-brain/core':
+      '@vault/core':
         specifier: workspace:*
         version: link:../core
-      '@second-brain/index':
+      '@vault/index':
         specifier: workspace:*
         version: link:../index
-      '@second-brain/schema':
+      '@vault/schema':
         specifier: workspace:*
         version: link:../schema
       rolldown:
@@ -219,7 +219,7 @@ importers:
 
   packages/core:
     dependencies:
-      '@second-brain/schema':
+      '@vault/schema':
         specifier: workspace:*
         version: link:../schema
       yaml:
@@ -228,7 +228,7 @@ importers:
 
   packages/index:
     dependencies:
-      '@second-brain/core':
+      '@vault/core':
         specifier: workspace:*
         version: link:../core
 

@@ -322,7 +322,7 @@ export function checkPlan(home: string, vault: string, plan: unknown): Plan {
 
 // A possible rule conflict as the review writes it: the note's link, and the rule or the kind of secret it may hold.
 const conflictLine = ([note, rule, secret]: string[]) =>
-  `- [${note}](<../${note}>): ${secret ? `${rule} may hold a secret: ${secret} (source: sb rules audit)` : `${rule} (source: rules.md)`}`;
+  `- [${note}](<../${note}>): ${secret ? `${rule} may hold a secret: ${secret} (source: cvault rules audit)` : `${rule} (source: rules.md)`}`;
 
 // The review as the lines of a view write: the possible rule conflicts that the audit finds or the plan names, the
 // likely secrets the audit finds, the duplicates archived unread, and the Health block. The screen reads the rule names
@@ -347,7 +347,7 @@ function review(home: string, vault: string, plan: Plan, healthLines: string[]) 
   return { lines: out, screen: [...new Set(screen)] };
 }
 
-// `sb daily apply`: checks the plan whole, then writes its lines and each new project note's Tasks embed in Home.md as
+// `cvault daily apply`: checks the plan whole, then writes its lines and each new project note's Tasks embed in Home.md as
 // one batch (op `plan`), moves each planned file to archive/<date>/ (a file of inbox/<folder>/ to
 // archive/<date>/<folder>/), duplicates last, or a file a Skip: term marks to inbox/skipped/, records the archive moves
 // in one commit (commitMoves), runs the Health step and writes the review to daily/<date>.md. Yields each
@@ -359,6 +359,8 @@ export async function* applyPlan(home: string, vault: string, templates: string,
   const schema = loadSchema(vault);
   const checked = checkPlan(home, vault, raw);
   const name = `daily/${date}.md`;
+  // Preflight the Review view and daily target before any write or archive move, so an incompatible schema changes nothing.
+  await writeNotes(schema, home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Review', lines: [], screen: [] }], { ...options, dryRun: true });
   // The review is appended at the end, where a code fence that never closes would hide its Health block from later runs.
   let day = '';
   try {

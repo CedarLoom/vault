@@ -8,10 +8,10 @@ Agents write vault files directly by a 16 KB prose contract in `templates/core.m
 
 ## Decision
 
-- A typed TypeScript core library owns every read and write of the vault. The CLI, the MCP server and the HTTP API call the same core functions.
+- A typed TypeScript core library owns every read and write of the vault. The CLI calls the core functions.
 - Each write through the core runs these steps: parse, validate against the schema, screen the new text by `rules.md`, write additively under a lock, assign a block id to each new line record and require its `(source: ...)`, and commit the batch to the vault's git repository, with a subject that names its client and op.
-- Writes are additive. The only in-place edits through the core are supersede and forget, each after a `preview` and `--yes`. [`templates/core.md`](../../templates/core.md) also lets a session, by its own edit outside the core, add a new alias to a person note's `aliases` and tick an agent's commitment line that has a block id. Edits a human must approve run only with `--yes`, after a `preview` the human saw; the edit computes its change again under the vault lock and writes only that change.
-- No tool deletes or overwrites a user line. `sb forget` is the only deletion: it deletes only the person note and needs a preview and `--yes`.
+- Writes are additive. The only in-place edits through the core are supersede and forget, each after a `preview` and `--yes`. The product core contract (`templates/core.md`) also lets a session, by its own edit outside the core, add a new alias to a person note's `aliases` and tick an agent's commitment line that has a block id. Edits a human must approve run only with `--yes`, after a `preview` the human saw; the edit computes its change again under the vault lock and writes only that change.
+- No tool deletes or overwrites a user line. `cvault forget` is the only deletion: it deletes only the person note and needs a preview and `--yes`.
 - The core never calls a language model. Mechanical rules (formats, ids, dedup, screening) move into code; judgement (what a mail means, which project it belongs to) stays in skill prose.
 - A `PreToolUse` guard hook that would deny the hosts' file-edit tools on vault paths was planned and is dropped (CedarLoom/second-brain#305 item 9, accepted 2026-12-15): it is no security boundary, as a shell command bypasses it, so skills steer agents to the tools instead.
 
@@ -20,7 +20,7 @@ Agents write vault files directly by a 16 KB prose contract in `templates/core.m
 - Formats, additive writes, sources and rule screening become guarantees for writes through the core, not hopes in a prompt.
 - A write that does not go through the core, such as an agent's file edit or a shell command, bypasses the screen and commit. A host that must not write into the vault gets no shell access to it.
 - Every write through the core lands in its batch's git commit, whose subject records it and which gives undo through `git revert`. A daily run's archive moves of inbox files get one empty commit and its Health step's moves a second, each with a subject that gives their count and names no file: a record only, which `git revert` cannot undo. Writes in a vault without a repository leave no record.
-- `scripts/*.mjs` are ported into `packages/core` and deleted; scheduler lines change to `sb` subcommands.
+- `scripts/*.mjs` are ported into `packages/core` and deleted; scheduler lines change to `cvault` subcommands.
 
 ## Block ids under Obsidian Tasks 8.7.0
 
@@ -37,6 +37,6 @@ Recurring: not copied. The new occurrence gets an empty block link ([Task.ts#L47
 ## Rejected options
 
 - **Agents keep writing files by prose contract** (option A): the screen stays at the inbox, no audit, no ids, and the model stays the format enforcer.
-- **A database as the write target** (options B and C): moves the truth out of the vault; rejected in [ADR-001](001-vault-canonical.md).
+- **A database as the write target** (options B and C): moves the truth out of the vault; rejected in ADR-001 (in CedarLoom/second-brain).
 - **Language-model extraction on every write** (Graphiti, Mem0): makes the record non-deterministic.
 - **Rules enforced per host**: each host would need its own copy of the rules; one core keeps one owner.

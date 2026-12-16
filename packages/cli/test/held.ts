@@ -5,15 +5,15 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
+const cvault = fileURLToPath(new URL('../src/cvault.ts', import.meta.url));
 
-// Runs sb with `args` while the test holds the vault lock of the config folder `config`, and makes `change` once sb
+// Runs cvault with `args` while the test holds the vault lock of the config folder `config`, and makes `change` once cvault
 // waits for the lock, which it shows by its own lock file: after the edit computed its change, before its check under
 // the lock.
 export async function whileLocked(config: string, env: NodeJS.ProcessEnv, args: string[], change: () => void) {
   const lock = join(config, 'vault.lock');
   writeFileSync(lock, `${JSON.stringify({ pid: process.pid, host: hostname() })}\n`);
-  const child = spawn(process.execPath, [sb, ...args], { env });
+  const child = spawn(process.execPath, [cvault, ...args], { env });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (data) => (stdout += data));

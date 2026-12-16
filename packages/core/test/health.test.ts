@@ -20,7 +20,7 @@ function scratch() {
   dirs.push(home);
   const templates = join(home, 'templates');
   mkdirSync(templates);
-  cpSync(join(repo, 'templates/core.md'), join(templates, 'core.md'));
+  cpSync(join(repo, 'test/fixtures/product/templates/core.md'), join(templates, 'core.md'));
   const vault = ensureVault(join(home, 'brain'), 'config.json', true);
   // The poc/ folder of an older vault, which the checks still read.
   mkdirSync(join(vault, 'poc'));

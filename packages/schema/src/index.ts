@@ -169,7 +169,7 @@ export const ResearchFront = NoteFront.extend({
 }).partial();
 export const DailyFront = NoteFront;
 
-// $SECOND_BRAIN_HOME/config.json, with the keys sb reads. A path is absolute or starts with ~/; where it may
+// $SECOND_BRAIN_HOME/config.json, with the keys cvault reads. A path is absolute or starts with ~/; where it may
 // lie is checked where it is used.
 const path = z.string().regex(/^(\/|~\/|~$)/);
 // Who uses the vault: one person, a few people on one vault, or a team with review. A missing key means personal.

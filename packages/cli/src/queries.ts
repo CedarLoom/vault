@@ -1,4 +1,4 @@
-// `sb open [--person <name>] [--kind task|commitment]... [--limit <n>] [--json]`: the open tasks and commitments, in
+// `cvault open [--person <name>] [--kind task|commitment]... [--limit <n>] [--json]`: the open tasks and commitments, in
 // progress included, by due date, those without one last, after a sync of the index in the config folder, which writes
 // only index.sqlite there and nothing to the vault. A record prints as `<note>:<line> <id> <text>`; with --json the
 // records as one JSON array of objects with id, kind, note, line, heading, text, state, occurred_on, due and
@@ -6,7 +6,7 @@
 // resolves as a link does. `--kind` is repeatable. `--limit` keeps the first n, 9999 at most. Exit 0 with results, 1
 // with none, 2 on a bad call or an error.
 import { parseArgs } from 'node:util';
-import { type Entry, openItems, sync } from '@second-brain/index';
+import { type Entry, openItems, sync } from '@vault/index';
 import { configHome, configuredVault } from './config.ts';
 
 const count = (max: number) => (value: unknown) =>
@@ -14,7 +14,7 @@ const count = (max: number) => (value: unknown) =>
 
 const entries = (list: Entry[]) => list.map((entry) => `${entry.note}:${entry.line} ${entry.id} ${entry.text}`);
 
-const usage = 'usage: sb open [--person <name>] [--kind task|commitment]... [--limit <n>] [--json]\na limit from 1 to 9999';
+const usage = 'usage: cvault open [--person <name>] [--kind task|commitment]... [--limit <n>] [--json]\na limit from 1 to 9999';
 
 function openCommand(args: string[]): number {
   let parsed;
@@ -44,12 +44,12 @@ function openCommand(args: string[]): number {
       limit: parsed.values.limit === undefined ? undefined : Number(parsed.values.limit),
     });
   } catch (error) {
-    console.error(`sb open: ${(error as Error).message}`);
+    console.error(`cvault open: ${(error as Error).message}`);
     return 2;
   }
   const empty = result.length === 0;
   if (parsed.values.json) console.log(JSON.stringify(result));
-  else if (empty) console.error('sb open: nothing found');
+  else if (empty) console.error('cvault open: nothing found');
   else for (const line of entries(result)) console.log(line);
   return empty ? 1 : 0;
 }

@@ -1,11 +1,11 @@
 {
-  "name": "@cedarloom/second-brain",
-  "version": "0.4.0",
-  "description": "The sb command of second-brain: a local Markdown vault for work that your agent keeps.",
+  "name": "@cedarloom/vault",
+  "version": "0.1.0",
+  "description": "The cvault CLI: a write gateway for Markdown vaults in git.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CedarLoom/second-brain.git",
+    "url": "git+https://github.com/CedarLoom/vault.git",
     "directory": "packages/cli"
   },
   "type": "module",
@@ -13,7 +13,7 @@
     "node": ">=26"
   },
   "bin": {
-    "sb": "dist/sb.js"
+    "cvault": "dist/cvault.js"
   },
   "files": [
     "dist"
@@ -23,16 +23,16 @@
   },
   "scripts": {
     "build": "tsc --noEmit && rolldown -c",
-    "prepack": "pnpm --filter @cedarloom/second-brain... build"
+    "prepack": "pnpm --filter @cedarloom/vault... build"
   },
   "dependencies": {
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@second-brain/core": "workspace:*",
-    "@second-brain/index": "workspace:*",
-    "@second-brain/schema": "workspace:*",
+    "@vault/core": "workspace:*",
+    "@vault/index": "workspace:*",
+    "@vault/schema": "workspace:*",
     "rolldown": "1.5.0"
   }
 }

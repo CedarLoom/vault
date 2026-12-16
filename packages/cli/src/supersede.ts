@@ -1,4 +1,4 @@
-// `sb decision supersede <id> --date <date> --text <text> --source <source> [--ref <ref>]`: previews the supersede of
+// `cvault decision supersede <id> --date <date> --text <text> --source <source> [--ref <ref>]`: previews the supersede of
 // the decision line with the block id `<id>`, with or without its caret, in the configured vault, by a new decision of
 // the options, and prints as JSON its note, the old line's number in the note now, the old line before and after, the
 // new line as the batch writes it with its line number in the note after the write. It writes nothing. The same with
@@ -7,12 +7,12 @@
 // write. Exit 0 on success, 1 when the core refuses the supersede by its line, a rule or a change after it was read, 2
 // on a bad call or another error.
 import { parseArgs } from 'node:util';
-import { ConflictError, previewSupersede, RuleError, ShapeError, supersedeDecision } from '@second-brain/core';
+import { ConflictError, previewSupersede, RuleError, ShapeError, supersedeDecision } from '@vault/core';
 import { joinDashValues } from './args.ts';
 import { configHome, configuredVault } from './config.ts';
 
-const usage = 'usage: sb decision supersede <id> --date <YYYY-MM-DD> --text <text> --source <source> [--ref <ref>] [--yes]';
-const client = 'sb';
+const usage = 'usage: cvault decision supersede <id> --date <YYYY-MM-DD> --text <text> --source <source> [--ref <ref>] [--yes]';
+const client = 'cvault';
 
 async function supersedeCommand(args: string[]): Promise<number> {
   const string = { type: 'string' as const };
@@ -40,13 +40,13 @@ async function supersedeCommand(args: string[]): Promise<number> {
     result = yes ? await supersedeDecision(configHome(), vault, id, input, { client }) :
       await previewSupersede(configHome(), vault, id, input, { client });
   } catch (error) {
-    console.error(`sb decision supersede: ${(error as Error).message}`);
+    console.error(`cvault decision supersede: ${(error as Error).message}`);
     return error instanceof ShapeError || error instanceof RuleError || error instanceof ConflictError ? 1 : 2;
   }
   console.log(JSON.stringify(result));
   return 0;
 }
 
-// `sb decision`: supersede is its one verb.
+// `cvault decision`: supersede is its one verb.
 export const decisionCommand = (args: string[]) =>
   (args[0] === 'supersede' ? supersedeCommand(args.slice(1)) : (console.error(usage), 2));

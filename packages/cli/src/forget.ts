@@ -1,4 +1,4 @@
-// `sb forget <people note> [--yes]`: previews the forget of the person of the note, such as people/Sam Lee.md, in the
+// `cvault forget <people note> [--yes]`: previews the forget of the person of the note, such as people/Sam Lee.md, in the
 // configured vault (packages/core forget.ts) and prints it as JSON: the note it deletes, the rows that mention the
 // person, the other files that name them and what stays outside the notes. It writes nothing. The same call with
 // `--yes` deletes only the person note and prints the same JSON; the mentions stay for the user to remove by hand.
@@ -8,12 +8,12 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { ConflictError, forgetPerson, previewForget, ShapeError } from '@second-brain/core';
-import { sync } from '@second-brain/index';
+import { ConflictError, forgetPerson, previewForget, ShapeError } from '@vault/core';
+import { sync } from '@vault/index';
 import { configHome, configuredVault } from './config.ts';
 
-const usage = 'usage: sb forget <people note> [--yes]';
-const client = 'sb';
+const usage = 'usage: cvault forget <people note> [--yes]';
+const client = 'cvault';
 
 async function forget(args: string[]): Promise<number> {
   let parsed;
@@ -36,7 +36,7 @@ async function forget(args: string[]): Promise<number> {
     vault = configuredVault();
     result = yes ? await forgetPerson(home, vault, person, { client }) : await previewForget(home, vault, person, { client });
   } catch (error) {
-    console.error(`sb forget: ${(error as Error).message}`);
+    console.error(`cvault forget: ${(error as Error).message}`);
     synced(yes, home, vault);
     return error instanceof ShapeError || error instanceof ConflictError ? 1 : 2;
   }
@@ -52,7 +52,7 @@ function synced(yes: boolean, home: string | undefined, vault: string | undefine
     sync(vault, home);
     return true;
   } catch (error) {
-    console.error(`sb forget: the search index did not sync, run sb search to sync it: ${(error as Error).message}`);
+    console.error(`cvault forget: the search index did not sync, run cvault search to sync it: ${(error as Error).message}`);
     return false;
   }
 }

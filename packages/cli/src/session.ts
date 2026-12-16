@@ -1,19 +1,19 @@
-// `sb session start|end`, which hooks/hook.mjs runs on each host's session start and end.
-//   sb session start --templates <folder> --schema <file>
+// `cvault session start|end`, which hooks/hook.mjs runs on each host's session start and end.
+//   cvault session start --templates <folder> --schema <file>
 //                                           reads one session as JSON on stdin, {folders}, writes the vault's
 //                                           schema.json from the file when it has none, and prints the context it
 //                                           starts with: the vault, the core file of the plugin's templates folder, and
 //                                           the user's rules and goals. An error, such as of the vault's schema.json,
 //                                           goes into that text, so the agent can tell the user.
-//   sb session end                          reads one session as JSON on stdin, {host, sessionId, transcriptPath, cwd,
+//   cvault session end                          reads one session as JSON on stdin, {host, sessionId, transcriptPath, cwd,
 //                                           folders, once}, and leaves one pointer to it in the vault's inbox/.
 // The pointer names the session and its transcript; it copies nothing from it. The config's sessions key turns both
 // off, or limits them to sessions in listed folders: a session outside gets no context and leaves
 // no pointer, and touches neither the vault nor the config folder. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { createSchema, ensureVault, expandHome, isHost, isSessionId, loadSchema, realPath, writePointer } from '@second-brain/core';
-import type { Config } from '@second-brain/schema';
+import { createSchema, ensureVault, expandHome, isHost, isSessionId, loadSchema, realPath, writePointer } from '@vault/core';
+import type { Config } from '@vault/schema';
 import { configFile, configHome, readConfig, resolveVault, updateConfig } from './config.ts';
 
 // The user's rules and goals, so every skill and the daily run work by them.
@@ -41,7 +41,7 @@ async function start(dir: string, schema: string, folders: unknown) {
     if (outside(parsed.sessions, folders)) return '';
     const config = resolveVault(parsed);
     const vault = ensureVault(config.vault, configFile());
-    await createSchema(configHome(), vault, schema, { client: 'sb' });
+    await createSchema(configHome(), vault, schema, { client: 'cvault' });
     loadSchema(vault);
     let notice = '';
     if (Object.hasOwn(parsed, 'people')) {
@@ -116,7 +116,7 @@ function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = fal
   }
 }
 
-const usage = 'usage: sb session start --templates <folder> --schema <file> | sb session end';
+const usage = 'usage: cvault session start --templates <folder> --schema <file> | cvault session end';
 
 // The session JSON object on stdin.
 function input(): Record<string, unknown> {
@@ -139,7 +139,7 @@ export async function session(args: string[]): Promise<number> {
       if (line !== '') console.log(line);
     } else end(input());
   } catch (error) {
-    console.error(`sb session: ${(error as Error).message}`);
+    console.error(`cvault session: ${(error as Error).message}`);
     return 2;
   }
   return 0;

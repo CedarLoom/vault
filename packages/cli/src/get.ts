@@ -1,11 +1,11 @@
-// `sb get [--json] [--] <id>`: finds the record for a search id, with an optional caret on block ids. It prints the note,
+// `cvault get [--json] [--] <id>`: finds the record for a search id, with an optional caret on block ids. It prints the note,
 // line number and original line. JSON includes the parsed record. It writes nothing and reports skipped notes on stderr.
 // Exit 0 when found, 1 when no line holds the id, 2 on a bad call or an error.
 import { parseArgs } from 'node:util';
-import { findIndexedItem } from '@second-brain/index';
+import { findIndexedItem } from '@vault/index';
 import { configuredVault } from './config.ts';
 
-const usage = 'usage: sb get [--json] [--] <id>';
+const usage = 'usage: cvault get [--json] [--] <id>';
 
 export function get(args: string[]): number {
   let parsed;
@@ -23,14 +23,14 @@ export function get(args: string[]): number {
   let found;
   try {
     const result = findIndexedItem(configuredVault(), id);
-    for (const { note, reason } of result.skipped) console.error(`sb get: skipped ${note}: ${reason}`);
+    for (const { note, reason } of result.skipped) console.error(`cvault get: skipped ${note}: ${reason}`);
     found = result.found;
   } catch (error) {
-    console.error(`sb get: ${(error as Error).message}`);
+    console.error(`cvault get: ${(error as Error).message}`);
     return 2;
   }
   if (found === undefined) {
-    console.error(`sb get: no line holds ^${id}`);
+    console.error(`cvault get: no line holds ^${id}`);
     return 1;
   }
   console.log(parsed.values.json ? JSON.stringify(found) : `${found.note}:${found.line} ${found.text}`);

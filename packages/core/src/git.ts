@@ -2,7 +2,7 @@
 // state of each note it writes is committed, where it differs from HEAD; after the writes, the batch's change is a
 // commit of its own. So `git revert` of the agent's commit undoes exactly its change. Each commit holds only the
 // batch's notes and leaves the rest of the user's index as it was; the commit of a run's moves holds none. A repository
-// is started by `first`, which `sb init` runs.
+// is started by `first`, which `cvault init` runs.
 import { type SpawnSyncOptionsWithStringEncoding, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -188,7 +188,7 @@ export function first(root: string, paths: string[], message: (kept: string[]) =
   return git(root, ['rev-parse', 'HEAD'], timeout);
 }
 
-// Whether `sb init` can start a repository in `folder`, or why not: git runs, the folder lies in no repository, found
+// Whether `cvault init` can start a repository in `folder`, or why not: git runs, the folder lies in no repository, found
 // without the ceiling, unless `nested` (the user said yes to one there), and git has an identity to commit with. On
 // macOS, /usr/bin/git without the developer tools opens an install dialog, so it is not run there. It runs before the
 // vault lock, so its git calls have no timeout.

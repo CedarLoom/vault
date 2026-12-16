@@ -1,4 +1,4 @@
-// `sb forget`: forgets a person of a note in the forgettable folder of the vault's schema.json, people/ in
+// `cvault forget`: forgets a person of a note in the forgettable folder of the vault's schema.json, people/ in
 // second-brain's, by `## People notes` of templates/core.md and the owner's rules of CedarLoom/second-brain#178 and #327. The plan reads the vault and lists where the person is mentioned: each row of
 // another note that names the person by the note name, an alias or a link, and, marked unsure, each row that names
 // them only by the first name or by a name another person note shares; and the files whose path, or for inbox/ and
@@ -109,7 +109,7 @@ function files(root: string, names: (text: string) => boolean, isSelf: (path: st
   return found.sort();
 }
 
-// `sb forget <person>` without `--yes`: the preview of the forget (plan), after a dry run of its batch, so the
+// `cvault forget <person>` without `--yes`: the preview of the forget (plan), after a dry run of its batch, so the
 // gateway's checks run first. It writes nothing.
 export async function previewForget(home: string, vault: string, person: string, options: Options) {
   const { preview, snapshot, schema } = plan(home, vault, person);
@@ -117,7 +117,7 @@ export async function previewForget(home: string, vault: string, person: string,
   return preview;
 }
 
-// `sb forget <person> --yes`: deletes the person note, which under the vault lock must still be the note read; else
+// `cvault forget <person> --yes`: deletes the person note, which under the vault lock must still be the note read; else
 // ConflictError, and nothing is written. Returns the preview, whose mentions were read before the lock.
 export async function forgetPerson(home: string, vault: string, person: string, options: Options) {
   const { preview, snapshot, schema } = plan(home, vault, person);

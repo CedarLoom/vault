@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import { withSchema } from '../../core/test/shipped.ts';
 
-const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
+const cvault = fileURLToPath(new URL('../src/cvault.ts', import.meta.url));
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const golden = join(repo, 'test/golden/daily');
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -19,7 +19,7 @@ const files = (dir: string) => readdirSync(dir, { recursive: true, withFileTypes
 // A scratch HOME and config folder with the golden vault before the run, DATE as today and every file last changed on
 // 2020-01-01, as the script's golden output was captured.
 function vaultOf() {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'sb-daily-')));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'cvault-daily-')));
   scratch.push(home);
   const vault = join(home, 'vault');
   mkdirSync(join(home, 'config'));
@@ -33,13 +33,13 @@ function vaultOf() {
   }
   withSchema(vault);
   const env = { PATH: process.env.PATH, HOME: home, SECOND_BRAIN_HOME: join(home, 'config'), ...(process.env.TZ && { TZ: process.env.TZ }) };
-  const run = (...args: string[]) => spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
+  const run = (...args: string[]) => spawnSync(process.execPath, [cvault, ...args], { env, encoding: 'utf8' });
   return { home, vault, run };
 }
 
-test('daily apply golden: sb daily apply on the golden plan writes what the script wrote, each record line with a block id', () => {
+test('daily apply golden: cvault daily apply on the golden plan writes what the script wrote, each record line with a block id', () => {
   const { vault, run } = vaultOf();
-  const r = run('daily', 'apply', join(golden, 'plan.json'), '--dir', repo);
+  const r = run('daily', 'apply', join(golden, 'plan.json'), '--dir', join(repo, 'test/fixtures/product'));
   expect(r.status, r.stderr).toBe(0);
   const ids = /( \^[a-z][0-9a-z]{6})$/gm;
   const got = Object.fromEntries(files(vault).filter((file) => file !== 'schema.json').map((file) => [file.replaceAll(today(), 'DATE'), readFileSync(join(vault, file), 'utf8').replaceAll(today(), 'DATE')]));
@@ -59,13 +59,13 @@ test('daily msg prints the UTF-16LE text of an inbox .msg; another file, a path 
   expect([read.stdout, read.stderr, read.status]).toEqual(['\ucfd0From: Sam\nSubject: Plan\n', '', 0]);
   for (const file of ['note.txt', '../secret.msg', 'link.msg', 'missing.msg']) {
     const refused = run('daily', 'msg', file);
-    expect([refused.stdout, refused.stderr, refused.status]).toEqual(['', `sb daily: no .msg file of inbox/ or one of its folders: ${file}\n`, 2]);
+    expect([refused.stdout, refused.stderr, refused.status]).toEqual(['', `cvault daily: no .msg file of inbox/ or one of its folders: ${file}\n`, 2]);
   }
   expect(run('daily', 'msg').status).toBe(2);
   renameSync(join(vault, 'inbox'), join(vault, 'elsewhere'));
   symlinkSync(join(vault, 'elsewhere'), join(vault, 'inbox'));
   const linked = run('daily', 'msg', 'web-shop/mail.msg');
-  expect([linked.stdout, linked.stderr, linked.status]).toEqual(['', 'sb daily: no .msg file of inbox/ or one of its folders: web-shop/mail.msg\n', 2]);
+  expect([linked.stdout, linked.stderr, linked.status]).toEqual(['', 'cvault daily: no .msg file of inbox/ or one of its folders: web-shop/mail.msg\n', 2]);
 });
 
 test('unknown daily subcommands exit 2 with usage', () => {
@@ -73,6 +73,6 @@ test('unknown daily subcommands exit 2 with usage', () => {
   for (const args of [['today'], ['weekly', 'plan.json']]) {
     const result = run('daily', ...args);
     expect([result.stdout, result.status]).toEqual(['', 2]);
-    expect(result.stderr).toMatch(/^usage: sb daily apply/);
+    expect(result.stderr).toMatch(/^usage: cvault daily apply/);
   }
 });

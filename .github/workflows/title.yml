@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   conventional:
-    if: github.repository == 'CedarLoom/second-brain'
+    if: github.repository == 'CedarLoom/vault'
     uses: LandinHaus/workflows/.github/workflows/gates.yml@03c846446f0cb835b9bcba0bf3ae56f07d11a2ad # v0.7.1
     with:
       pr-title-only: true
