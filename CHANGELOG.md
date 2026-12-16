@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/CedarLoom/vault/compare/v0.1.0...v0.2.0) (2026-12-16)
+
+
+### Features
+
+* **core:** a team vault commits batches on its review branch, and decisions name an owner ([#15](https://github.com/CedarLoom/vault/issues/15)) ([cf62443](https://github.com/CedarLoom/vault/commit/cf624433b4cbe2336ed9bf659609486e759375e0))
+
 ## 0.1.0 (2026-12-16)
 
 
