@@ -72,8 +72,9 @@ function fits(type: string, v: unknown) {
 
 // Any `{{...}}`, such as `{{title}}`, `{{date}}` or `{{date:YYYY-MM-DD}}`, is a template variable the Templates core
 // plugin (https://obsidian.md/help/plugins/templates) or another plugin, such as Daily notes, fills in: a target holding
-// one that no file resolves is no broken link yet.
-const PLACEHOLDER = /\{\{[^{}]*\}\}/;
+// one that no file resolves is no broken link yet. A `#` or `|` inside a variable, as in `{{date:YYYY#MM}}`, cuts the
+// target before its `}}`, so a `{{` still open at the target's end counts too.
+const PLACEHOLDER = /\{\{[^{}]*(?:\}\}|$)/;
 
 // The link targets of a note's rows outside fenced and inline code, as Obsidian reads `[[target]]`, `[[target|shown]]`,
 // `[[target#heading]]`, `[[target#^block]]` and `![[file]]` (https://obsidian.md/help/links): each without its heading,
