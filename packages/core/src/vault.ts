@@ -4,6 +4,7 @@ import { type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, readFileSyn
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { locateNew, type NoteWrite, type Options, writeNotes } from './gateway.ts';
+import { brain } from './kinds.ts';
 
 // The fixed folders: the daily run files into them, under the headings of templates/core.md. Every other folder is the
 // user's.
@@ -165,7 +166,7 @@ export async function createStarter(home: string, vault: string, dir: string, id
     return { landed, exists, text: readFileSync(join(dir, 'starters', id, note), 'utf8') };
   });
   const writes = plan.filter((note) => !note.exists).map(({ landed, text }): NoteWrite => ({ note: landed, kind: 'create', text }));
-  const { changed } = await writeNotes(home, vault, 'starter', writes, options);
+  const { changed } = await writeNotes(brain, home, vault, 'starter', writes, options);
   return plan.map(({ landed }) => `${changed.includes(landed) ? 'created' : 'kept'} ${landed}`).join('\n');
 }
 

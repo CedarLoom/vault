@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { writeNotes } from '../src/gateway.ts';
-import { ConflictError } from '../src/index.ts';
+import { brain, ConflictError } from '../src/index.ts';
 
 // A scratch config folder and vault per test, and a git identity and config of their own: never the real ones.
 let dir: string;
@@ -48,7 +48,7 @@ function repository(files: Record<string, string> = { 'goals.md': '# Goals\n' })
 
 // A new note of `text` at `path` by the create write of a batch of several notes.
 const create = (path: string, text: string, dryRun?: true) =>
-  writeNotes(home, vault, 'plan', [{ note: path, kind: 'create', text }], { client: 'cli', dryRun });
+  writeNotes(brain, home, vault, 'plan', [{ note: path, kind: 'create', text }], { client: 'cli', dryRun });
 
 test('create: a new note in new folders, one commit named for the op and its path, and nothing in the config folder', async () => {
   repository();

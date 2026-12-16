@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { normalized, parse, parseLine, records } from '../src/index.ts';
+import { brain, normalized, parse, parseLine, records } from '../src/index.ts';
 
 const note = [
   '---', 'date: 2026-12-01', '---', '# 2026-12-01',
@@ -21,7 +21,7 @@ const note = [
 ].join('\n');
 
 test('records maps the lines of a note to records', () => {
-  const items = records(parse(note), 'daily/2026-12-01.md');
+  const items = records(brain, parse(note), 'daily/2026-12-01.md');
   expect(items.map(({ kind, heading, line, record, error }) => ({ kind, heading, line, record: { ...record }, error })))
     .toEqual([
       {
@@ -72,7 +72,7 @@ test('records maps the lines of a note to records', () => {
 });
 
 test('records reads no meeting outside a daily note', () => {
-  expect(records(parse('## Meetings\n### 10:00 Billing sync\n'), 'projects/shop.md')).toEqual([]);
+  expect(records(brain, parse('## Meetings\n### 10:00 Billing sync\n'), 'projects/shop.md')).toEqual([]);
 });
 
 test('normalized drops the closed tick fields in time linear in a line of unclosed ones', () => {

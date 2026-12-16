@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { check as health, ConflictError, noteKind, notePaths, parse, read, records, summary, uncommitted } from '@second-brain/core';
+import { brain, check as health, ConflictError, noteKind, notePaths, parse, read, records, summary, uncommitted } from '@second-brain/core';
 import { DailyFront, LineRecord, OrganizationFront, PersonFront, ProjectFront, ResearchFront } from '@second-brain/schema';
 import { configFile, issueText, loadConfig } from './config.ts';
 
@@ -56,7 +56,7 @@ function validate(vault: string, path: string): Finding[] {
       add('schema', line, issueText('front matter', issue));
     }
   }
-  for (const { kind, line, record, error } of records(note, path)) {
+  for (const { kind, line, record, error } of records(brain, note, path)) {
     if (error !== undefined) {
       add('parse', line, error);
       continue;

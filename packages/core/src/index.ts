@@ -7,7 +7,7 @@ export { applyPlan, applyWeekly, duplicates, transcripts } from './daily.ts';
 export { check, type Finding, type Report, summary } from './health.ts';
 export { forgetPerson, type ForgetPreview, previewForget } from './forget.ts';
 export { localDate, msgText, saveInbox } from './inbox.ts';
-export { type Kind, kinds } from './kinds.ts';
+export { brain, type Kind } from './kinds.ts';
 export { type Line, parseLine, serializeLine } from './line.ts';
 export { openVault, prepareVault } from './obsidian.ts';
 export { type FrontMatter, type Note, type Section, parse, serialize } from './note.ts';
@@ -16,6 +16,7 @@ export {
   type Result, ShapeError, type SupersedePreview, supersedeDecision, type SupersedeResult,
 } from './ops.ts';
 export { noteKind, notePaths } from './paths.ts';
+export { checkSchema, type Schema } from './schema.ts';
 export { audit, screenInbox } from './rules.ts';
 export { type Item, normalized, outsideFields, records, type Shape, unfenced } from './records.ts';
 export { coreFields, type Field } from './templates.ts';

@@ -7,6 +7,7 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { forget as forgetBatch, type Options, outsideVault, read } from './gateway.ts';
+import { brain } from './kinds.ts';
 import { ShapeError } from './ops.ts';
 import { notePaths } from './paths.ts';
 import { decode, key, personNotes, words } from './people.ts';
@@ -105,7 +106,7 @@ function files(root: string, names: (text: string) => boolean, isSelf: (path: st
 // gateway's checks run first. It writes nothing.
 export async function previewForget(home: string, vault: string, person: string, options: Options) {
   const { preview, snapshot } = plan(home, vault, person);
-  await forgetBatch(home, vault, snapshot, { ...options, dryRun: true });
+  await forgetBatch(brain, home, vault, snapshot, { ...options, dryRun: true });
   return preview;
 }
 
@@ -113,6 +114,6 @@ export async function previewForget(home: string, vault: string, person: string,
 // ConflictError, and nothing is written. Returns the preview, whose mentions were read before the lock.
 export async function forgetPerson(home: string, vault: string, person: string, options: Options) {
   const { preview, snapshot } = plan(home, vault, person);
-  await forgetBatch(home, vault, snapshot, options);
+  await forgetBatch(brain, home, vault, snapshot, options);
   return preview;
 }
