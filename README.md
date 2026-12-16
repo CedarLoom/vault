@@ -28,6 +28,17 @@ Commands register in `packages/cli/src/index.ts`:
 - `cvault daily apply`, `cvault daily duplicates`, `cvault daily transcripts`, `cvault daily msg`
 - `cvault session start`, `cvault session end`, `cvault obsidian open`, `cvault obsidian prepare`
 
+## schema.json
+
+The vault's `schema.json` declares, as `packages/schema` (`VaultSchema`) checks it:
+
+- `type` and `version`: the product and the schema version, 1.
+- `kinds`: each record kind's block id prefix, heading and line form, or the meeting kind.
+- `views`: the notes, line form and place of each view.
+- `fields`: the inline fields read as a list also with one value.
+- `folders`: per top-level folder, `refuse` (no write lands there), `forgettable` (the folder of person notes `cvault forget` deletes from) and `noSymlink`.
+- `noPersonalData` (optional): the profiles in which the vault keeps no personal data about people. In such a vault, a write to the forgettable folder is refused, a forget excepted, and so is a line with a likely email address or phone number; a name in a role, such as `[owe:: <name>]` or an owner or sign-off, stays allowed. The refusal names the profile and points to the personal vault, and the batch writes nothing; the daily run leaves out a line with a contact detail and goes on. `cvault check` and the daily run's Health step report each existing person note and contact detail by its kind and line, in place of the person checks.
+
 ## Profiles
 
 `cvault init --profile personal|shared|team` records who uses the vault in `$SECOND_BRAIN_HOME/config.json`; a missing key means `personal`.

@@ -211,6 +211,9 @@ export const VaultSchema = z.strictObject({
   folders: z.record(z.string().regex(/^(?!\.\.?$)[^/\\\0-\x1f\x7f]+$/), z.strictObject({
     refuse: z.boolean().optional(), forgettable: z.boolean().optional(), noSymlink: z.boolean().optional(),
   })),
+  // The profiles in which the vault keeps no personal data about people: no note in the forgettable folder and no line
+  // with a contact detail. A name in a role, such as an owner or assignee field, stays allowed.
+  noPersonalData: z.array(Profile).optional(),
 });
 export type VaultSchema = z.infer<typeof VaultSchema>;
 

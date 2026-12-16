@@ -52,9 +52,18 @@ export const secrets: [string, RegExp][] = [
   ['URL with password', /:\/\/[^\s\/?#@:"<>{|[\]]*:(?!\$\([A-Z_][A-Z0-9_]*\)@|\$[A-Z_][A-Z0-9_]*@|\*+@)[^\s\/?#@"<>{|[\]]+@/],
 ];
 
-// Each text that breaks a rule, in order, with the first rule it breaks: its name, a rule's heading or
-// `secret: <kind>`, and the refusal that names it.
-export function breaking(rules: Rule[], texts: string[]) {
+// Likely contact details of a person, by kind, which a vault that keeps no personal data refuses. An address followed by
+// a colon, such as git@host:org/repo, is a git remote; a phone number takes a country code, an area code in brackets
+// or the 3-3-4 digits of North America, so a date or a version is none.
+export const contacts: [string, RegExp][] = [
+  ['email address', /(?<![\w.%+-])[\w.%+-]+@[a-z\d-]+(?:\.[a-z\d-]+)*\.[a-z]{2,}(?![\w-])(?!\.\w)(?!:)/i],
+  ['phone number', /(?<![\w+])(?:\+\d[\d ().-]{6,}\d|\(\d{2,5}\) ?\d[\d .-]{4,}\d|\d{3}[-. ]\d{3}[-. ]\d{4})(?!\w)/],
+];
+
+// Each text that breaks a rule, in order, with the first rule it breaks: its name, a rule's heading, `secret: <kind>`
+// or, where `noPersonal` names the vault's profile that keeps no personal data, `personal: <kind>`; and the refusal that
+// names it.
+export function breaking(rules: Rule[], texts: string[], noPersonal?: string) {
   const found = new Map<string, { rule: string; reason: string }>();
   for (const text of texts) {
     if (found.has(text)) continue;
@@ -62,6 +71,13 @@ export function breaking(rules: Rule[], texts: string[]) {
     if (rule) found.set(text, { rule: rule.heading, reason: `refused by the rule ${JSON.stringify(rule.heading)} in rules.md` });
     const secret = rule ? undefined : secrets.find(([, pattern]) => pattern.test(text));
     if (secret) found.set(text, { rule: `secret: ${secret[0]}`, reason: `refused: a line holds a likely ${secret[0]}` });
+    const contact = rule || secret || noPersonal === undefined ? undefined : contacts.find(([, pattern]) => pattern.test(text));
+    if (contact) {
+      found.set(text, {
+        rule: `personal: ${contact[0]}`,
+        reason: `refused: a line holds a likely ${contact[0]}, and the ${noPersonal} profile of this vault keeps no personal data: write it in your personal vault`,
+      });
+    }
   }
   return found;
 }

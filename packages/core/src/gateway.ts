@@ -22,7 +22,7 @@ import { profileOf } from './config.ts';
 import { commit, first, GIT_TIMEOUT_MS, prepare, pull, push } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
-import { checkSchema, meetingOf, parseSchema, type Schema } from './schema.ts';
+import { checkSchema, keepsNoPersonalData, meetingOf, parseSchema, type Schema } from './schema.ts';
 import { breaking, rules } from './screen.ts';
 import { addLines, fenced, homeEntry, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
@@ -478,16 +478,21 @@ function recordOf(op: Op, client: string, steps: Step[]): Batch {
 
 // The schema's guard of a batch, given the vault's real path `root`, then the refused folders: a note whose path, as it
 // lands through the real folders, starts with a refused folder in any case takes no write, such as through a link or
-// in another case.
-function fence(schema: Schema, root: string, notes: string[]) {
+// in another case. In a vault that keeps no personal data in its profile, `noPersonal`, the folder of person notes is
+// refused the same way, except to a forget, which removes such a note.
+function fence(schema: Schema, root: string, notes: string[], noPersonal: ReturnType<typeof keepsNoPersonalData>, op: Op) {
   schema.guard(root);
-  if (schema.refused.length === 0) return;
+  const people = op === 'forget' ? undefined : noPersonal?.folder;
+  if (schema.refused.length === 0 && people === undefined) return;
   const fold = (name: string) => name.normalize('NFC').toLowerCase();
   const refused = new Set(schema.refused.map(fold));
   for (const note of notes) {
     const { folder, missing, name } = locateNew(root, note);
     const top = relative(root, join(folder, ...missing, name)).split(sep)[0] ?? '';
     if (refused.has(fold(top))) throw new Error(`${note} lands in ${top}/, a folder the vault's schema.json refuses writes to`);
+    if (people !== undefined && fold(top) === fold(people)) {
+      throw new Error(`${note} is a person note in ${top}/, and the ${noPersonal!.profile} profile of this vault keeps no personal data: write it in your personal vault`);
+    }
   }
 }
 
@@ -505,10 +510,11 @@ function fence(schema: Schema, root: string, notes: string[]) {
 // stands. A note the caller read before a merge changed it conflicts. After the lock, `onEvent` gets the events
 // `eventsOf` gives, and the `sync.failed` ones; its error propagates, inside the error
 // below when there is one. Throws RuleError, and writes nothing to the vault, when a line breaks a rule of the screen
-// (refuse); ConflictError, and writes nothing, when a note changed after it was read or, for a create, exists;
+// (refuse), such as a contact detail in a vault that keeps no personal data; ConflictError, and writes nothing, when a note changed after it was read or, for a create, exists;
 // LockError when the lock stays held for `wait` ms; an error, and writes nothing, when the schema is not valid
-// (checkSchema), its guard throws or one of `targets`, the batch's notes, lands in a refused folder (fence), before
-// the screen or under the lock; an error that names the note when its commit
+// (checkSchema), its guard throws or one of `targets`, the batch's notes, lands in a refused folder or, in a vault
+// whose schema keeps no personal data in its profile, in the folder of person notes (fence), before the screen or under
+// the lock; an error that names the note when its commit
 // failed, after its events. A dry run runs the checks of the lines and the notes without the lock and returns the
 // steps' lines. It checks no write access (lock, a read-only note) and writes no note, folder, commit or event; a batch
 // the screen refuses throws its RuleError without them. With `drop`, a line the screen finds is left out instead:
@@ -524,12 +530,14 @@ async function batch(
 ) {
   checkSchema(schema);
   const root = outsideVault(home, vault);
-  fence(schema, root, targets);
+  const profile = profileOf(home);
+  const noPersonal = keepsNoPersonalData(schema, profile);
+  fence(schema, root, targets, noPersonal, op);
   // Before the validation, whose errors quote the text.
   const left = new Set<string>();
   let found;
   for (;;) {
-    const all = breaking(rules(root), texts(root));
+    const all = breaking(rules(root), texts(root), noPersonal?.profile);
     found = all.values().next().value;
     if (found && drop) {
       const { removed, left: more } = drop(new Map([...all].map(([text, { rule }]) => [text, rule])), root);
@@ -554,13 +562,13 @@ async function batch(
   }
   validate();
   if (dryRun) return steps(false, root).flatMap((step) => step.added);
-  const shared = profileOf(home) === 'shared';
+  const shared = profile === 'shared';
   const release = await lock(home, wait);
   let result;
   try {
     // Again under the lock: a change, such as a repointed vault or folder link, made while the batch waited for it.
     const locked = outsideVault(home, vault);
-    fence(schema, locked, targets);
+    fence(schema, locked, targets, noPersonal, op);
     let list = steps(true, locked);
     if (list.length === 0) return [];
     // Before the write, so an error of git writes nothing.
@@ -577,8 +585,8 @@ async function batch(
       // The merge may have changed the notes, folders, rules and ignore rules: the fence, the screen, the steps and the
       // commit's paths read them again, and a note read before the batch conflicts.
       if (merged) {
-        fence(schema, locked, targets);
-        if (breaking(rules(locked), texts(locked)).size > 0) {
+        fence(schema, locked, targets, noPersonal, op);
+        if (breaking(rules(locked), texts(locked), noPersonal?.profile).size > 0) {
           throw new ConflictError(`${note}: the merged rules.md refuses a line of the batch, which wrote nothing: run it again`);
         }
         list = steps(true, locked);

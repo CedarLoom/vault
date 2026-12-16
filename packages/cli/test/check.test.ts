@@ -191,3 +191,14 @@ test('cvault check exit codes: 1 with findings, 2 on a bad call or an error, and
     expect([gone.stderr.split('\n')[0], gone.status], name).toEqual(['usage: cvault --version | cvault <command>', 1]);
   }
 });
+
+test('cvault check people health in a team vault whose schema keeps no personal data: each person note and contact detail', () => {
+  const home = folder();
+  const vault = join(home, 'vault');
+  mkdirSync(join(vault, 'people'), { recursive: true });
+  writeFileSync(join(vault, 'schema.json'), JSON.stringify({ ...JSON.parse(readFileSync(schemaFile, 'utf8')), noPersonalData: ['team'] }));
+  writeFileSync(join(vault, 'people/Riya.md'), '# Riya\n\nPhone: +49 30 1234 5678\n');
+  const lines = (profile: string) => check(vault, ['--dir', product], { profile }).stdout.split('\n').filter((line) => /person-note|contact-detail/.test(line));
+  expect(lines('team')).toEqual(['people/Riya.md person-note', 'people/Riya.md contact-detail phone number on line 3']);
+  expect(lines('personal')).toEqual([]);
+});

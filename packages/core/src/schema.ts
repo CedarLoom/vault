@@ -28,14 +28,23 @@ export type ViewSpec = {
 };
 // `listFields` are the fields a record reads as a list also with one value. `guard`, given the vault's real path,
 // throws to refuse a batch: it runs before the screen and again under the vault lock, as does the check of `refused`,
-// the top-level folders, in any case, whose notes take no write.
+// the top-level folders, in any case, whose notes take no write. `forgettable` names the one folder of person notes,
+// whose notes `cvault forget` deletes, if any; `noPersonalData` the profiles in which the vault keeps no personal data
+// (keepsNoPersonalData).
 export type Schema = {
   kinds: Readonly<Record<string, KindSpec>>;
   views: Readonly<Record<string, ViewSpec>>;
   listFields: readonly string[];
   guard: (root: string) => void;
   refused: readonly string[];
+  forgettable?: string;
+  noPersonalData?: readonly string[];
 };
+
+// The rule of a vault whose schema keeps no personal data in the profile `profile`: the profile, which a refusal names,
+// and the folder of person notes it refuses, if the schema has one. Undefined when the vault keeps personal data.
+export const keepsNoPersonalData = (schema: Schema, profile: string) =>
+  schema.noPersonalData?.includes(profile) ? { profile, folder: schema.forgettable } : undefined;
 
 // A text the gateway writes as one line or heading: not empty, without a line break, not starting with `#`.
 const oneLine = (text: string) => text !== '' && !/[\r\n]/.test(text) && !text.startsWith('#');
@@ -97,9 +106,8 @@ export function meetingOf(schema: Schema) {
   return found && { kind: found[0], heading: found[1].heading, ...found[1].meeting! };
 }
 
-// A schema loaded from a vault: `forgettable` names the one folder whose notes `cvault forget` deletes, if any, and `hash`
-// is the sha256 of schema.json, so a change of it rebuilds the index.
-export type VaultRules = Schema & { forgettable?: string; hash: string };
+// A schema loaded from a vault: `hash` is the sha256 of schema.json, so a change of it rebuilds the index.
+export type VaultRules = Schema & { hash: string };
 
 const noSchema = (vault: string) =>
   `no schema.json in the vault ${vault}: run the brain-setup skill, or cvault init --vault ${vault} --schema <file>`;
@@ -132,7 +140,7 @@ export function parseSchema(text: string, file: string): VaultRules {
     const first = parsed.error.issues[0];
     throw new Error(`${file}: ${first ? issueText('', first) : parsed.error.message}`);
   }
-  const { kinds, views, fields, folders } = parsed.data;
+  const { kinds, views, fields, folders, noPersonalData } = parsed.data;
   const regex = (what: string, source: string) => {
     try {
       return new RegExp(source);
@@ -173,6 +181,7 @@ export function parseSchema(text: string, file: string): VaultRules {
     },
     refused: rules.filter(([, rule]) => rule.refuse).map(([name]) => name),
     ...(forgettable.length > 0 && { forgettable: forgettable[0] }),
+    ...(noPersonalData && { noPersonalData }),
     hash: createHash('sha256').update(text).digest('hex'),
   };
   try {
