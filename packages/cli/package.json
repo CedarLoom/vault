@@ -1,0 +1,38 @@
+{
+  "name": "@cedarloom/second-brain",
+  "version": "0.4.0",
+  "description": "The sb command of second-brain: a local Markdown vault for work that your agent keeps.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CedarLoom/second-brain.git",
+    "directory": "packages/cli"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "bin": {
+    "sb": "dist/sb.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && rolldown -c",
+    "prepack": "pnpm --filter @cedarloom/second-brain... build"
+  },
+  "dependencies": {
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@second-brain/core": "workspace:*",
+    "@second-brain/index": "workspace:*",
+    "@second-brain/schema": "workspace:*",
+    "rolldown": "1.5.0"
+  }
+}

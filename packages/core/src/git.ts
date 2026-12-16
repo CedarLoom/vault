@@ -1,0 +1,256 @@
+// The batch commit of the write gateway, into the vault's own git repository. Before a batch writes, the user's own
+// state of each note it writes is committed, where it differs from HEAD; after the writes, the batch's change is a
+// commit of its own. So `git revert` of the agent's commit undoes exactly its change. Each commit holds only the
+// batch's notes and leaves the rest of the user's index as it was; the commit of a run's moves holds none. A repository
+// is started by `first`, which `sb init` runs.
+import { type SpawnSyncOptionsWithStringEncoding, spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+
+// Default per-call timeout for git calls against a vault repository.
+export const GIT_TIMEOUT_MS = 60_000;
+
+export type Uncommitted = { ok: true; paths: string[] } | { ok: false; reason: string };
+
+// The batch's commit to come: the vault's repository, the paths the commits hold and the ms each git call may run.
+export type Base = { root: string; kept: string[]; timeout: number };
+
+// Variables that point git at another repository, index or object store, as `git rev-parse --local-env-vars` lists
+// them. A caller such as a git hook sets them; the vault's repository must not depend on them.
+const local = [
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_OBJECT_DIRECTORY',
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_GRAFT_FILE', 'GIT_INDEX_FILE', 'GIT_NO_REPLACE_OBJECTS',
+  'GIT_REPLACE_REF_BASE', 'GIT_PREFIX', 'GIT_SHALLOW_FILE', 'GIT_COMMON_DIR',
+];
+
+// The environment without them.
+function scrubbed() {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' };
+  for (const name of local) delete env[name];
+  return env;
+}
+
+// The git command of `args`, such as `add`, past the options.
+const command = (args: string[]) => args.find((arg, i) => !arg.startsWith('-') && args[i - 1] !== '-c');
+
+// Runs git in the vault `root`, never in a repository above it, and returns its exit status and output. Paths are
+// literal pathspecs, except for a command that takes no pathspec magic (`literal: false`), such as check-ignore, which
+// reads its paths as names. A call that runs past `timeout` ms gets SIGTERM, which lets git remove its lock files, and
+// throws an error that names the command, so a stuck git never holds the vault lock. Known limit: a git stuck in
+// uninterruptible I/O ignores SIGTERM and still holds it. `timeout` is required, so no call under the lock leaves it out;
+// only gitStatus, before the lock, passes undefined.
+function run(root: string, args: string[], { input, literal = true, timeout }: { input?: string; literal?: boolean; timeout: number | undefined }) {
+  const env = { ...scrubbed(), GIT_CEILING_DIRECTORIES: dirname(root) };
+  const result = spawnSync('git', [...(literal ? ['--literal-pathspecs'] : []), '-C', root, ...args], {
+    env, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], timeout,
+  });
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') {
+    throw new Error(`git ${command(args)} timed out after ${timeout! / 1000} s in ${root}`);
+  }
+  if (result.error) throw result.error;
+  return result;
+}
+
+function git(root: string, args: string[], timeout: number) {
+  const result = run(root, args, { timeout });
+  if (result.status !== 0) throw new Error(`git ${command(args)} failed in ${root}: ${result.stderr.trim()}`);
+  return result.stdout.trim();
+}
+
+// A commit of `paths` only, or, for `undefined`, of the index: no hook of the vault runs and nothing is signed, as a
+// hook could rewrite the subject that records the batch or stop a commit after its notes landed, and the subject stays
+// as written. Paths go as arguments, which git on macOS composes as it composes the names it stores.
+function commitOnly(root: string, timeout: number, message: string, paths: string[] | undefined, allowEmpty = false) {
+  git(root, [
+    '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', 'commit', ...(paths ? ['--only'] : []),
+    '--cleanup=verbatim', '-q', ...(allowEmpty ? ['--allow-empty'] : []), '-m', message, '--', ...(paths ?? []),
+  ], timeout);
+}
+
+// Stages the working-tree state of `paths`, removals included, a thousand at a time, within the argument limit, with
+// no hook of the vault.
+function add(root: string, timeout: number, paths: string[]) {
+  for (let i = 0; i < paths.length; i += 1000) git(root, ['-c', 'core.hooksPath=/dev/null', 'add', '-A', '--', ...paths.slice(i, i + 1000)], timeout);
+}
+
+// The NUL-separated entries of a git listing.
+const entries = (out: string) => out.split('\0').filter((entry) => entry !== '');
+const nfc = (path: string) => path.normalize('NFC');
+
+// Whether the batch gets no commit at all: no repository, no identity to commit with, a merge, rebase or other
+// operation in progress, whose state a commit would change (a stopped rebase also detaches HEAD), or a detached HEAD,
+// whose commits vanish on the next checkout.
+function uncommittable(root: string, timeout: number) {
+  if (!existsSync(join(root, '.git'))) return true;
+  if (['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT'].some((ident) => run(root, ['var', ident], { timeout }).status !== 0)) return true;
+  const busy = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
+    .some((name) => existsSync(resolve(root, git(root, ['rev-parse', '--git-path', name], timeout))));
+  if (busy || git(root, ['ls-files', '-u', '-z'], timeout) !== '') return true;
+  return run(root, ['symbolic-ref', '-q', 'HEAD'], { timeout }).status !== 0;
+}
+
+// Whether the note at `path` stays out of the commits: ignored, private, a case variant of another path, inside a
+// nested repository or skip-worktree. `index` maps the index's paths to their mode and tag, `head` holds HEAD's paths,
+// both in NFC.
+function leftOut(root: string, timeout: number, path: string, index: Map<string, { mode: string; tag: string }>, head: Set<string>) {
+  const ignored = run(root, ['check-ignore', '-q', '--no-index', '--', path], { literal: false, timeout });
+  if (ignored.status === 0) return true;
+  if (ignored.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${ignored.stderr.trim()}`);
+  const file = lstatSync(join(root, path), { throwIfNoEntry: false });
+  // Git stores its objects readable by others.
+  if (file && (file.mode & 0o044) !== 0o044) return true;
+  const name = nfc(path);
+  const folded = name.toLowerCase();
+  const variant = (paths: Iterable<string>) => [...paths].some((other) => other !== name && other.toLowerCase() === folded);
+  if (variant(index.keys()) || variant(head)) return true;
+  const parts = path.split('/');
+  for (let i = 1; i < parts.length; i++) {
+    const folder = parts.slice(0, i).join('/');
+    if (existsSync(join(root, folder, '.git')) || index.get(nfc(folder))?.mode === '160000') return true;
+  }
+  const tag = index.get(name)?.tag;
+  return tag !== undefined && (tag === 'S' || tag !== tag.toUpperCase());
+}
+
+// Prepares the commits of a batch that writes `paths` of the vault `root`, its real path, or undefined when it gets none.
+// Every check runs before git writes anything. The user's own state of each kept path that differs from HEAD (a
+// change, an untracked file, a removal) is then committed as `<client>: the user's edits to <paths>, before <op>`, so
+// the batch's own commit holds only its change; a forget makes no such commit, so the text it removes never enters
+// the history in the batch that removes it. A branch without a commit first gets an empty one. Throws when such a
+// commit fails: the batch then writes nothing. These commits stay when the batch's own write then fails: they hold
+// only the user's state. Agent lines an earlier batch left without a commit, such as during a merge or after a crash
+// between its note write and its commit, go into the user's-edits commit of the next batch that writes that note, so a
+// revert of an agent commit never takes them back. Each git call may run `timeout` ms. Known limit: a timeout in the
+// user's-edits commit leaves their edits staged; the next batch that writes the note commits them.
+export function prepare(root: string, paths: string[], client: string, op: string, timeout: number): Base | undefined {
+  if (uncommittable(root, timeout)) return undefined;
+  // The commit of a run's moves (commitMoves) holds no note: it is empty.
+  if (paths.length === 0) return { root, kept: [], timeout };
+  const born = run(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], { timeout });
+  if (born.status !== 0 && born.status !== 1) throw new Error(`git rev-parse failed in ${root}: ${born.stderr.trim()}`);
+  const index = new Map<string, { mode: string; tag: string }>();
+  for (const entry of entries(git(root, ['ls-files', '-s', '-z'], timeout))) {
+    const match = /^(\d+) [0-9a-f]+ \d\t(.*)$/s.exec(entry);
+    if (!match || match[1] === undefined || match[2] === undefined) continue;
+    index.set(nfc(match[2]), { mode: match[1], tag: 'H' });
+  }
+  for (const entry of entries(git(root, ['ls-files', '-v', '-z'], timeout))) {
+    const known = index.get(nfc(entry.slice(2)));
+    const tag = entry[0];
+    if (known && tag !== undefined) known.tag = tag;
+  }
+  const head = new Set(born.status === 0 ? entries(git(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], timeout)).map(nfc) : []);
+  const kept = paths.filter((path) => !leftOut(root, timeout, path, index, head));
+  // shortcut: a batch's paths go to status, diff and commit in one argument list; batches write tens of notes, so
+  // chunk them when one grows near the argument limit.
+  if (kept.length === 0) return { root, kept, timeout };
+  if (born.status === 1) commitOnly(root, timeout, `${client}: start the history`, [], true);
+  if (op !== 'forget') {
+    const changed = entries(git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...kept], timeout))
+      .length > 0;
+    if (changed) {
+      add(root, timeout, kept.filter((path) => existsSync(join(root, path)) || index.has(nfc(path))));
+      // A path only the index held is gone with the add; HEAD's and the working tree's remain.
+      const mine = kept.filter((path) => existsSync(join(root, path)) || head.has(nfc(path)));
+      const edited = mine.length > 0 ? entries(git(root, ['diff', '--cached', '--name-only', '-z', 'HEAD', '--', ...mine], timeout)) : [];
+      if (edited.length > 0) commitOnly(root, timeout, `${client}: the user's edits to ${edited.join(', ')}, before ${op}`, mine);
+    }
+  }
+  return { root, kept, timeout };
+}
+
+// Commits the working-tree state of the batch's kept paths with `message`. Known limit: a user edit that lands between
+// the batch's write and this commit goes into the commit, and a revert takes it back.
+export function commit({ root, kept, timeout }: Base, message: string) {
+  add(root, timeout, kept.filter((path) => existsSync(join(root, path)) || run(root, ['ls-files', '--error-unmatch', '--', path], { timeout }).status === 0));
+  const tracked = (path: string) => run(root, ['cat-file', '-e', `HEAD:${path}`], { literal: false, timeout }).status === 0;
+  commitOnly(root, timeout, message, kept.filter((path) => existsSync(join(root, path)) || tracked(path)), true);
+}
+
+// Starts a repository in the vault `root`, which must have none, and commits `paths` as its first commit: the commit
+// holds those notes as they are on disk and nothing else. A file an ignore rule of the vault matches stays out; with
+// no file left the commit holds none, so the branch never stays without a commit. `message` gives the commit message
+// for the files it holds. Git's identity is checked before the repository starts, so a commit that cannot be
+// made starts none. Returns the commit. Each git call may run `timeout` ms. Known limit: a timeout after `git init`
+// leaves a repository with no commit, which the next batch starts with `start the history`.
+export function first(root: string, paths: string[], message: (kept: string[]) => string, timeout: number) {
+  if (existsSync(join(root, '.git'))) throw new Error(`${root} already has a git repository`);
+  for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) git(root, ['var', ident], timeout);
+  git(root, ['init', '-q'], timeout);
+  const kept = paths.filter((path) => {
+    const ignored = run(root, ['check-ignore', '-q', '--no-index', '--', path], { literal: false, timeout });
+    if (ignored.status !== 0 && ignored.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${ignored.stderr.trim()}`);
+    return ignored.status === 1;
+  });
+  add(root, timeout, kept);
+  // The new index holds only the kept notes.
+  commitOnly(root, timeout, message(kept), undefined, true);
+  return git(root, ['rev-parse', 'HEAD'], timeout);
+}
+
+// Whether `sb init` can start a repository in `folder`, or why not: git runs, the folder lies in no repository, found
+// without the ceiling, unless `nested` (the user said yes to one there), and git has an identity to commit with. On
+// macOS, /usr/bin/git without the developer tools opens an install dialog, so it is not run there. It runs before the
+// vault lock, so its git calls have no timeout.
+export function gitStatus(folder: string, nested: boolean): { ok: true } | { ok: false; reason: string } {
+  const options: SpawnSyncOptionsWithStringEncoding = { env: scrubbed(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+  if (process.platform === 'darwin') {
+    const path = spawnSync('/bin/sh', ['-c', 'command -v git'], options).stdout.trim();
+    if (path === '/usr/bin/git' && spawnSync('/usr/bin/xcode-select', ['-p'], options).status !== 0) {
+      return { ok: false, reason: 'git: not installed, run xcode-select --install' };
+    }
+  }
+  const probe = spawnSync('git', ['--version'], options);
+  if (probe.error || probe.status !== 0) return { ok: false, reason: 'git: not installed' };
+  const top = spawnSync('git', ['-C', folder, 'rev-parse', '--show-toplevel'], options);
+  if (top.status === 0 && !nested) return { ok: false, reason: `git: inside the repository ${top.stdout.trim()}` };
+  if (['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT'].some((ident) => run(folder, ['var', ident], { timeout: undefined }).status !== 0)) {
+    return { ok: false, reason: 'git: no identity, set user.name and user.email' };
+  }
+  return { ok: true };
+}
+
+// The vault paths with uncommitted changes (staged, modified, deleted or untracked, excluding .gitignore matches), in
+// NFC, without touching the repository, its index or HEAD. Returns `{ ok: false, reason }` when the vault has no git
+// repository of its own or git cannot run.
+export function uncommitted(vault: string, timeout = GIT_TIMEOUT_MS): Uncommitted {
+  let root: string;
+  try {
+    root = realpathSync(vault);
+  } catch (error) {
+    return { ok: false, reason: (error as Error).message };
+  }
+  if (!existsSync(join(root, '.git'))) return { ok: false, reason: 'not a git repository' };
+  if (process.platform === 'darwin') {
+    const options: SpawnSyncOptionsWithStringEncoding = { env: scrubbed(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+    const path = spawnSync('/bin/sh', ['-c', 'command -v git'], options).stdout.trim();
+    if (path === '/usr/bin/git' && spawnSync('/usr/bin/xcode-select', ['-p'], options).status !== 0) {
+      return { ok: false, reason: 'git not installed, run xcode-select --install' };
+    }
+  }
+  let result;
+  try {
+    result = run(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { timeout });
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    return { ok: false, reason: err.code === 'ENOENT' ? 'git not installed' : err.message };
+  }
+  if (result.status !== 0) return { ok: false, reason: result.stderr.trim() || `git status exited ${result.status}` };
+  const fields = result.stdout.split('\0');
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < fields.length; i++) {
+    const entry = fields[i];
+    if (!entry) continue;
+    const xy = entry.slice(0, 2);
+    const path = nfc(entry.slice(3));
+    if (!seen.has(path)) {
+      seen.add(path);
+      paths.push(path);
+    }
+    // Porcelain v1 -z emits a second NUL-terminated field (the original path) for renames and copies.
+    if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') i++;
+  }
+  paths.sort();
+  return { ok: true, paths };
+}

@@ -1,0 +1,127 @@
+{
+  "files": [
+    {
+      "file": "billing.eml",
+      "source": "mail 2026-12-05 \"Billing draft\"",
+      "add": [
+        {
+          "note": "projects/billing.md",
+          "heading": "Tasks",
+          "lines": [
+            "- [ ] Send the billing draft to Riya [due:: 2020-01-02]"
+          ]
+        },
+        {
+          "note": "projects/billing.md",
+          "heading": "Wins",
+          "lines": [
+            "- 2026-12-05 Billing draft done [kind:: delivery]"
+          ]
+        },
+        {
+          "note": "daily/2020-01-05.md",
+          "heading": "Commitments",
+          "lines": [
+            "- [ ] Send the draft to Riya [owe:: Riya]"
+          ]
+        }
+      ],
+      "meetings": [
+        {
+          "date": "2020-01-05",
+          "time": "09:30",
+          "title": "Billing sync",
+          "lines": [
+            "- Sam asked for the draft"
+          ]
+        },
+        {
+          "date": "2020-01-05",
+          "time": "14:00",
+          "title": "Billing review",
+          "lines": [
+            "- Sam asked for the draft"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "staging.eml",
+      "source": "mail 2026-12-06 \"Staging access\"",
+      "add": [
+        {
+          "note": "projects/billing.md",
+          "heading": "Decisions",
+          "lines": [
+            "- 2026-12-06 The billing page launches in March [status:: accepted]"
+          ]
+        },
+        {
+          "note": "projects/billing.md",
+          "heading": "Log",
+          "lines": [
+            "- 2026-12-06 Riya may need staging access"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "session-2026-12-06T17-30-00-000Z-claude-code-s1.json",
+      "source": "session web-shop 2026-12-06",
+      "add": [
+        {
+          "note": "projects/web-shop.md",
+          "heading": "Tasks",
+          "lines": [
+            "- [ ] Add the checkout tests"
+          ]
+        }
+      ],
+      "fixes": [
+        {
+          "slug": "checkout-timeout",
+          "error": "Error: ETIMEDOUT checkout",
+          "lines": [
+            "- Raise the client timeout to 30 s"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "meeting.txt",
+      "source": "file meeting.txt 2026-12-06",
+      "add": [
+        {
+          "note": "projects/web-shop.md",
+          "heading": "Tasks",
+          "lines": [
+            "- [ ] Book the room"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "again.txt",
+      "duplicate": true
+    },
+    {
+      "file": "zeta/notes.md",
+      "source": "file zeta/notes.md 2026-12-06",
+      "add": [
+        {
+          "note": "projects/zeta.md",
+          "heading": "Log",
+          "lines": [
+            "- 2026-12-06 Kickoff held"
+          ]
+        }
+      ]
+    }
+  ],
+  "conflicts": [
+    {
+      "note": "projects/web-shop.md",
+      "rule": "Customer data stays out of notes"
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+// The rules screen of the write gateway: the `Skip:` terms of `rules.md` and the likely secrets. A match names its
+// rule, never the text. The inbox screen and the audit (rules.ts) read the same rules and patterns.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+// A rule of `rules.md`: its heading and its `Skip:` terms, lowercase as typed. An older `Skip line:` line reads as
+// `Skip:`.
+export type Rule = { heading: string; terms: string[] };
+
+// Lowercase in one Unicode form, so a term matches a text whatever form each was typed or pasted in.
+const fold = (text: string) => text.toLowerCase().normalize('NFC');
+
+// Whether the text holds the term, both in one Unicode form or both as typed: NFC turns a bare `jose` before a
+// combining accent into `josé`, so the text as typed must match the term as typed too.
+export const holds = (text: string, term: string) => fold(text).includes(fold(term)) || text.toLowerCase().includes(term);
+
+// The rules under the headings of `rules.md` at the vault's root. No `rules.md` means no rules; any other read error
+// propagates, so nothing is written or filed unscreened.
+export function rules(root: string): Rule[] {
+  let text;
+  try {
+    text = readFileSync(join(root, 'rules.md'), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const found: Rule[] = [];
+  for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const heading = /^#{1,6}\s+(.*\S)/.exec(line)?.[1];
+    if (heading !== undefined) found.push({ heading, terms: [] });
+    const skip = /^Skip(?: line)?:\s*(.*\S)/i.exec(line)?.[1];
+    if (skip !== undefined) found.at(-1)?.terms.push(skip.toLowerCase());
+  }
+  return found;
+}
+
+// Likely secrets, by kind. Every quantified class excludes the character that must follow it, so a long line costs
+// linear time.
+export const secrets: [string, RegExp][] = [
+  ['private key', /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/],
+  ['AWS access key', /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/],
+  ['Google API key', /AIza[0-9A-Za-z_-]{35}/],
+  ['GitHub token', /gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}/],
+  ['GitLab token', /glpat-[A-Za-z0-9_-]{20}/],
+  ['Slack token', /(?:xox[abposr]|xapp)-\d+-[A-Za-z0-9-]{8,}/],
+  ['Slack webhook', /hooks\.slack\.com\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/[A-Za-z0-9]+/],
+  ['Stripe secret key', /[sr]k_live_[A-Za-z0-9]{20,}/],
+  ['Anthropic API key', /sk-ant-[A-Za-z0-9_-]{20,}/],
+  ['OpenAI API key', /sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}/],
+  // The quote, brackets and bar end a URL, so JSON, HTML and tables give no finding and placeholders such as
+  // <db_password>, ${DB_PASS} or [password] are none; the lookahead skips $(DB_PASS), $DB_PASS and ****.
+  ['URL with password', /:\/\/[^\s\/?#@:"<>{|[\]]*:(?!\$\([A-Z_][A-Z0-9_]*\)@|\$[A-Z_][A-Z0-9_]*@|\*+@)[^\s\/?#@"<>{|[\]]+@/],
+];
+
+// Each text that breaks a rule, in order, with the first rule it breaks: its name, a rule's heading or
+// `secret: <kind>`, and the refusal that names it.
+export function breaking(rules: Rule[], texts: string[]) {
+  const found = new Map<string, { rule: string; reason: string }>();
+  for (const text of texts) {
+    if (found.has(text)) continue;
+    const rule = rules.find(({ terms }) => terms.some((term) => holds(text, term)));
+    if (rule) found.set(text, { rule: rule.heading, reason: `refused by the rule ${JSON.stringify(rule.heading)} in rules.md` });
+    const secret = rule ? undefined : secrets.find(([, pattern]) => pattern.test(text));
+    if (secret) found.set(text, { rule: `secret: ${secret[0]}`, reason: `refused: a line holds a likely ${secret[0]}` });
+  }
+  return found;
+}
+
+// The first rule a text breaks, undefined when none does.
+export const screen = (rules: Rule[], texts: string[]) => breaking(rules, texts).values().next().value;

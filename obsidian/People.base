@@ -1,0 +1,27 @@
+filters:
+  and:
+    - file.inFolder("people")
+    - file.ext == "md"
+views:
+  - type: table
+    name: People by relation
+    groupBy:
+      property: note.relation
+      direction: ASC
+    order:
+      - file.name
+      - relation
+      - role
+      - org
+  - type: table
+    name: Quiet stakeholders
+    filters:
+      and:
+        - or:
+            - 'relation == "manager"'
+            - 'relation == "stakeholder"'
+        - 'file.mtime < now() - "30 days"'
+    order:
+      - file.name
+      - relation
+      - file.mtime
