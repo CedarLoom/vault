@@ -6,7 +6,9 @@ import { lstatSync, readdirSync, readFileSync, type Stats, statSync } from 'node
 import { basename, join } from 'node:path';
 import { type Front, frontMatter, unquote } from './front.ts';
 import { commitMoves, moveFile, type Options } from './gateway.ts';
-import type { Schema } from './schema.ts';
+import { keepsNoPersonalData, type Schema } from './schema.ts';
+import { contacts } from './screen.ts';
+import { profileOf } from './config.ts';
 import { inboxFiles, localDate } from './inbox.ts';
 import { bare, levels } from './sections.ts';
 import { coreFields } from './templates.ts';
@@ -16,6 +18,9 @@ const THRESHOLDS = { inboxDays: 7, staleProjectDays: 90, undatedTaskDays: 90, ov
 const DAILY = ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown'];
 const WEEKLY = ['project-stale', 'task-undated', 'task-overdue', 'task-twice', 'note-long'];
 const MONTHLY = ['person-quiet'];
+// The checks of a vault that keeps no personal data, in place of the person checks.
+const PERSONAL = ['person-note', 'contact-detail'];
+const PERSON = ['person-unknown', 'person-quiet'];
 // The files the daily run reads in inbox/ and its folders; other dot files (.DS_Store) are not the user's.
 export const INGEST = /\.(eml|msg|txt|md|json)$/i;
 const RECORD = /^<!-- health (\{.*\}) -->\s*$/;
@@ -194,9 +199,13 @@ function processed(notes: { mtime: number; text: string }[], name: string, st: S
 }
 
 // The check of the vault by the plugin's templates folder `templates`. Options:
-// date (YYYY-MM-DD, today by default), all (run every check, whatever the cadence) and filed (the inbox paths this run
-// filed and archived, whose names a source line may mean).
-export function check(vault: string, templates: string, { date = localDate(), all = false, filed = [] as string[] } = {}): Report {
+// date (YYYY-MM-DD, today by default), all (run every check, whatever the cadence), filed (the inbox paths this run
+// filed and archived, whose names a source line may mean) and noPersonal (the rule of a vault that keeps no personal
+// data, keepsNoPersonalData), which reports each person note and contact detail in place of the person checks.
+export function check(
+  vault: string, templates: string,
+  { date = localDate(), all = false, filed = [] as string[], noPersonal = undefined as ReturnType<typeof keepsNoPersonalData> } = {},
+): Report {
   const t = THRESHOLDS;
   // unreadable: the entries a read failed on; notChecked adds the checks this run leaves out.
   const unreadable: string[] = [];
@@ -205,7 +214,8 @@ export function check(vault: string, templates: string, { date = localDate(), al
   const records = history(notes, date);
   const monday = minus(date, (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7);
   const cadence = all ? 'monthly' : !records.some((r) => r.date >= `${date.slice(0, 8)}01`) ? 'monthly' : !records.some((r) => r.date >= monday) ? 'weekly' : 'daily';
-  const run = [...DAILY, ...(cadence === 'daily' ? [] : WEEKLY), ...(cadence === 'monthly' ? MONTHLY : [])];
+  const run = [...DAILY, ...(cadence === 'daily' ? [] : WEEKLY), ...(cadence === 'monthly' ? MONTHLY : [])]
+    .filter((c) => !noPersonal || !PERSON.includes(c)).concat(noPersonal ? PERSONAL : []);
   if (cadence === 'daily') notChecked.push('weekly checks (on the first run of the week)');
   if (cadence !== 'monthly') notChecked.push('monthly checks (on the first run of the month)');
   const findings: Finding[] = [];
@@ -315,12 +325,12 @@ export function check(vault: string, templates: string, { date = localDate(), al
     }
   }
 
-  // A person in owe, wait or people with no person note.
+  // A person in owe, wait or people with no person note, in a vault that keeps person notes.
   const people = notes.filter((n) => n.folder === 'people');
   const open = people.filter((n) => !merged(n));
   const personNames = new Set(people.flatMap((n) => names(n).map(norm)));
   const seen = new Set<string>();
-  for (const n of notes) {
+  for (const n of noPersonal ? [] : notes) {
     const persons = [...n.text.matchAll(/\[(?:owe|wait)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]/g)].flatMap((m) =>
       m[1] === undefined ? [] : [target(m[1])],
     );
@@ -386,7 +396,19 @@ export function check(vault: string, templates: string, { date = localDate(), al
     for (const n of notes.filter((x) => x.rows.length > t.noteLines)) find('note-long', n.path, '');
   }
 
-  if (cadence === 'monthly') {
+  // In a vault that keeps no personal data, each note of its person folder, and each line with a likely contact detail,
+  // named by its kind and line number, never its text.
+  if (noPersonal) {
+    const fold = (name: string) => name.normalize('NFC').toLowerCase();
+    for (const n of notes) {
+      if (noPersonal.folder !== undefined && fold(n.folder) === fold(noPersonal.folder)) find('person-note', n.path, '');
+      n.rows.forEach((row, i) => {
+        for (const [kind, pattern] of contacts) if (pattern.test(row)) find('contact-detail', n.path, `${kind} on line ${i + 1}`);
+      });
+    }
+  }
+
+  if (cadence === 'monthly' && !noPersonal) {
     for (const n of notes.filter((x) => x.folder === 'people' && !merged(x))) {
       let inLog = false;
       const dates: string[] = [];
@@ -436,7 +458,7 @@ const q = JSON.stringify;
 export async function healthStep(
   schema: Schema, home: string, vault: string, templates: string, date: string, filed: string[], options: Options,
 ) {
-  const r = check(vault, templates, { date, filed });
+  const r = check(vault, templates, { date, filed, noPersonal: keepsNoPersonalData(schema, profileOf(home)) });
   const done: string[] = [];
   const failed: string[] = [];
   const counts = { ...r.counts };
