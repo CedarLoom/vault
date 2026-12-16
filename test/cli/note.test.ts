@@ -54,6 +54,10 @@ test('cvault note add writes the note as given in one commit, from a file or std
   const piped = run(dir, ['note', 'add', 'research/ai/models.md', '--from', '-', '--json'], text);
   expect([piped.stdout, piped.stderr, piped.status]).toEqual([`${JSON.stringify({ note: 'research/ai/models.md', kind: 'research' })}\n`, '', 0]);
   expect(readFileSync(join(dir, 'vault', 'research', 'ai', 'models.md'), 'utf8')).toBe(text);
+  // A byte order mark stays, and a record with its source goes in as given.
+  const marked = `\uFEFF${text}\n## Decisions\n\n- 2026-12-16 Use X [status:: accepted] (source: chat)\n`;
+  expect(run(dir, ['note', 'add', 'research/marked.md', '--from', '-'], marked).stderr).toBe('');
+  expect(readFileSync(join(dir, 'vault', 'research', 'marked.md'), 'utf8')).toBe(marked);
   expect(git(dir, ['status', '--porcelain'])).toBe('');
 });
 
@@ -70,9 +74,11 @@ test('cvault note add refuses: an existing note, a link, a path outside, a refus
     expect([result.stdout, result.status], path).toEqual(['', status]);
     expect(result.stderr, path).toMatch(message);
   };
-  refuse('research/agents.md', text, 1, /^cvault note add: research\/agents\.md exists: a new note never replaces one\n$/);
+  refuse('research/agents.md', text, 1, /^cvault note add: research\/agents\.md exists, in this or another case: a new note never replaces one\n$/);
+  refuse('research/Agents.md', text, 1, /research\/Agents\.md exists, in this or another case/);
+  refuse('research/a\nb.md', text, 2, /not a note path inside the vault/);
   refuse('research/linked/x.md', text, 2, /research\/linked is a symbolic link\n$/);
-  refuse('../x.md', text, 1, /\.\.\/x\.md matches no note kind/);
+  refuse('../x.md', text, 2, /not a note path inside the vault: \.\.\/x\.md\n$/);
   refuse('research/../../x.md', text, 2, /not a note path inside the vault: research\/\.\.\/\.\.\/x\.md\n$/);
   refuse('inbox/x.md', text, 2, /inbox\/x\.md lands in inbox\/, a folder the vault's schema\.json refuses writes to\n$/);
   refuse('notes/x.md', text, 1, /notes\/x\.md matches no note kind of the vault's schema\.json/);
@@ -80,6 +86,8 @@ test('cvault note add refuses: an existing note, a link, a path outside, a refus
   refuse('research/x.md', '---\nsource: ""\n---\n# X\n', 1, /breaks its kind: missing source\n$/);
   refuse('people/ann.md', '---\nsource: chat\nrelation: boss\n---\n# Ann\n', 1, /breaks its kind: wrong value relation: boss\n$/);
   refuse('research/x.md', `${text}\nPaid from #payroll.\n`, 1, /No payroll/);
+  refuse('research/x.md', `${text}\n## Decisions\n\n- 2026-12-16 Use X [status:: accepted] (source: chat) ^d1a2b3c\n`, 1, /line 11 of the note breaks its kind decision: it holds a block id/);
+  refuse('research/x.md', `${text}\n## Decisions\n\n- 2026-12-16 Use X [status:: accepted]\n`, 1, /line 11 of the note breaks its kind decision: it holds no \(source: \.\.\.\)\n$/);
   const bad = run(dir, ['note', 'add', 'research/x.md', '--from', '-'], Buffer.from([0x2d, 0x2d, 0x2d, 0xff, 0x0a]));
   expect([bad.stderr, bad.status]).toEqual(['cvault note add: stdin is not valid UTF-8\n', 2]);
   expect(run(dir, ['note', 'add', 'research/x.md']).status).toBe(2);

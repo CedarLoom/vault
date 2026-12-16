@@ -23,7 +23,7 @@ test('a removed command such as open exits 1 with the usage that lists the comma
   const home = mkdtempSync(join(tmpdir(), 'cvault-'));
   try {
     const result = spawnSync(process.execPath, [cvault, 'open'], { env: { PATH: process.env.PATH, HOME: home }, encoding: 'utf8' });
-    expect([result.status, result.stdout, result.stderr]).toEqual([1, '', 'usage: cvault --version | cvault <command>\ncommands: add, ensure, init, starter, inbox, rules, daily, forget, check, decision, get, obsidian, search, session\n']);
+    expect([result.status, result.stdout, result.stderr]).toEqual([1, '', 'usage: cvault --version | cvault <command>\ncommands: add, ensure, init, starter, inbox, rules, daily, forget, note, check, decision, get, obsidian, search, session\n']);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

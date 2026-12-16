@@ -78,12 +78,12 @@ const same = (a: Stat, b: Stat) =>
   a.ctimeNs === b.ctimeNs;
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
-// The parts of a note path: a relative `.md` path without a hidden, empty, `.` or `..` part, in a vault given by its
-// absolute path.
+// The parts of a note path: a relative `.md` path without a hidden, empty, `.` or `..` part or a control character,
+// which would split a commit subject, in a vault given by its absolute path.
 function noteParts(vault: string, path: string) {
   if (!isAbsolute(vault)) throw new Error(`the vault must be an absolute path: ${vault}`);
   const parts = path.split('/');
-  if (!path.endsWith('.md') || /[\\\0]/.test(path) || parts.some((part) => part === '' || part.startsWith('.'))) {
+  if (!path.endsWith('.md') || /[\\\0-\x1f\x7f]/.test(path) || parts.some((part) => part === '' || part.startsWith('.'))) {
     throw new Error(`not a note path inside the vault: ${path}`);
   }
   return parts;
@@ -857,8 +857,10 @@ function checkWrite(schema: Schema, write: NoteWrite) {
 
 // Writes the notes of `writes` in one batch of op `op`: one lock and one commit (batch). The writes of one note apply
 // in their order to the note as read under the lock; a note that ends as it was gets no write. A view batch writes one
-// note. A note batch creates one new note: it refuses a path that exists, in any case, or that goes through a symbolic
-// link, under the lock (in a dry run, without it). The screen reads each write's new lines. With `drop`, the daily run's batches leave out a line the screen finds
+// note. A note batch creates one new note: it refuses a path whose name its folder holds in any case or Unicode
+// normalization, so a vault synced to a file system that ignores case gets no twin, and a path through a symbolic link,
+// under the lock (in a dry run, without it). Known limit: another program that swaps a folder for a link between that
+// check and the write is followed, as for the new notes of a plan or starter. The screen reads each write's new lines. With `drop`, the daily run's batches leave out a line the screen finds
 // instead of refusing (drop below). Returns the added lines with their notes, the notes it changed, and why a line or a
 // new note stayed out. The rest is the batch's.
 export async function writeNotes(
@@ -916,9 +918,15 @@ export async function writeNotes(
     changed.length = 0;
     for (const note of notes) {
       const mine = writes.filter((entry) => entry.note === note);
-      if (op === 'note') throughLink(root, note);
+      if (op === 'note') {
+        throughLink(root, note);
+        const { folder, missing, name } = locateNew(root, note);
+        const fold = (each: string) => each.normalize('NFC').toLowerCase();
+        if (missing.length === 0 && readdirSync(folder).some((each) => fold(each) === fold(name))) {
+          throw new ConflictError(`${note} exists, in this or another case: a new note never replaces one`);
+        }
+      }
       const { file, exists } = place(root, note);
-      if (op === 'note' && exists) throw new ConflictError(`${note} exists: a new note never replaces one`);
       const now = exists ? load(locate(root, note), note) : undefined;
       if (now && write) {
         try {
