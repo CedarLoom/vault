@@ -460,11 +460,11 @@ test('git timeout: every git call of a shared batch, its fetch, merge and push i
 
 test('git timeout: a git call before the write that runs too long writes nothing and frees the vault lock', async () => {
   const start = repository();
-  git(vault, 'config', 'filter.slow.clean', 'sleep 3; cat');
+  git(vault, 'config', 'filter.slow.clean', 'sleep 10; cat');
   writeFileSync(join(vault, '.gitattributes'), `${path} filter=slow\n`);
   writeFileSync(note, `${plain}- user line\n`);
-  await expect(append(brain, home, read(vault, path), [log], { client: 'cli', gitTimeout: 200 }))
-    .rejects.toThrow(/git add timed out after 0\.2 s in \//);
+  await expect(append(brain, home, read(vault, path), [log], { client: 'cli', gitTimeout: 2000 }))
+    .rejects.toThrow(/git add timed out after 2 s in \//);
   expect(readFileSync(note, 'utf8')).toBe(`${plain}- user line\n`);
   expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
   expect(existsSync(join(vault, '.git/index.lock'))).toBe(false);
@@ -476,12 +476,12 @@ test('git timeout: a commit after the write that runs too long keeps the line, s
   const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const bin = join(dir, 'bin');
   mkdirSync(bin);
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor a; do [ "$a" = commit ] && exec sleep 3; done\nexec ${real} "$@"\n`);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor a; do [ "$a" = commit ] && exec sleep 10; done\nexec ${real} "$@"\n`);
   chmodSync(join(bin, 'git'), 0o755);
   vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
-  const error = await append(brain, home, read(vault, path), [log], { client: 'cli', gitTimeout: 200 }).catch((error: Error) => error);
+  const error = await append(brain, home, read(vault, path), [log], { client: 'cli', gitTimeout: 2000 }).catch((error: Error) => error);
   expect((error as Error).message)
-    .toMatch(/^projects\/billing\.md: l[0-9a-z]{6} were written but not committed: git commit timed out after 0\.2 s in \//);
+    .toMatch(/^projects\/billing\.md: l[0-9a-z]{6} were written but not committed: git commit timed out after 2 s in \//);
   expect(readFileSync(note, 'utf8')).toBe(added((error as Error).message.split(' ')[1]));
   expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
   expect(readdirSync(home)).toEqual([]);
