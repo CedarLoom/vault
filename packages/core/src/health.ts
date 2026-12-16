@@ -6,6 +6,8 @@ import { lstatSync, readdirSync, readFileSync, type Stats, statSync } from 'node
 import { basename, join } from 'node:path';
 import { type Front, frontMatter, unquote } from './front.ts';
 import { commitMoves, moveFile, type Options } from './gateway.ts';
+import { lastCommitted, uncommitted } from './git.ts';
+import type { Config } from '@vault/schema';
 import { keepsNoPersonalData, type Schema } from './schema.ts';
 import { contacts } from './screen.ts';
 import { profileOf } from './config.ts';
@@ -14,13 +16,17 @@ import { bare, levels } from './sections.ts';
 import { coreFields } from './templates.ts';
 import { DUE, isDate, uncomment } from './values.ts';
 
-const THRESHOLDS = { inboxDays: 7, staleProjectDays: 90, undatedTaskDays: 90, overdueTaskDays: 30, quietPersonDays: 180, noteLines: 1000 };
+const THRESHOLDS = { inboxDays: 7, staleProjectDays: 90, staleNoteDays: 90, undatedTaskDays: 90, overdueTaskDays: 30, quietPersonDays: 180, noteLines: 1000 };
 const DAILY = ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown'];
 const WEEKLY = ['project-stale', 'task-undated', 'task-overdue', 'task-twice', 'note-long'];
 const MONTHLY = ['person-quiet'];
 // The checks of a vault that keeps no personal data, in place of the person checks.
 const PERSONAL = ['person-note', 'contact-detail'];
 const PERSON = ['person-unknown', 'person-quiet'];
+// The checks of a team vault only, whatever the cadence.
+const TEAM = ['note-stale'];
+// The folders whose notes go stale in a team vault when no commit changes them.
+const KNOWLEDGE = new Set(['projects', 'orgs', 'research']);
 // The files the daily run reads in inbox/ and its folders; other dot files (.DS_Store) are not the user's.
 export const INGEST = /\.(eml|msg|txt|md|json)$/i;
 const RECORD = /^<!-- health (\{.*\}) -->\s*$/;
@@ -200,11 +206,15 @@ function processed(notes: { mtime: number; text: string }[], name: string, st: S
 
 // The check of the vault by the plugin's templates folder `templates`. Options:
 // date (YYYY-MM-DD, today by default), all (run every check, whatever the cadence), filed (the inbox paths this run
-// filed and archived, whose names a source line may mean) and noPersonal (the rule of a vault that keeps no personal
-// data, keepsNoPersonalData), which reports each person note and contact detail in place of the person checks.
+// filed and archived, whose names a source line may mean), noPersonal (the rule of a vault that keeps no personal
+// data, keepsNoPersonalData), which reports each person note and contact detail in place of the person checks, and
+// profile (the vault's, which adds the team checks).
 export function check(
   vault: string, templates: string,
-  { date = localDate(), all = false, filed = [] as string[], noPersonal = undefined as ReturnType<typeof keepsNoPersonalData> } = {},
+  {
+    date = localDate(), all = false, filed = [] as string[], noPersonal = undefined as ReturnType<typeof keepsNoPersonalData>,
+    profile = 'personal' as Config['profile'],
+  } = {},
 ): Report {
   const t = THRESHOLDS;
   // unreadable: the entries a read failed on; notChecked adds the checks this run leaves out.
@@ -214,7 +224,7 @@ export function check(
   const records = history(notes, date);
   const monday = minus(date, (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7);
   const cadence = all ? 'monthly' : !records.some((r) => r.date >= `${date.slice(0, 8)}01`) ? 'monthly' : !records.some((r) => r.date >= monday) ? 'weekly' : 'daily';
-  const run = [...DAILY, ...(cadence === 'daily' ? [] : WEEKLY), ...(cadence === 'monthly' ? MONTHLY : [])]
+  const run = [...DAILY, ...(cadence === 'daily' ? [] : WEEKLY), ...(cadence === 'monthly' ? MONTHLY : []), ...(profile === 'team' ? TEAM : [])]
     .filter((c) => !noPersonal || !PERSON.includes(c)).concat(noPersonal ? PERSONAL : []);
   if (cadence === 'daily') notChecked.push('weekly checks (on the first run of the week)');
   if (cadence !== 'monthly') notChecked.push('monthly checks (on the first run of the month)');
@@ -423,6 +433,26 @@ export function check(
     }
   }
 
+  // In a team vault, a project, org or research note whose last commit is 90 days old or more, from one git log; a note
+  // with uncommitted changes is being worked on, and one never committed has no date.
+  if (profile === 'team') {
+    const last = lastCommitted(vault);
+    const dirty = uncommitted(vault);
+    const failed = !last.ok ? last.reason : !dirty.ok ? dirty.reason : undefined;
+    if (failed !== undefined) {
+      // A check that did not run has no count, as the checks of another cadence.
+      notChecked.push(`note-stale (${failed})`);
+      delete counts['note-stale'];
+    } else if (last.ok && dirty.ok) {
+      const open = new Set(dirty.paths);
+      for (const n of notes.filter((x) => KNOWLEDGE.has(x.folder))) {
+        const path = n.path.normalize('NFC');
+        const committed = last.dates.get(path);
+        if (committed && !open.has(path) && committed <= minus(date, t.staleNoteDays)) find('note-stale', n.path, committed);
+      }
+    }
+  }
+
   // A name with a control character gets no fix: it would break the line of the Health block that names it. Nor does a
   // conflict copy, which the user merges.
   const copy = (f: Finding) => [f.path, f.check === 'duplicate' ? f.detail : ''].some((p) => p && CONFLICT.test(basename(p)));
@@ -439,7 +469,8 @@ export function check(
     .filter((s) => s.headings.length);
 
   return {
-    date, cadence, notes: notes.length, inbox: inbox.size, counts, unreadable: unreadable.map((s) => s.replace(/[\0-\x1f\x7f]/g, '?')), notChecked,
+    date, cadence, notes: notes.length, inbox: inbox.size, counts, unreadable: unreadable.map((s) => s.replace(/[\0-\x1f\x7f]/g, '?')),
+    notChecked: notChecked.map((s) => s.replace(/[\0-\x1f\x7f]/g, '?')),
     previous: Object.assign({}, ...records.map((r) => r.counts)), streaks, findings,
   };
 }

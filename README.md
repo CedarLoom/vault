@@ -45,6 +45,7 @@ The vault's `schema.json` declares, as `packages/schema` (`VaultSchema`) checks 
 
 - `personal` and `team`: each batch commits to the vault's local repository only.
 - `shared`: under the vault lock, each batch fetches the upstream of the current branch and merges it, with no editor, after it commits the user's own edits and before it writes; after its commit it pushes the branch. A merge conflict aborts the merge, names the conflicting files and writes nothing; so does a merge that would overwrite an uncommitted or ignored file. A failed fetch or push goes to stderr: the batch's commits stay local and the next batch's push takes them along.
+- `team`: `cvault check` reports each note of `projects/`, `orgs/` or `research/` whose last commit is 90 days old or more as `<path> note-stale <date>`, from one `git log`. A note with uncommitted changes is left out.
 
 ## Development
 
