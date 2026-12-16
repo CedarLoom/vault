@@ -1,16 +1,15 @@
-// `sb check --dir <plugin folder> [--json]`: checks the configured vault by the templates and tools.json of the plugin
+// `sb check --dir <plugin folder> [--json]`: checks the configured vault by the templates of the plugin
 // folder and changes nothing. It prints, one line each: what the core cannot read (parse) and what packages/schema
 // rejects (schema) in the notes of projects/, people/, orgs/, research/ and daily/, as `<note>:<line> <kind> <message>`
 // (goals.md and rules.md are not checked); each finding of the health check (packages/core health.ts) as `<path> <check>
-// <detail>`; `Not checked: <reasons>` when the check left something out; the check's summary; each optional tool of
-// tools.json, present or missing, as information only; and `Uncommitted: <n> (<paths>)` when the vault's git tree has
-// uncommitted changes, or `Uncommitted: not checked: <reason>` when it has no repository (omitted on a clean tree).
-// `--json` prints one object: { validate, health, tools, uncommitted }. Exit 1 with a validate or health finding, 0
-// without, 2 on a bad call or an error.
+// <detail>`; `Not checked: <reasons>` when the check left something out; the check's summary; and `Uncommitted: <n>
+// (<paths>)` when the vault's git tree has uncommitted changes, or `Uncommitted: not checked: <reason>` when it has no
+// repository (omitted on a clean tree). `--json` prints one object: { validate, health, uncommitted }. Exit 1 with a
+// validate or health finding, 0 without, 2 on a bad call or an error.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { check as health, ConflictError, noteKind, notePaths, parse, read, readManifest, records, summary, tools, uncommitted } from '@second-brain/core';
+import { check as health, ConflictError, noteKind, notePaths, parse, read, records, summary, uncommitted } from '@second-brain/core';
 import { DailyFront, LineRecord, OrganizationFront, PersonFront, ProjectFront, ResearchFront } from '@second-brain/schema';
 import { configFile, issueText, loadConfig } from './config.ts';
 
@@ -64,7 +63,7 @@ function validate(vault: string, path: string): Finding[] {
     }
     if (!inScope) continue;
     for (const issue of LineRecord.safeParse(record).error?.issues ?? []) {
-      // A line without a source is the user's, not a broken one (data-model.md §2).
+      // A line without a source is the user's, not a broken one (templates/core.md).
       if (record.source === undefined && at(issue.path) === 'source') continue;
       add('schema', line, issueText(kind, issue));
     }
@@ -97,8 +96,7 @@ export function checkCommand(args: string[]): number {
     // Sorted by note in code unit order, then by line; a stable sort keeps the order of one line's findings.
     findings.sort((a, b) => (a.note < b.note ? -1 : a.note > b.note ? 1 : a.line - b.line));
     // Every check, whatever the cadence: an on-demand report lists what the daily run counted on any day.
-    const report = health(vault, config, join(values.dir, 'templates'), { all: true });
-    const optional = tools(readManifest(values.dir));
+    const report = health(vault, join(values.dir, 'templates'), { all: true });
     const dirty = uncommitted(vault);
     found = findings.length > 0 || report.findings.length > 0;
     const dirtyLines = !dirty.ok
@@ -106,12 +104,11 @@ export function checkCommand(args: string[]): number {
       : dirty.paths.length > 0
         ? [`Uncommitted: ${dirty.paths.length} (${dirty.paths.map(printable).join(', ')})`]
         : [];
-    out = values.json ? [JSON.stringify({ validate: findings, health: report, tools: optional, uncommitted: dirty }, null, 2)] : [
+    out = values.json ? [JSON.stringify({ validate: findings, health: report, uncommitted: dirty }, null, 2)] : [
       ...findings.map((f) => `${f.note}:${f.line} ${f.kind} ${f.message}`),
       ...report.findings.map((f) => printable(`${f.path} ${f.check}${f.detail ? ` ${f.detail}` : ''}`)),
       ...(report.unreadable.length || report.notChecked.length ? [`Not checked: ${[...report.unreadable, ...report.notChecked].join('; ')}`] : []),
       summary(report),
-      ...optional.map((t) => `Optional tool: ${t.name} ${t.present ? 'present' : `missing, install: ${t.install}`}`),
       ...dirtyLines,
     ];
   } catch (error) {

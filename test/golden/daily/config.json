@@ -1,8 +1,1 @@
-{
-  "templates": [
-    "worklog"
-  ],
-  "thresholds": {
-    "undatedTaskDays": 36500
-  }
-}
+{}

@@ -6,13 +6,13 @@ import { forgetCommands } from './forget.ts';
 import { get } from './get.ts';
 import { inboxCommands } from './inbox.ts';
 import { mcp } from './mcp.ts';
+import { obsidianCommand } from './obsidian.ts';
 import { queryCommands } from './queries.ts';
 import { rulesCommands } from './rules.ts';
 import { search } from './search.ts';
 import { session } from './session.ts';
 import { setupCommands } from './setup.ts';
 import { decisionCommand } from './supersede.ts';
-import { toolsCommands } from './tools.ts';
 
 type Command = (args: string[]) => number | Promise<number>;
 
@@ -21,8 +21,8 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 
 // The commands of `sb`, by name: a new command registers here.
 const commands = new Map<string, Command>([
-  ...addCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...toolsCommands, ...dailyCommands, ...forgetCommands, ['check', checkCommand], ['decision', decisionCommand], ['get', get],
-  ['mcp', (args) => mcp(args, version)], ['search', search], ['session', session],
+  ...addCommands, ...queryCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...dailyCommands, ...forgetCommands, ['check', checkCommand], ['decision', decisionCommand], ['get', get],
+  ['mcp', (args) => mcp(args, version)], ['obsidian', obsidianCommand], ['search', search], ['session', session],
 ]);
 
 export async function run(argv: string[]): Promise<number> {

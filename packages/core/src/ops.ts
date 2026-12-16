@@ -1,5 +1,5 @@
-// The record operations of the write gateway: an achievement is one line in its shape of docs/architecture/data-model.md
-// §2 under its heading, through append, skipped when the note holds its twin. A decision is superseded through
+// The record operations of the write gateway: an achievement is one line in its shape of packages/schema
+// under its heading, through append, skipped when the note holds its twin. A decision is superseded through
 // supersede, after its preview and checked again under the vault lock.
 import { realpathSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
@@ -65,7 +65,7 @@ function unchanged(kind: Kind, lost: string[]) {
 type Draft = { line: string; verify: () => (item: Item) => boolean };
 
 // The line of a dated record, an achievement or decision, with its fields in the order given and one field per value of
-// a list. Its twin is a line of its kind with the same normalized text (data-model.md §4).
+// a list. Its twin is a line of its kind with the same normalized text (templates/core.md).
 function shape(kind: 'achievement' | 'decision', date: string, text: string, source: string, fields: Fields): Draft {
   const given = fields.flatMap(([key, value]) => (value === undefined ? [] : [value].flat().map((one) => [key, one])));
   const body = `${text}${given.map(([key, value]) => ` [${key}:: ${blockRefs.has(key) ? '^' : ''}${value}]`).join('')}`;

@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { applyPlan, applyWeekly, duplicates, ensureVault, localDate, msgText, RuleError, transcripts } from '@second-brain/core';
-import { configFile, configHome, configuredVault, loadConfig } from './config.ts';
+import { configFile, configHome, configuredVault } from './config.ts';
 import { print } from './inbox.ts';
 
 const client = 'sb';
@@ -68,8 +68,7 @@ async function daily(args: string[]) {
         }
         return 0;
       }
-      const config = loadConfig() ?? { vault };
-      for await (const line of applyPlan(configHome(), vault, config, join(dir ?? '', 'templates'), plan, localDate(), { client })) {
+      for await (const line of applyPlan(configHome(), vault, join(dir ?? '', 'templates'), plan, localDate(), { client })) {
         if (line instanceof Error) console.error(`sb daily: ${line.message}`);
         else console.log(line);
       }

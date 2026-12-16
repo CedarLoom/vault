@@ -6,9 +6,6 @@
 //                                        personal when left out, or changes it in a config that names the same vault,
 //                                        whose stored profile a rerun without --profile keeps
 //   sb ensure                            creates what is missing of the configured vault and prints its path
-//   sb templates --dir <folder> [add <id>]   lists the template packs of the plugin's templates folder, or switches
-//                                        one on
-//   sb templates remove <id>             switches a pack off, also one without a pack file
 //   sb starter --dir <plugin folder> [add <id> [<from>=<to>...]]
 //                                        lists the starters of the plugin folder's starters/, one per line with its notes,
 //                                        or creates the missing notes of one in the vault, a note or folder renamed by
@@ -18,10 +15,10 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  checkVaultPath, createStarter, ensureVault, gitStatus, notePaths, packs, privacyWarning, read, type Snapshot, startRepository,
+  checkVaultPath, createStarter, ensureVault, gitStatus, notePaths, privacyWarning, read, type Snapshot, startRepository,
   starters,
 } from '@second-brain/core';
-import { type Config, Profile } from '@second-brain/schema';
+import { Profile } from '@second-brain/schema';
 import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
 
 type Command = (args: string[]) => Promise<number>;
@@ -98,7 +95,7 @@ const init = command('init', 'usage: sb init --vault <path> [--git] [--profile p
   // On stderr: stdout stays the vault path.
   console.error(await repository(vault, values.git === true));
   if (config === null) {
-    writeFileSync(configFile(), configJson({ vault, profile: profile ?? 'personal', thresholds: {}, templates: [] }), { flag: 'wx' });
+    writeFileSync(configFile(), configJson({ vault, profile: profile ?? 'personal' }), { flag: 'wx' });
   } else if (profile !== undefined && profile !== (config.profile ?? 'personal')) {
     updateConfig((data) => {
       data.profile = profile;
@@ -114,37 +111,6 @@ const ensure = command('ensure', 'usage: sb ensure', (args) => {
   return ensureVault(configured().vault, configFile());
 });
 
-// Lists the packs, or switches one on (add) or off (remove) in the config. Other config keys keep their values.
-const templates = command('templates', 'usage: sb templates --dir <folder> [add <id>] | sb templates remove <id>', (args) => {
-  const [first, second, action, id, ...rest] = args;
-  const remove = first === 'remove' && second !== undefined && action === undefined;
-  if (!remove && (first !== '--dir' || second === undefined || rest.length > 0 || (action !== undefined && (action !== 'add' || id === undefined)))) {
-    return undefined;
-  }
-  const config = configured();
-  // The switch checks and edits the config as updateConfig reads it, so a change another run made since `config` was
-  // read stays and counts.
-  const switched = (change: (data: Config, on: string[]) => void) => (updateConfig((data) => {
-    change(data as Config, (data as Config).templates ?? []);
-  }).templates as string[]).join('\n');
-  if (remove) {
-    return switched((data, on) => {
-      if (!on.includes(second)) throw new Error(`template "${second}" is not on`);
-      data.templates = on.filter((t) => t !== second);
-    });
-  }
-  const all = packs(second);
-  if (action === undefined) {
-    const on = config.templates ?? [];
-    return all.map((p) => `${p.id}\t${p.title}\t${on.includes(p.id) ? 'on' : 'off'}\t${p.summary}`).join('\n');
-  }
-  if (!all.some((p) => p.id === id)) throw new Error(`template "${id}" has no pack file in ${second}`);
-  return switched((data, on) => {
-    if (on.includes(id)) throw new Error(`template "${id}" is already on`);
-    data.templates = [...on, id];
-  });
-});
-
 const starter = command('starter', 'usage: sb starter --dir <plugin folder> [add <id> [<from>=<to>...]]', async (args) => {
   const [flag, dir, action, id, ...names] = args;
   if (flag !== '--dir' || dir === undefined || (action !== undefined && (action !== 'add' || id === undefined))) return undefined;
@@ -152,4 +118,4 @@ const starter = command('starter', 'usage: sb starter --dir <plugin folder> [add
   return await createStarter(configHome(), ensureVault(configured().vault, configFile()), dir, id, names, { client: 'sb' });
 });
 
-export const setupCommands: [string, Command][] = [['ensure', ensure], ['init', init], ['starter', starter], ['templates', templates]];
+export const setupCommands: [string, Command][] = [['ensure', ensure], ['init', init], ['starter', starter]];

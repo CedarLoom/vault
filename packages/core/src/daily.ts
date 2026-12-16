@@ -8,7 +8,7 @@
 //                 (a note is projects/<name>.md, projects/<name>/<name>.md, people/[<group>/]<name>.md or daily/<date>.md)
 //                 "meetings": [{ "date": "YYYY-MM-DD", "time": "HH:MM", "title": "...", "lines": ["- ..."] }],
 //                 "fixes": [{ "slug": "<slug>", "error": "<exact error text>", "lines": ["- ..."] }] }],
-//     "review": { "commitments": ["- ... (source: ...)"], "people": ["- ... (source: ...)"], "<active pack id>": ["- ... (source: ...)"] },
+//     "review": { "worklog": ["- ... (source: ...)"], "commitments": ["- ... (source: ...)"], "people": ["- ... (source: ...)"] },
 //     "weekly": ["- ... (source: ...)"], "visibility": ["- ... (source: <win>; <person>)"],
 //     "conflicts": [{ "note": "<path in the vault>", "rule": "<rule>" }] }
 import { createHash } from 'node:crypto';
@@ -16,13 +16,12 @@ import { appendFileSync, closeSync, constants, fstatSync, lstatSync, openSync, r
 import { constants as osConstants } from 'node:os';
 import { basename, join } from 'node:path';
 import { type Addition, commitMoves, ConflictError, inboxFolder, moveFile, type NoteWrite, type Options, outsideVault, textsOf, writeNotes } from './gateway.ts';
-import { CONFLICT, type HealthConfig, healthStep, INGEST } from './health.ts';
+import { CONFLICT, healthStep, INGEST } from './health.ts';
 import { inboxFiles, isGeneral, mdFiles, mergedAway, named, projectNotes, projectShaped } from './inbox.ts';
 import type { Kind } from './kinds.ts';
 import { audit, skip } from './rules.ts';
 import { holds, rules as readRules } from './screen.ts';
 import { fenced, levels, rowsOf, sectionRows } from './sections.ts';
-import { packs } from './templates.ts';
 import { DUE, isDate } from './values.ts';
 import { findTranscript } from './vault.ts';
 
@@ -39,9 +38,7 @@ const ANY = /\(source: \S.*\)$/;
 // The most characters of one string of the plan: a line, a note path or a file name.
 const LINE_MAX = 4000;
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
-
-// The keys of config.json the daily run reads.
-export type DailyConfig = HealthConfig;
+const REVIEW_KEYS = new Set(['worklog', 'commitments', 'people']);
 
 // The hash of a file's content with line endings, a BOM, trailing blanks and Unicode normalization evened out, so a
 // re-export or a copy saved on another system matches. Bytes that are not UTF-8, such as a .msg, hash as they are.
@@ -187,7 +184,7 @@ export type Plan = {
 // Checks the whole plan before anything is written, so a bad plan changes nothing. Each file entry becomes its note
 // writes: record lines as append writes, `Working with` lines as a view, meetings as meeting writes and fix notes as
 // create writes, each line ending with the entry's source.
-export function checkPlan(home: string, vault: string, plan: unknown, active: string[]): Plan {
+export function checkPlan(home: string, vault: string, plan: unknown): Plan {
   if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw new Error('the plan must be a JSON object');
   const given = plan as Record<string, unknown>;
   // The files the rules screen covers, so the daily run takes no file it passed over, such as a symlink or one in skipped/.
@@ -317,10 +314,10 @@ export function checkPlan(home: string, vault: string, plan: unknown, active: st
   }
   const review = given.review ?? {};
   if (typeof review !== 'object' || Array.isArray(review)) throw new Error('review must be an object');
-  const packLines: Record<string, string[]> = {};
+  const reviewLines: Record<string, string[]> = {};
   for (const [id, ls] of Object.entries(review)) {
-    if (id !== 'commitments' && id !== 'people' && !active.includes(id)) throw new Error(`review.${id} is not commitments, people or an active pack`);
-    packLines[id] = list(ls, `review.${id}`).map((l, k) => viewLine(l, `review.${id}[${k}]`));
+    if (!REVIEW_KEYS.has(id)) throw new Error(`review.${id} must be worklog, commitments or people`);
+    reviewLines[id] = list(ls, `review.${id}`).map((l, k) => viewLine(l, `review.${id}[${k}]`));
   }
   // A view line starts with its text, names a source and holds no Dataview field, in brackets or parentheses.
   const view = (key: string, source: RegExp) => list(given[key], key).map((l, k) => {
@@ -348,7 +345,7 @@ export function checkPlan(home: string, vault: string, plan: unknown, active: st
     }
     return [note, oneLine(c.rule, `conflicts[${k}].rule`)];
   });
-  return { files, review: packLines, weekly, visibility, conflicts };
+  return { files, review: reviewLines, weekly, visibility, conflicts };
 }
 
 const SKIP_OPEN = new Set(['ENOENT', 'EACCES', 'EPERM', 'EISDIR', 'ELOOP', 'ENXIO', 'EOPNOTSUPP', 'ENOTSUP', 'ENODEV', 'ENOTDIR']);
@@ -408,12 +405,12 @@ function dueTasks(vault: string, date: string) {
 const conflictLine = ([note, rule, secret]: string[]) =>
   `- [${note}](<../${note}>): ${secret ? `${rule} may hold a secret: ${secret} (source: sb rules audit)` : `${rule} (source: rules.md)`}`;
 
-// The review as the lines of a view write: open tasks due by the date, one block per active pack in the config's order,
-// the commitments and people blocks, the visibility chances, the possible rule conflicts that the audit finds or the plan names, the
+// The review as the lines of a view write: open tasks due by the date, worklog, commitments and people blocks,
+// the visibility chances, the possible rule conflicts that the audit finds or the plan names, the
 // likely secrets the audit finds, the duplicates archived unread, and the Health block. The screen reads the lines the
 // plan gave and the rule names that are not headings of rules.md; the due tasks, the audit's rows and the names of the
 // duplicates come from what the vault already holds.
-function review(home: string, vault: string, date: string, active: { id: string; title?: string }[], plan: Plan, healthLines: string[], tasks: string[]) {
+function review(home: string, vault: string, date: string, plan: Plan, healthLines: string[], tasks: string[]) {
   // A parenthesis in a name could pose as a (source: ...) that the Health step takes for a filed file, a bracket or
   // angle bracket as a link or a comment, and a control character would split the line.
   const known = filedHashes(home, vault);
@@ -424,8 +421,7 @@ function review(home: string, vault: string, date: string, active: { id: string;
   const headings = new Set(readRules(vault).map((r) => r.heading));
   const conflicts = [...new Map([...audited, ...plan.conflicts].map((row) => [row.join('\t'), conflictLine(row)])).values()];
   const blocks: [string, string[]][] = [
-    // A pack with the id commitments or people gives its lines to the core block, so they show once.
-    ['Tasks', tasks], ...active.filter((p) => p.id !== 'commitments' && p.id !== 'people').map((p): [string, string[]] => [p.title ?? p.id, plan.review[p.id] ?? []]),
+    ['Tasks', tasks], ['Work log and wins', plan.review.worklog ?? []],
     ['Commitments', plan.review.commitments ?? []], ['People', plan.review.people ?? []], ['Visibility chances', plan.visibility], ['Possible rule conflicts', conflicts], ['Duplicates', duplicateLines], ['Health', healthLines],
   ];
   const out = blocks.flatMap(([title, ls]) => [`### ${title}`, '', ...(ls.length ? ls : ['- None']), '']);
@@ -444,11 +440,9 @@ function review(home: string, vault: string, date: string, active: { id: string;
 // line to print as its step is done, and the Error of a part left out, such as a Home.md entry, while the run goes on.
 // A run that stops after the batch leaves the files it did not move in inbox/, each with its hash stored, so a rerun
 // refuses to file one again and takes it only as a duplicate.
-export async function* applyPlan(home: string, vault: string, config: DailyConfig, templates: string, raw: unknown, date: string, options: Options) {
+export async function* applyPlan(home: string, vault: string, templates: string, raw: unknown, date: string, options: Options) {
   outsideVault(home, vault);
-  const all = packs(templates);
-  const active = (config.templates ?? []).flatMap((id) => all.filter((p) => p.id === id));
-  const checked = checkPlan(home, vault, raw, active.map((p) => p.id));
+  const checked = checkPlan(home, vault, raw);
   const name = `daily/${date}.md`;
   // The review is appended at the end, where a code fence that never closes would hide its Health block from later runs.
   let day = '';
@@ -560,12 +554,12 @@ export async function* applyPlan(home: string, vault: string, config: DailyConfi
     yield error as Error;
   }
   if (stopped) throw stopped.error;
-  const health = await healthStep(home, vault, config, templates, date, archived, options);
+  const health = await healthStep(home, vault, templates, date, archived, options);
   for (const done of health.done) yield `health: ${done.slice(2)}`;
   if (health.uncommitted) yield health.uncommitted;
   const tasks = dueTasks(vault, date);
   for (const message of tasks.errors) yield new Error(message);
-  const body = review(home, vault, date, active, plan, health.lines, tasks.lines);
+  const body = review(home, vault, date, plan, health.lines, tasks.lines);
   const written = await writeNotes(home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Review', lines: body.lines, screen: body.screen }], { ...options, drop: true });
   for (const message of written.skipped) yield new Error(message);
   yield `review in ${name}`;
@@ -578,7 +572,7 @@ export async function applyWeekly(home: string, vault: string, raw: unknown, dat
   if (!raw || typeof raw !== 'object' || Object.keys(raw).join() !== 'weekly' || !Array.isArray((raw as { weekly: unknown }).weekly)) {
     throw new Error('a weekly plan holds only the key "weekly", a list of lines');
   }
-  const plan = checkPlan(home, vault, raw, []);
+  const plan = checkPlan(home, vault, raw);
   const name = `daily/${date}.md`;
   const { changed, skipped } = await writeNotes(home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Weekly status', lines: plan.weekly ?? [] }], { ...options, drop: true });
   return [...(changed.length > 0 ? [`weekly status in ${name}`] : []), ...skipped.map((message) => new Error(message))];

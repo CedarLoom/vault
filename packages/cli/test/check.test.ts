@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,20 +35,15 @@ const files = (dir: string) => globSync('**/*', { cwd: dir }).filter((p) => stat
   .map((p) => [p, readFileSync(join(dir, p)).toString('base64'), statSync(join(dir, p)).mtimeMs]);
 
 // A HOME whose vault `sb init` made at ~/second-brain, with the config folder ~/.config/second-brain, and a plugin
-// folder with core.md and a tools.json of fake paths and commands: a bin folder is the whole PATH, so no real installer
-// or app is found.
+// folder with core.md.
 function initialized(config = '.config/second-brain') {
   const home = folder();
   const plugin = join(home, 'plugin');
   mkdirSync(join(plugin, 'templates'), { recursive: true });
   cpSync(join(repo, 'templates/core.md'), join(plugin, 'templates/core.md'));
-  const fake = { detect: { paths: ['~/Apps/Fake.app'], commands: ['fake-obsidian'] }, install: ['fake-installer', '--cask', 'fake'], verify: ['fake-verify'] };
-  writeFileSync(join(plugin, 'tools.json'), JSON.stringify({ obsidian: { name: 'Fake', purpose: 'A test tool', download: 'https://example.com/fake', darwin: fake, linux: fake } }));
-  const bin = join(home, 'bin');
-  mkdirSync(bin);
-  writeFileSync(join(bin, 'fake-installer'), '#!/bin/sh\nexit 0\n');
-  chmodSync(join(bin, 'fake-installer'), 0o755);
-  const env = { PATH: bin, HOME: home, SECOND_BRAIN_HOME: join(home, config), ...(process.env.TZ && { TZ: process.env.TZ }) };
+  // No git identity, so init starts no repository and uncommitted prints its not-checked line.
+  writeFileSync(join(home, '.gitconfig'), '[user]\n\tuseConfigOnly = true\n');
+  const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', SECOND_BRAIN_HOME: join(home, config), ...(process.env.TZ && { TZ: process.env.TZ }) };
   const run = (...args: string[]) => spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
   expect(run('init', '--vault', '~/second-brain').status).toBe(0);
   return { vault: join(home, 'second-brain'), plugin, run };
@@ -56,18 +51,17 @@ function initialized(config = '.config/second-brain') {
 
 test('sb check runs every check also after the day\'s run recorded its Health block', () => {
   const { vault, plugin, run } = initialized();
-  mkdirSync(join(vault, 'research'), { recursive: true });
-  writeFileSync(join(vault, 'research/lonely.md'), '# Lonely\n');
-  utimesSync(join(vault, 'research/lonely.md'), old, old);
+  writeFileSync(join(vault, 'projects/billing.md'), '---\nstatus: active\nproject: billing\ndate: 2020-01-01\npeople: []\nsource: chat\n---\n# Billing\n');
+  utimesSync(join(vault, 'projects/billing.md'), old, old);
   // Today's record makes the daily run's own cadence daily, which leaves out the weekly and monthly checks.
   writeFileSync(join(vault, `daily/${today()}.md`), `# ${today()}\n\n## Review\n\n### Health\n\n- Ok: 3 notes checked, inbox empty, nothing for you.\n<!-- health {"counts":{}} -->\n`);
   const r = run('check', '--dir', plugin);
   expect(r.status).toBe(1);
-  expect(r.stdout).toMatch(/^research\/lonely\.md orphan$/m);
+  expect(r.stdout).toMatch(/^projects\/billing\.md project-stale$/m);
   expect(r.stdout).not.toMatch(/^Not checked: weekly/m);
 });
 
-test('sb check prints a schema finding, a health finding and the tools without a Scheduler line, and exits 1', () => {
+test('sb check prints a schema finding, a health finding and uncommitted status, and exits 1', () => {
   const { vault, plugin, run } = initialized();
   writeFileSync(join(vault, 'daily/2026-12-01.md'), '# 2026-12-01\n\n## Tasks\n\n- [ ] Pay the bill [due:: 2099-02-30] (source: chat)\n');
   writeFileSync(join(vault, 'inbox/scan.pdf'), 'pdf');
@@ -78,19 +72,17 @@ test('sb check prints a schema finding, a health finding and the tools without a
     'daily/2026-12-01.md:5 schema task fields.due: Invalid ISO date',
     'inbox/scan.pdf inbox-old 2020-01-01',
     '3 notes checked (monthly), 1 findings.',
-    'Optional tool: Fake missing, install: fake-installer --cask fake',
     'Uncommitted: not checked: not a git repository',
     '',
   ].join('\n'), '', 1]);
   expect(files(vault)).toEqual(before);
 });
 
-test('sb check on a clean vault made by sb init exits 0 without a Scheduler line', () => {
+test('sb check on a clean vault made by sb init exits 0', () => {
   const { plugin, run } = initialized();
   const r = run('check', '--dir', plugin);
   expect([r.stdout, r.stderr, r.status]).toEqual([[
     '2 notes checked (monthly), 0 findings.',
-    'Optional tool: Fake missing, install: fake-installer --cask fake',
     'Uncommitted: not checked: not a git repository',
     '',
   ].join('\n'), '', 0]);
@@ -102,8 +94,6 @@ test('sb check reports uncommitted vault changes in text and JSON, omits the lin
   const plugin = join(home, 'plugin');
   mkdirSync(join(plugin, 'templates'), { recursive: true });
   cpSync(join(repo, 'templates/core.md'), join(plugin, 'templates/core.md'));
-  const fake = { detect: { paths: ['~/Apps/Fake.app'], commands: ['fake-obsidian'] }, install: ['fake-installer', '--cask', 'fake'], verify: ['fake-verify'] };
-  writeFileSync(join(plugin, 'tools.json'), JSON.stringify({ obsidian: { name: 'Fake', purpose: 'A test tool', download: 'https://example.com/fake', darwin: fake, linux: fake } }));
   const env = {
     PATH: process.env.PATH, HOME: home, SECOND_BRAIN_HOME: join(home, 'config'),
     GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com',
@@ -117,7 +107,6 @@ test('sb check reports uncommitted vault changes in text and JSON, omits the lin
   const cleanText = run('check', '--dir', plugin);
   expect([cleanText.stdout, cleanText.stderr, cleanText.status]).toEqual([[
     '2 notes checked (monthly), 0 findings.',
-    'Optional tool: Fake missing, install: https://example.com/fake',
     '',
   ].join('\n'), '', 0]);
   const cleanJson = run('check', '--dir', plugin, '--json');
@@ -129,7 +118,6 @@ test('sb check reports uncommitted vault changes in text and JSON, omits the lin
   const dirtyText = run('check', '--dir', plugin);
   expect([dirtyText.stdout, dirtyText.stderr, dirtyText.status]).toEqual([[
     '3 notes checked (monthly), 0 findings.',
-    'Optional tool: Fake missing, install: https://example.com/fake',
     'Uncommitted: 2 (daily/2026-12-16.md, goals.md)',
     '',
   ].join('\n'), '', 0]);
@@ -140,17 +128,17 @@ test('sb check reports uncommitted vault changes in text and JSON, omits the lin
   ]);
 });
 
-test('sb check --json on the golden health vault: the four keys, the health golden without questions, exit 1', () => {
+test('sb check --json on the golden health vault: the three keys, the health golden without questions, exit 1', () => {
   const home = folder();
   const vault = join(home, 'vault');
   cpSync(join(tests, 'golden/health'), vault, { recursive: true });
   writeFileSync(join(vault, 'inbox/.DS_Store'), 'x');
   for (const file of readdirSync(vault, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())) utimesSync(join(file.parentPath, file.name), old, old);
   writeFileSync(join(vault, 'inbox/fresh.txt'), 'new');
-  const r = check(vault, ['--dir', repo, '--json'], { thresholds: { noteLines: 20 } });
+  const r = check(vault, ['--dir', repo, '--json']);
   expect([r.stderr, r.status]).toEqual(['', 1]);
   const out = JSON.parse(r.stdout);
-  expect(Object.keys(out)).toEqual(['validate', 'health', 'tools', 'uncommitted']);
+  expect(Object.keys(out)).toEqual(['validate', 'health', 'uncommitted']);
   expect(out.uncommitted).toEqual({ ok: false, reason: 'not a git repository' });
   expect(out.health).toEqual({ ...JSON.parse(readFileSync(join(tests, 'golden/health.json'), 'utf8')), date: today() });
   expect(out.health.findings.filter((f: object) => 'ask' in f || 'change' in f)).toEqual([]);
@@ -158,7 +146,6 @@ test('sb check --json on the golden health vault: the four keys, the health gold
   expect(out.validate.map((f: { note: string; line: number; kind: string }) => `${f.note}:${f.line} ${f.kind}`)).toEqual([
     'people/Riya.md:4 schema', 'poc/list.md:1 parse', 'poc/rule.md:1 parse', 'projects/billing.md:2 schema', 'research/broken.md:1 parse',
   ]);
-  expect(out.tools.map((t: { id: string }) => t.id)).toEqual(['obsidian']);
 });
 
 test('validate golden: the validate findings of sb check on each golden vault and the fixture vault', () => {

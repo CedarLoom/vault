@@ -1,5 +1,5 @@
-// `sb mcp`: a stdio MCP server on the official TypeScript SDK. Its read tools mirror the sb commands get, search,
-// related, timeline, open and brief, take their options, and call the same functions of packages/index. Each tool but
+// `sb mcp`: a stdio MCP server on the official TypeScript SDK. Its read tools mirror the sb commands get, search
+// and open, take their options, and call the same functions of packages/index. Each tool but
 // get syncs the index in the config folder first, which writes only index.sqlite there and nothing to the vault. A tool
 // answers with the JSON its command prints with --json; a call the command refuses, or an error, is a tool error.
 // An option the command does not know is refused, as the command refuses it. The vault is read from the config at each
@@ -7,8 +7,7 @@
 // skipped, goes to stderr.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { localDate } from '@second-brain/core';
-import { brief, findIndexedItem, openItems, related, search, sync, timeline } from '@second-brain/index';
+import { findIndexedItem, openItems, search, sync } from '@second-brain/index';
 import { Claim, Decision, IsoDate, LineRecord, Task } from '@second-brain/schema';
 import { z } from 'zod';
 
@@ -57,25 +56,10 @@ export function server(home: string, vault: () => string, version: string) {
       since, until, limit: limit(20),
     }),
   }, ({ query, ...filters }) => synced(() => search(home, query, filters)));
-  mcp.registerTool('related', {
-    description: 'The notes, records and names within depth links of a note, by its path, name or alias, or of a record, by its id, nearest first, as sb related.',
-    inputSchema: z.strictObject({
-      start: z.string().min(1).describe('a note path, name or alias, or a record id'),
-      depth: z.number().int().min(1).max(9).default(1).describe('the most links away, from 1 to 9'),
-    }),
-  }, ({ start, depth }) => synced(() => related(home, start, depth)));
-  mcp.registerTool('timeline', {
-    description: 'The records with a date, oldest first: a leading date, else a due date, else a completion date, as sb timeline.',
-    inputSchema: z.strictObject({ person, kinds: z.array(z.enum(kinds)).optional().describe('keeps the records of these kinds'), since, until, limit: limit() }),
-  }, (selection) => synced(() => timeline(home, selection)));
   mcp.registerTool('open_items', {
     description: 'The open tasks and commitments, in progress included, by due date, those without one last, as sb open.',
     inputSchema: z.strictObject({ person, kinds: z.array(z.enum(['task', 'commitment'])).optional().describe('keeps tasks or commitments'), limit: limit() }),
   }, (selection) => synced(() => openItems(home, selection)));
-  mcp.registerTool('brief', {
-    description: 'The brief of a date, as sb brief: open tasks and commitments overdue, due on it and due in the 7 days after it, what was done and decided in the 7 days up to it, and the daily review.',
-    inputSchema: z.strictObject({ date: IsoDate.optional().describe('the date, YYYY-MM-DD; today by default') }),
-  }, ({ date }) => synced((root) => brief(home, root, date ?? localDate())));
   return mcp;
 }
 

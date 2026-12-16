@@ -1,4 +1,4 @@
-// The line records by data-model.md §2: the block id prefix of each and the level-2 heading its lines go under.
+// The line records by packages/schema and templates/core.md: the block id prefix of each and the level-2 heading its lines go under.
 export const kinds = {
   task: { prefix: 't', heading: 'Tasks' },
   commitment: { prefix: 'c', heading: 'Commitments' },

@@ -28,7 +28,7 @@ import { isDate } from './values.ts';
 export type Addition = { kind: Kind; text: string };
 // A line as written: its block id without the caret, its 1-based line number in the note and its text with the id.
 export type Added = { id: string; line: number; text: string };
-// The events of data-model.md §9: one for each line a batch adds, emitted after the batch's commit, or one for a batch
+// Vault write events: one for each line a batch adds, emitted after the batch's commit, or one for a batch
 // the screen refuses.
 export type VaultEvent =
   | { type: 'item.added'; id: string; kind: Kind; note: string; client: string; at: string }
