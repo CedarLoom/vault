@@ -286,33 +286,47 @@ export function gitStatus(folder: string, nested: boolean): { ok: true } | { ok:
   return { ok: true };
 }
 
-// The vault paths with uncommitted changes (staged, modified, deleted or untracked, excluding .gitignore matches), in
-// NFC, without touching the repository, its index or HEAD. Returns `{ ok: false, reason }` when the vault has no git
-// repository of its own or git cannot run.
-export function uncommitted(vault: string, timeout = GIT_TIMEOUT_MS): Uncommitted {
+// The vault's real path when it has a git repository of its own that git can read, else why not.
+function repository(vault: string): { root: string } | { reason: string } {
   let root: string;
   try {
     root = realpathSync(vault);
   } catch (error) {
-    return { ok: false, reason: (error as Error).message };
+    return { reason: (error as Error).message };
   }
-  if (!existsSync(join(root, '.git'))) return { ok: false, reason: 'not a git repository' };
+  if (!existsSync(join(root, '.git'))) return { reason: 'not a git repository' };
   if (process.platform === 'darwin') {
     const options: SpawnSyncOptionsWithStringEncoding = { env: scrubbed(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
     const path = spawnSync('/bin/sh', ['-c', 'command -v git'], options).stdout.trim();
     if (path === '/usr/bin/git' && spawnSync('/usr/bin/xcode-select', ['-p'], options).status !== 0) {
-      return { ok: false, reason: 'git not installed, run xcode-select --install' };
+      return { reason: 'git not installed, run xcode-select --install' };
     }
   }
+  return { root };
+}
+
+// Runs a git listing in the vault's repository, without touching it, its index or HEAD: its output, or why it failed.
+function listing(vault: string, args: string[], timeout: number): { ok: true; out: string } | { ok: false; reason: string } {
+  const repo = repository(vault);
+  if ('reason' in repo) return { ok: false, reason: repo.reason };
   let result;
   try {
-    result = run(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { timeout });
+    result = run(repo.root, args, { timeout });
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     return { ok: false, reason: err.code === 'ENOENT' ? 'git not installed' : err.message };
   }
-  if (result.status !== 0) return { ok: false, reason: result.stderr.trim() || `git status exited ${result.status}` };
-  const fields = result.stdout.split('\0');
+  if (result.status !== 0) return { ok: false, reason: result.stderr.trim() || `git ${command(args)} exited ${result.status}` };
+  return { ok: true, out: result.stdout };
+}
+
+// The vault paths with uncommitted changes (staged, modified, deleted or untracked, excluding .gitignore matches), in
+// NFC, without touching the repository, its index or HEAD. Returns `{ ok: false, reason }` when the vault has no git
+// repository of its own or git cannot run.
+export function uncommitted(vault: string, timeout = GIT_TIMEOUT_MS): Uncommitted {
+  const result = listing(vault, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], timeout);
+  if (!result.ok) return result;
+  const fields = result.out.split('\0');
   const paths: string[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < fields.length; i++) {
@@ -329,4 +343,19 @@ export function uncommitted(vault: string, timeout = GIT_TIMEOUT_MS): Uncommitte
   }
   paths.sort();
   return { ok: true, paths };
+}
+
+// The date, YYYY-MM-DD, of the last commit of HEAD's history that changed each path, in NFC, from one git log, as
+// uncommitted reads the repository. A merge commit names no path: a path merged in keeps the date of its own commit.
+export function lastCommitted(vault: string, timeout = GIT_TIMEOUT_MS): { ok: true; dates: Map<string, string> } | { ok: false; reason: string } {
+  const result = listing(vault, ['log', '--format=%x01%cs', '-z', '--name-only', '--no-renames', 'HEAD'], timeout);
+  if (!result.ok) return result;
+  const dates = new Map<string, string>();
+  let date = '';
+  for (const field of result.out.split('\0')) {
+    const entry = field.replace(/^\n/, '');
+    if (entry.startsWith('\x01')) date = entry.slice(1);
+    else if (entry !== '' && !dates.has(nfc(entry))) dates.set(nfc(entry), date);
+  }
+  return { ok: true, dates };
 }

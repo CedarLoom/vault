@@ -202,3 +202,19 @@ test('cvault check people health in a team vault whose schema keeps no personal 
   expect(lines('team')).toEqual(['people/Riya.md person-note', 'people/Riya.md contact-detail phone number on line 3']);
   expect(lines('personal')).toEqual([]);
 });
+
+test('cvault check stale report in a team vault: a project note committed 90 days ago or more is printed with its date', () => {
+  const home = folder();
+  const vault = join(home, 'vault');
+  mkdirSync(join(vault, 'projects'), { recursive: true });
+  withSchema(vault);
+  writeFileSync(join(vault, 'projects/old.md'), '# Old\n');
+  const env = {
+    PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com',
+    GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com', GIT_AUTHOR_DATE: '2020-01-01T12:00:00', GIT_COMMITTER_DATE: '2020-01-01T12:00:00',
+  };
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'start']]) spawnSync('git', args, { cwd: vault, env });
+  const stale = (profile: string) => check(vault, ['--dir', product], { profile }).stdout.split('\n').filter((line) => line.includes('note-stale'));
+  expect(stale('team')).toEqual(['projects/old.md note-stale 2020-01-01']);
+  expect(stale('personal')).toEqual([]);
+});
