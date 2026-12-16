@@ -136,7 +136,7 @@ test('people writes: the person folder is found in any case, and a schema withou
   mkdirSync(join(vault, 'People'));
   writeFileSync(join(vault, 'People/Sam Lee.md'), '# Sam Lee\n');
   await expect(add('People/Sam Lee.md', 'Met Sam')).rejects.toThrow('People/Sam Lee.md is a person note in People/, and the team profile');
-  expect(check(vault, templates, { date: '2026-12-16', all: true, noPersonal: keepsNoPersonalData(schema, 'team') }).findings
+  expect(check(vault, templates, { date: '2026-12-16', noPersonal: keepsNoPersonalData(schema, 'team') }).findings
     .filter((f) => f.check === 'person-note').map((f) => f.path)).toEqual(['People/Sam Lee.md']);
 
   const open = parseSchema(readFileSync(schemaFile, 'utf8'), 'schema.json');
@@ -161,7 +161,7 @@ test('people writes: a view line the core built gets its contact details masked 
 test('people health: a team vault reports each person note and contact detail by kind and line, never the text', () => {
   writeFileSync(join(vault, 'projects/shop.md'), '# Shop\n\n## Commitments\n\n- [ ] Send it [owe:: Sam Lee] (source: chat)\n- Mail sam@acme.example, call +49 30 1234 5678\n');
   const found = (noPersonal: ReturnType<typeof keepsNoPersonalData>) =>
-    check(vault, templates, { date: '2026-12-16', all: true, noPersonal }).findings
+    check(vault, templates, { date: '2026-12-16', noPersonal }).findings
       .filter((f) => ['person-note', 'contact-detail', 'person-unknown'].includes(f.check)).map((f) => `${f.path} ${f.check} ${f.detail}`);
   expect(found(keepsNoPersonalData(schema, 'team'))).toEqual([
     'people/Riya Patel.md person-note ',
@@ -181,6 +181,6 @@ test('people health: the daily run Health step of a team vault finds the person 
 
 test('people health: a team vault reports no quiet person, which a personal vault does', () => {
   const quiet = (noPersonal: ReturnType<typeof keepsNoPersonalData>) =>
-    check(vault, templates, { date: '2030-12-16', all: true, noPersonal }).findings.filter((f) => f.check === 'person-quiet').map((f) => f.path);
+    check(vault, templates, { date: '2030-12-16', noPersonal }).findings.filter((f) => f.check === 'person-quiet').map((f) => f.path);
   expect([quiet(keepsNoPersonalData(schema, 'team')), quiet(keepsNoPersonalData(schema, 'personal'))]).toEqual([[], ['people/Riya Patel.md']]);
 });

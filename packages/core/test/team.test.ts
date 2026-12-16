@@ -179,7 +179,7 @@ test('team decision owner: a decision line takes an owner, and cvault check repo
   const templates = join(dir, 'templates');
   mkdirSync(templates);
   cpSync(join(repo, 'test/fixtures/product/templates/core.md'), join(templates, 'core.md'));
-  const report = (name: 'personal' | 'team') => check(vault, templates, { date: '2026-12-16', all: true, profile: name });
+  const report = (name: 'personal' | 'team') => check(vault, templates, { date: '2026-12-16', profile: name });
   expect([report('team').counts['decision-owner'], report('personal').counts['decision-owner']]).toEqual([0, undefined]);
   writeFileSync(join(vault, 'projects/shop.md'), [
     '# Shop', '', '## Decisions ##', '', '- Ship in March [status:: accepted] (source: chat)', '- Use one region [status:: superseded] (source: chat)',
