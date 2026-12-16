@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -83,7 +83,7 @@ test('schema.json refused folder: a note in it, also through a link or in anothe
     await expect(append(schema, home, read(vault, path), [line], options)).rejects.toThrow(refused(path, 'Private'));
   }
   await expect(writeNotes(schema, home, vault, 'plan', [{ note: 'private/new.md', kind: 'create', text: '# New\n' }], options))
-    .rejects.toThrow(refused('private/new.md', 'Private'));
+    .rejects.toThrow(refused('private/new.md', existsSync(join(vault, 'private')) ? 'Private' : 'private'));
   expect(note('Private/p.md')).toBe('# P\n');
   expect(head()).toBe(before);
   // A note outside it takes the write.

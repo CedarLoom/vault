@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,7 +61,7 @@ test('roles notice once: people "roles" prints one notice and drops the key; oth
 test('schema.json session start: a session start writes a missing schema.json, keeps one that is there and names an invalid one', () => {
   const { start, vault } = setup({});
   const schema = join(vault, 'schema.json');
-  expect(existsSync(schema)).toBe(false);
+  expect(readdirSync(vault)).not.toContain('schema.json');
   const first = start();
   expect([first.stderr, first.status]).toEqual(['', 0]);
   expect(first.stdout).toMatch(/^second-brain vault: /);
