@@ -438,9 +438,12 @@ export function check(
   if (profile === 'team') {
     const last = lastCommitted(vault);
     const dirty = uncommitted(vault);
-    if (!last.ok) notChecked.push(`note-stale (${last.reason})`);
-    else if (!dirty.ok) notChecked.push(`note-stale (${dirty.reason})`);
-    else {
+    const failed = !last.ok ? last.reason : !dirty.ok ? dirty.reason : undefined;
+    if (failed !== undefined) {
+      // A check that did not run has no count, as the checks of another cadence.
+      notChecked.push(`note-stale (${failed})`);
+      delete counts['note-stale'];
+    } else if (last.ok && dirty.ok) {
       const open = new Set(dirty.paths);
       for (const n of notes.filter((x) => KNOWLEDGE.has(x.folder))) {
         const path = n.path.normalize('NFC');
@@ -466,7 +469,8 @@ export function check(
     .filter((s) => s.headings.length);
 
   return {
-    date, cadence, notes: notes.length, inbox: inbox.size, counts, unreadable: unreadable.map((s) => s.replace(/[\0-\x1f\x7f]/g, '?')), notChecked,
+    date, cadence, notes: notes.length, inbox: inbox.size, counts, unreadable: unreadable.map((s) => s.replace(/[\0-\x1f\x7f]/g, '?')),
+    notChecked: notChecked.map((s) => s.replace(/[\0-\x1f\x7f]/g, '?')),
     previous: Object.assign({}, ...records.map((r) => r.counts)), streaks, findings,
   };
 }

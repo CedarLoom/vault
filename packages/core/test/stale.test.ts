@@ -84,4 +84,17 @@ test('stale report: a team vault without a repository says the check did not run
   const report = check(vault, templates, { date: '2026-12-16', all: true, profile: 'team' });
   expect(report.findings.filter((f) => f.check === 'note-stale')).toEqual([]);
   expect(report.notChecked).toContain('note-stale (not a git repository)');
+  expect(report.counts['note-stale']).toBeUndefined();
+});
+
+test('stale report: a note taken out of git and ignored, and a branch without a commit, give no stale finding', () => {
+  const team = () => check(vault, templates, { date: '2026-12-16', all: true, profile: 'team' });
+  writeFileSync(join(vault, 'projects/kept.md'), '# kept\n');
+  expect([team().findings.filter((f) => f.check === 'note-stale'), team().counts['note-stale'], team().notChecked]).toEqual([[], 0, []]);
+  commitAt('2026-08-01', 'projects/gone.md');
+  git('rm', '-q', '--cached', 'projects/gone.md');
+  writeFileSync(join(vault, '.gitignore'), 'projects/gone.md\n');
+  git('add', '.gitignore');
+  git('commit', '-q', '-m', 'forget gone');
+  expect(team().findings.filter((f) => f.check === 'note-stale')).toEqual([]);
 });

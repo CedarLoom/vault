@@ -345,17 +345,24 @@ export function uncommitted(vault: string, timeout = GIT_TIMEOUT_MS): Uncommitte
   return { ok: true, paths };
 }
 
-// The date, YYYY-MM-DD, of the last commit of HEAD's history that changed each path, in NFC, from one git log, as
-// uncommitted reads the repository. A merge commit names no path: a path merged in keeps the date of its own commit.
+// The date, YYYY-MM-DD, of the last commit of HEAD's history that changed each path HEAD holds, in NFC, from one git
+// log, as uncommitted reads the repository; none on a branch without a commit. A merge commit names no path: a path
+// merged in keeps the date of its own commit. A path HEAD no longer holds, such as a note removed from git and then
+// ignored, has no date.
 export function lastCommitted(vault: string, timeout = GIT_TIMEOUT_MS): { ok: true; dates: Map<string, string> } | { ok: false; reason: string } {
+  const dates = new Map<string, string>();
+  const born = listing(vault, ['rev-parse', '--verify', '-q', 'HEAD'], timeout);
+  if (!born.ok) return born.reason === `git rev-parse exited 1` ? { ok: true, dates } : born;
+  const held = listing(vault, ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], timeout);
+  if (!held.ok) return held;
+  const tracked = new Set(entries(held.out).map(nfc));
   const result = listing(vault, ['log', '--format=%x01%cs', '-z', '--name-only', '--no-renames', 'HEAD'], timeout);
   if (!result.ok) return result;
-  const dates = new Map<string, string>();
   let date = '';
   for (const field of result.out.split('\0')) {
     const entry = field.replace(/^\n/, '');
     if (entry.startsWith('\x01')) date = entry.slice(1);
-    else if (entry !== '' && !dates.has(nfc(entry))) dates.set(nfc(entry), date);
+    else if (tracked.has(nfc(entry)) && !dates.has(nfc(entry))) dates.set(nfc(entry), date);
   }
   return { ok: true, dates };
 }
