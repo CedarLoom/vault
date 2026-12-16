@@ -186,6 +186,7 @@ test('shared batch reports a git error without the credential of a remote URL, o
     .toBe('https://example.com/v.git and https://host/v');
   expect(redact('remote: \x1b[2Jdenied\r\nremote: \x07again')).toBe('remote: ?[2Jdenied remote: ?again');
   expect(redact('x'.repeat(2000))).toHaveLength(1000);
+  expect(redact(`${'a'.repeat(300_000)}${' '.repeat(300_000)}`)).toHaveLength(1000);
 });
 
 test('shared batch refuses a line the merged rules.md refuses, and writes nothing', async () => {

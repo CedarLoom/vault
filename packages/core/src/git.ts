@@ -176,9 +176,9 @@ function upstream(root: string, timeout: number) {
 
 // A git error as a report names it, on one line of at most 1,000 characters: a credential in a remote URL, as in
 // https://user:token@host, up to the URL's last @, left out, and each control character, such as a terminal escape a
-// remote sends, as `?`.
+// remote sends, as `?`. Each pattern runs in linear time: a scheme starts a word and has at most 32 characters.
 export const redact = (text: string) =>
-  text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/'"<>]+@/gi, '$1').replace(/\s*\n\s*/g, ' ').replace(/[\0-\x1f\x7f]/g, '?').slice(0, 1000);
+  text.replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/'"<>]+@/gi, '$1').replace(/\s+/g, ' ').replace(/[\0-\x1f\x7f]/g, '?').slice(0, 1000);
 const noUpstream = 'the branch has no upstream: set one with git push -u <remote> <branch>';
 
 // Why a call of git over the network failed, or undefined when it ran: its exit or its timeout.
