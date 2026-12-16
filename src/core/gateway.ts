@@ -998,7 +998,8 @@ export async function writeNotes(
       }
       if (text === now?.text) continue;
       changed.push(note);
-      const rows = rowsOf(text);
+      // Without a CR, so a note with CRLF line endings finds its lines too.
+      const rows = rowsOf(text).map((row) => row.replace(/\r$/, ''));
       const added = ids.map((id): Added => {
         const at = rows.findIndex((row) => row.endsWith(` ^${id}`));
         return { id, line: at + 1, text: rows[at] ?? '' };

@@ -62,6 +62,10 @@ test('cvault note add writes the note as given in one commit, from a file or std
   expect(id).toMatch(/^d[0-9a-z]{6}$/);
   expect(readFileSync(join(dir, 'vault', 'research', 'marked.md'), 'utf8')).toBe(marked.replace('(source: chat)\n', `(source: chat) ^${id}\n`));
   expect(git(dir, ['log', '-1', '--format=%s'])).toBe(`cvault: note ${id} in research/marked.md\n`);
+  // With CRLF line endings, the id lands before the CR.
+  const crlf = '---\r\nsource: chat\r\n---\r\n## Decisions\r\n\r\n- 2026-12-16 Use Y [status:: accepted] (source: chat)\r\n';
+  const windows = JSON.parse(run(dir, ['note', 'add', 'research/crlf.md', '--from', '-', '--json'], crlf).stdout).ids[0];
+  expect(readFileSync(join(dir, 'vault', 'research', 'crlf.md'), 'utf8')).toBe(crlf.replace('(source: chat)\r\n', `(source: chat) ^${windows}\r\n`));
   // A meeting heading gets its block id; its outcome lines, with their source, get none.
   const day = '---\nsource: chat\n---\n# 2026-12-16\n\n## Meetings\n\n### 09:30 Sync\n\n- Ship it (source: chat)\n';
   const met = run(dir, ['note', 'add', 'daily/2026-12-16.md', '--from', '-', '--json'], day);
@@ -99,6 +103,7 @@ test('cvault note add refuses: an existing note, a link, a path outside, a refus
   refuse('research/x.md', `${text}\n## Decisions\n\n- 2026-12-16 Use X [status:: accepted] (source: chat) ^d1a2b3c\n`, 1, /line 11 of the note breaks its kind decision: it holds a block id/);
   refuse('research/x.md', `${text}\n## Decisions\n\n- 2026-12-16 Use X [status:: accepted]\n`, 1, /line 11 of the note breaks its kind decision: it holds no \(source: \.\.\.\)\n$/);
   refuse('daily/2026-12-16.md', '---\nsource: chat\n---\n# 2026-12-16\n\n## Meetings\n\n### 09:30 Sync\n\n- Ship it\n', 1, /line 10 of the note, an outcome of a meeting, needs its \(source: \.\.\.\) and no block id\n$/);
+  refuse('daily/2026-12-16.md', '---\nsource: chat\n---\n# 2026-12-16\n\n## Meetings\n\n### 09:30 Sync\n\n```\n# x\n```\n- Ship it\n', 1, /line 13 of the note, an outcome of a meeting/);
   const bad = run(dir, ['note', 'add', 'research/x.md', '--from', '-'], Buffer.from([0x2d, 0x2d, 0x2d, 0xff, 0x0a]));
   expect([bad.stderr, bad.status]).toEqual(['cvault note add: stdin is not valid UTF-8\n', 2]);
   expect(run(dir, ['note', 'add', 'research/x.md']).status).toBe(2);

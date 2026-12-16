@@ -11,7 +11,7 @@ import { emptyValue, frontMatterIssues } from './health.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
-import { article, type Item, normalized, recordIssues, records } from './records.ts';
+import { article, type Item, normalized, recordIssues, records, unfenced } from './records.ts';
 import { keepsNoPersonalData, loadSchema, noteKindOf, type Schema } from './schema.ts';
 import { rules, screen } from './screen.ts';
 
@@ -180,7 +180,8 @@ export async function addNote(home: string, vault: string, path: string, text: s
     throw new ShapeError(`the front matter of ${article(kind.name)} note breaks its kind: ${issues.map(({ check, detail }) =>
       `${check === 'front-matter-missing' ? 'missing' : 'wrong value'} ${detail}`).join('; ')}`);
   }
-  const rows = text.split(/\r?\n/);
+  // A heading or list line inside a code fence is an example: unfenced leaves it out.
+  const rows = unfenced(text.split(/\r?\n/));
   for (const item of records(schema, note, path)) {
     const why = item.error !== undefined ? [item.error] : recordIssues(schema, item);
     if (item.record.id !== undefined) why.push('it holds a block id, which the core gives a record it writes');
