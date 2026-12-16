@@ -403,8 +403,7 @@ export function check(
     for (const n of notes) {
       if (noPersonal.folder !== undefined && fold(n.folder) === fold(noPersonal.folder)) find('person-note', n.path, '');
       n.rows.forEach((row, i) => {
-        const contact = contacts.find(([, pattern]) => pattern.test(row));
-        if (contact) find('contact-detail', n.path, `${contact[0]} on line ${i + 1}`);
+        for (const [kind, pattern] of contacts) if (pattern.test(row)) find('contact-detail', n.path, `${kind} on line ${i + 1}`);
       });
     }
   }
