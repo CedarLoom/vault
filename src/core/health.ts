@@ -4,21 +4,21 @@
 // kinds it checks come from the vault's schema.
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, posix } from 'node:path';
 import { commitMoves, moveFile, type Options } from './gateway.ts';
 import { lastCommitted, uncommitted } from './git.ts';
 import { keepsNoPersonalData, noteKindOf, type Schema } from './schema.ts';
 import { contacts } from './screen.ts';
 import { inboxFiles, localDate } from './inbox.ts';
 import { type FrontMatter, parse } from './note.ts';
-import { recordIssues, records } from './records.ts';
+import { recordIssues, records, unfenced } from './records.ts';
 import { bare, levels } from './sections.ts';
 import { DUE, isDate } from './values.ts';
 
 const THRESHOLDS = { inboxDays: 7, undatedTaskDays: 90, overdueTaskDays: 30, noteLines: 1000 };
 const CHECKS = [
   'inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'record',
-  'duplicate', 'alias-twice', 'task-undated', 'task-overdue', 'task-twice', 'note-long',
+  'duplicate', 'alias-twice', 'task-undated', 'task-overdue', 'task-twice', 'note-long', 'link-broken', 'note-orphan',
 ];
 // The checks of a vault that keeps no personal data, in place of person-unknown.
 const PERSONAL = ['person-note', 'contact-detail'];
@@ -65,6 +65,21 @@ function fits(type: string, v: unknown) {
   if (type === 'checkbox') return typeof v === 'boolean';
   if (type === 'date') return isDate(v);
   return typeof v === 'string' && isDate(DATETIME.exec(v)?.[1]);
+}
+
+// The link targets of a note's rows outside fenced and inline code, as Obsidian reads `[[target]]`, `[[target|shown]]`,
+// `[[target#heading]]`, `[[target#^block]]` and `![[file]]` (https://obsidian.md/help/links): each without its heading,
+// block or display part. A link to a heading of the same note, `[[#heading]]`, has none. Front matter counts, as a
+// property such as `project: "[[shop]]"` links too.
+function linkTargets(rows: string[]) {
+  const targets = new Set<string>();
+  for (const row of unfenced(rows)) {
+    for (const m of (row ?? '').replace(/`[^`]*`/g, '').matchAll(/!?\[\[([^\]|#]*)[^\]]*\]\]/g)) {
+      const target = (m[1] ?? '').trim();
+      if (target !== '') targets.add(target);
+    }
+  }
+  return [...targets];
 }
 
 // Every file in the vault as a path relative to it, and its notes: .md files outside inbox/ and archive/. Dot entries
@@ -316,6 +331,36 @@ export function check(vault: string, schema: Schema, { date = localDate(), filed
   }
 
   for (const n of notes.filter((x) => x.rows.length > t.noteLines)) find('note-long', n.path, '');
+
+  // Links: a target is a file of the vault by its path from the vault's top or from the note's folder, else by its name
+  // or the end of its path, the shortest such path first, as Obsidian's default shortest-path links resolve; `.md` is
+  // implied, and case is ignored. Each target no file has is link-broken once per note. A note of a kind whose schema
+  // sets `linked` and that no other note links to is note-orphan; a merged note's links do not count.
+  // shortcut: a link to a symbolic link or a dot file counts as broken, as walk() lists neither; list them when a user
+  // links to one.
+  const byName = new Map<string, string[]>();
+  for (const path of files) byName.set(fold(basename(path)), [...(byName.get(fold(basename(path))) ?? []), path]);
+  const known = new Map(files.map((path) => [fold(path), path]));
+  const resolve = (from: string, target: string) => {
+    for (const each of [target, `${target}.md`].map((x) => posix.normalize(x))) {
+      const relative = posix.join(posix.dirname(from), each);
+      for (const path of [each, relative]) if (known.has(fold(path))) return known.get(fold(path));
+      const ends = (byName.get(fold(posix.basename(each))) ?? []).filter((path) => fold(`/${path}`).endsWith(fold(`/${each}`)));
+      if (ends.length > 0) return ends.sort((a, b) => a.length - b.length || (a < b ? -1 : 1))[0];
+    }
+    return undefined;
+  };
+  const inbound = new Set<string>();
+  for (const n of notes) {
+    for (const target of linkTargets(n.rows)) {
+      const found = resolve(n.path, target);
+      if (found === undefined) find('link-broken', n.path, target);
+      else if (found !== n.path && !merged(n)) inbound.add(found);
+    }
+  }
+  for (const n of notes) {
+    if (kindOf.get(n)?.linked && !merged(n) && !inbound.has(n.path)) find('note-orphan', n.path, '');
+  }
 
   // In a vault that keeps no personal data, each note of its person folder, and each line with a likely contact detail,
   // named by its kind and line number, never its text.

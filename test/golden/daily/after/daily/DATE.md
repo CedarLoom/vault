@@ -13,4 +13,4 @@
 
 ### Health
 
-- Ok: 9 notes checked, inbox 2 files, 9 findings (cvault check lists them).
+- Ok: 9 notes checked, inbox 2 files, 10 findings (cvault check lists them).

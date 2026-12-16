@@ -95,7 +95,11 @@ test('the check finds each kind of decay, changes nothing and prints JSON and a 
     ['front-matter-value', 'people/Riya.md', 'relation: Peer'],
     ['front-matter-value', 'projects/billing.md', 'status: Active'],
     ['inbox-old', 'inbox/scan.pdf', '2020-01-01'],
+    ['link-broken', 'daily/2020-01-05.md', 'Sam'],
     ['note-long', 'research/long.md', ''],
+    ['note-orphan', 'research/broken.md', ''],
+    ['note-orphan', 'research/flow.md', ''],
+    ['note-orphan', 'research/long.md', ''],
     ['person-unknown', 'people/Sam Lee.md', 'Sam'],
     ['task-overdue', 'projects/billing.md', 'Send the draft'],
     ['task-twice', 'projects/billing.md', 'Call Sam projects/web-shop.md'],
@@ -104,7 +108,7 @@ test('the check finds each kind of decay, changes nothing and prints JSON and a 
   ]);
   const by = (check, path) => r.findings.find((f) => f.check === check && f.path === path);
   assert.equal(by('inbox-old', 'inbox/scan.pdf').id, 'H-bf621042');
-  assert.equal(r.summary, '13 notes checked, 14 findings.');
+  assert.equal(r.summary, '13 notes checked, 18 findings.');
   assert.equal(health().findings.map((f) => f.id).join(), r.findings.map((f) => f.id).join());
 });
 
@@ -178,7 +182,8 @@ test('an unquoted [[link]] in front matter is a finding, link text inside a stri
     { id: 'H-fd842830', check: 'person-unknown', path: 'daily/2020-01-06.md', detail: 'Riya' },
   ]);
   assert.deepEqual(strip(r).filter(([c]) => c === 'front-matter-broken'), [['front-matter-broken', 'projects/pair.md', '']]);
-  assert.deepEqual(strip(r).filter(([, p]) => p === 'projects/key.md'), []);
+  // Only its links, which name no note, are findings.
+  assert.deepEqual(strip(r).filter(([, p]) => p === 'projects/key.md'), [['link-broken', 'projects/key.md', 'k'], ['link-broken', 'projects/key.md', 'x']]);
 });
 
 test('each sync conflict copy is named with its note on every run, gets no fix, and nothing changes', () => {
@@ -234,7 +239,7 @@ test('every check runs on each run, also after a run today, with fixed defaults;
   assert.deepEqual(strip(r), [['task-overdue', 'projects/billing.md', 'Send the draft']]);
   assert.equal(existsSync(quiet.at('poc')), false);
   assert.deepEqual(Object.keys(r.counts), ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'record',
-    'duplicate', 'alias-twice', 'task-undated', 'task-overdue', 'task-twice', 'note-long', 'person-unknown']);
+    'duplicate', 'alias-twice', 'task-undated', 'task-overdue', 'task-twice', 'note-long', 'link-broken', 'note-orphan', 'person-unknown']);
   assert.deepEqual(r.notChecked, []);
   const config = quiet.at('../config');
   mkdirSync(config);
@@ -288,3 +293,40 @@ test('duplicate notes of one kind across folders are reported', () => {
   ]);
 });
 
+
+test('link-broken: a wikilink or embed that no file of the vault resolves, by path, from the note, or by name; none in code', () => {
+  const { write, health, at } = scratch();
+  write('research/present.md', '# present\n\n## Heading\n');
+  mkdirSync(at('research/sub'));
+  write('research/sub/deep.md', '# deep\n');
+  write('research/image.png', 'png');
+  write('projects/a.md', [
+    '---', 'related: "[[present]]"', '---', '# a', '',
+    '[[present]], [[present#Heading|shown]], [[PRESENT]], [[research/present.md]], [[#Heading]] and ![[image.png]]',
+    '[[sub/deep]], [[deep#^b1c2d3]] and `[[inline]]`', '',
+    '```', '[[fenced]]', '```', '',
+    '[[missing]], ![[gone.png]], [[missing|again]] and [[research/nope]]', '',
+  ].join('\n'));
+  assert.deepEqual(strip(health()).filter(([c]) => c === 'link-broken'), [
+    ['link-broken', 'projects/a.md', 'gone.png'],
+    ['link-broken', 'projects/a.md', 'missing'],
+    ['link-broken', 'projects/a.md', 'research/nope'],
+  ]);
+});
+
+test('note-orphan: a note of a linked kind that no other note links to, a merged note\'s links not counted; other kinds never', () => {
+  const { write, health } = scratch();
+  write('research/linked.md', '# linked\n\nSee [[self]].\n');
+  write('research/self.md', '# self\n\n[[self]]\n');
+  write('research/kept.md', '# kept\n');
+  write('research/folded.md', '---\nmerged_into: "[[kept]]"\n---\n# folded\n\n[[only]] and [[kept]]\n');
+  write('research/only.md', '# only\n\n[[linked]]\n');
+  write('research/alone.md', '# alone\n\n[[alone]]\n');
+  write('projects/lonely.md', '# lonely\n');
+  // folded is merged away, so it is not reported; its links to kept and only do not count, and alone links only itself.
+  assert.deepEqual(strip(health()).filter(([c]) => c === 'note-orphan'), [
+    ['note-orphan', 'research/alone.md', ''],
+    ['note-orphan', 'research/kept.md', ''],
+    ['note-orphan', 'research/only.md', ''],
+  ]);
+});

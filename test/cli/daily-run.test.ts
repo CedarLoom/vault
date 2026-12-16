@@ -129,9 +129,9 @@ test('two mails and a session pointer give project notes, a meeting, a fix, arch
     '- [projects/web-shop.md](<../projects/web-shop.md>): Customer data stays out of notes (source: rules.md)', '',
     '### Duplicates', '', '- None', '',
   ].join('\n');
-  const health = '\n### Health\n\n- Ok: 7 notes checked, inbox 2 files, 6 findings (cvault check lists them).\n';
+  const health = '\n### Health\n\n- Ok: 7 notes checked, inbox 2 files, 7 findings (cvault check lists them).\n';
   // A later run checks the review note too.
-  const ok = '\n### Health\n\n- Ok: 8 notes checked, inbox 2 files, 6 findings (cvault check lists them).\n';
+  const ok = '\n### Health\n\n- Ok: 8 notes checked, inbox 2 files, 7 findings (cvault check lists them).\n';
   assert.equal(readNote(`daily/${day}.md`), `# ${day}\n\n${review}${health}`);
 
   // A conflict line that breaks a rule is left out of the review, and the run says so and goes on; a later run's audit
