@@ -165,6 +165,34 @@ test('a schema view lands under its heading, and a view it lacks is refused', as
     .rejects.toThrow('no view under the heading Review');
 });
 
+test('a schema view honors place.empty when starting a section and enforces place.max', async () => {
+  const capped = schema({}, {
+    views: {
+      Brief: {
+        notes: { path: /^journal\/(\d{4}-\d{2}-\d{2})\.md$/, date: true, label: 'a journal note' },
+        line: /^- .*$/,
+        place: { under: ['## Brief'], empty: '- None', max: { lines: 2, why: 'so it stays short' } },
+      },
+    },
+  });
+  const path = 'journal/2026-12-14.md';
+  await writeNotes(capped, home, vault, 'view', [{ note: path, fresh: '# 2026-12-14\n', kind: 'view', view: 'Brief', lines: [] }], options);
+  expect(note(path)).toBe('# 2026-12-14\n\n## Brief\n\n- None\n');
+  // An existing section with an empty batch adds no second "- None".
+  await writeNotes(capped, home, vault, 'view', [{ note: path, kind: 'view', view: 'Brief', lines: [] }], options);
+  expect(note(path)).toBe('# 2026-12-14\n\n## Brief\n\n- None\n');
+  // Adding lines past max.lines is refused and leaves the note unchanged.
+  await expect(writeNotes(capped, home, vault, 'view', [{ note: path, kind: 'view', view: 'Brief', lines: ['- One (source: chat)', '- Two (source: chat)'] }], options))
+    .rejects.toThrow('journal/2026-12-14.md would hold 3 brief lines: at most 2, so it stays short');
+  expect(note(path)).toBe('# 2026-12-14\n\n## Brief\n\n- None\n');
+  // Adding within the limit succeeds; a section the user grew past max still allows a no-op write.
+  await writeNotes(capped, home, vault, 'view', [{ note: path, kind: 'view', view: 'Brief', lines: ['- One (source: chat)'] }], options);
+  expect(note(path)).toBe('# 2026-12-14\n\n## Brief\n\n- None\n- One (source: chat)\n');
+  put(path, '# 2026-12-14\n\n## Brief\n\n- One (source: chat)\n- Two (source: chat)\n- Three (source: chat)\n');
+  await writeNotes(capped, home, vault, 'view', [{ note: path, kind: 'view', view: 'Brief', lines: ['- One (source: chat)'] }], options);
+  expect(note(path)).toBe('# 2026-12-14\n\n## Brief\n\n- One (source: chat)\n- Two (source: chat)\n- Three (source: chat)\n');
+});
+
 test('a supersede of a schema kind checks its prefix and adds the new line under its heading', async () => {
   const rules = schema({ rule: { prefix: 'r', heading: 'Rules', form: 'optionally dated' } });
   const before = '- Old rule (source: chat) ^r1a2b3c\n';

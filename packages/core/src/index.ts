@@ -3,7 +3,7 @@ export {
   startRepository, type VaultEvent,
 } from './gateway.ts';
 export { GIT_TIMEOUT_MS, gitStatus, type Uncommitted, uncommitted } from './git.ts';
-export { applyPlan, applyWeekly, duplicates, transcripts } from './daily.ts';
+export { applyPlan, duplicates, transcripts } from './daily.ts';
 export { check, type Finding, type Report, summary } from './health.ts';
 export { forgetPerson, type ForgetPreview, previewForget } from './forget.ts';
 export { localDate, msgText, saveInbox } from './inbox.ts';

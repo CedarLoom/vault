@@ -21,19 +21,13 @@ export const brain = {
       meeting: { level: 3, folder: 'daily', title: /^\d\d:\d\d \S/, form: 'HH:MM title', read: /^(\d{2}:\d{2}) (.*?)(?: \^([A-Za-z0-9-]+))?$/ },
     },
   },
-  // The views a batch writes as plain lines without block ids, by their heading: the daily review, the weekly status and
-  // the Health block of a daily note, and the `Working with` lines of a people note. A view repeats or sums up what
-  // records hold, so it is no record. The review goes at the note's end, after a blank line, as `## Review` with its
-  // block of `###` headings, list lines and the health record; the Health block's list lines and record under `### Health`
-  // of the first `## Review`; the weekly status and `Working with` list lines that name their source under their
-  // heading, once each, the weekly status within the five-minute limit of templates/core.md for the whole section, and
-  // "- None" only to start it.
+  // The views a batch writes as plain lines without block ids, by their heading: the daily review and the Health block
+  // of a daily note, and the `Working with` lines of a people note. A view repeats or sums up what records hold, so it
+  // is no record. The review goes at the note's end, after a blank line, as `## Review` with its block of `###`
+  // headings, list lines and the health record; the Health block's list lines and record under `### Health` of the
+  // first `## Review`; `Working with` list lines that name their source under their heading, once each.
   views: {
     Review: { notes: daily, line: /^(|### [^\s#].*|- .*|<!-- health \{.*\} -->)$/, place: { at: 'end' } },
-    'Weekly status': {
-      notes: daily, line: viewLine,
-      place: { under: ['## Weekly status'], empty: '- None', max: { lines: 20, why: 'so it reads in five minutes' } },
-    },
     Health: { notes: daily, line: /^(- .*|<!-- health \{.*\} -->)$/, place: { under: ['## Review', '### Health'] } },
     'Working with': {
       notes: { path: /^people\/(?:[^/]+\/)?[^/]+\.md$/, label: 'a people note' }, line: viewLine,

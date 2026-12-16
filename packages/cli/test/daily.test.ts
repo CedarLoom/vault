@@ -66,10 +66,11 @@ test('daily msg prints the UTF-16LE text of an inbox .msg; another file, a path 
   expect([linked.stdout, linked.stderr, linked.status]).toEqual(['', 'sb daily: no .msg file of inbox/ or one of its folders: web-shop/mail.msg\n', 2]);
 });
 
-test('daily today prints the local date and its weekday', () => {
+test('unknown daily subcommands exit 2 with usage', () => {
   const { run } = vaultOf();
-  const result = run('daily', 'today');
-  expect([result.stdout, result.stderr, result.status])
-    .toEqual([`${today()} ${new Date().toLocaleDateString('en-US', { weekday: 'long' })}\n`, '', 0]);
-  expect(run('daily', 'today', 'x').status).toBe(2);
+  for (const args of [['today'], ['weekly', 'plan.json']]) {
+    const result = run('daily', ...args);
+    expect([result.stdout, result.status]).toEqual(['', 2]);
+    expect(result.stderr).toMatch(/^usage: sb daily apply/);
+  }
 });

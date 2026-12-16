@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { applyPlan, applyWeekly, duplicates, localDate, transcripts } from '../src/index.ts';
+import { applyPlan, duplicates, localDate, transcripts } from '../src/index.ts';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 // A scratch config folder, vault and templates folder per test, and a git identity and config of their own.
@@ -137,17 +137,6 @@ test('bad entry after a good one: a plan whose second file entry breaks the plan
   expect(snapshot()).toEqual(before);
 });
 
-test('the weekly command writes only the weekly status, once, and moves no inbox file', async () => {
-  writeFileSync(join(vault, 'inbox/call.txt'), 'Call Sam.\n');
-  writeFileSync(join(vault, 'daily/2026-12-14.md'), '# 2026-12-14\n\nMy own note.\n');
-  const win = '- Shipped the checkout (source: chat)';
-  expect(await applyWeekly(home, vault, { weekly: [win] }, '2026-12-14', { client: 'test' })).toEqual(['weekly status in daily/2026-12-14.md']);
-  expect(await applyWeekly(home, vault, { weekly: [win] }, '2026-12-14', { client: 'test' })).toEqual([]);
-  expect(readFileSync(join(vault, 'daily/2026-12-14.md'), 'utf8')).toBe(`# 2026-12-14\n\nMy own note.\n\n## Weekly status\n\n${win}\n`);
-  expect(readdirSync(join(vault, 'inbox'))).toEqual(['call.txt', 'web-shop']);
-  expect(readdirSync(join(vault, 'archive'))).toEqual([]);
-});
-
 test('the duplicates list goes on past an unreadable file', { skip: process.getuid?.() === 0 }, () => {
   writeFileSync(join(vault, 'inbox/a.txt'), 'same\n');
   writeFileSync(join(vault, 'inbox/b.txt'), 'locked\n');
@@ -233,17 +222,13 @@ test('daily run skips a line: a conflict line the screen finds as the review wri
   const out = await run({
     files: [{ file: 'a.txt', source: 'file a.txt 2026-12-06', add: [{ note: 'projects/web-shop.md', heading: 'Log', lines: ['- 2026-12-06 A'] }] }],
     conflicts: [{ note: 'projects/web-shop.md', rule: 'Made-up rule' }],
-    weekly: ['- Shipped the rules (source: rules.md)'],
   });
-  // One for the weekly line, one for the review's; with no weekly line left, the run does not say it wrote one.
-  expect(out.filter((line) => line.startsWith('Error: '))).toEqual(Array(2).fill('Error: a line for daily/2026-12-14.md was left out by the rule "Sources"'));
-  expect(out.filter((line) => line.startsWith('weekly status'))).toEqual([]);
+  expect(out.filter((line) => line.startsWith('Error: '))).toEqual(['Error: a line for daily/2026-12-14.md was left out by the rule "Sources"']);
   expect(out).toContain('review in daily/2026-12-14.md');
   expect(readFileSync(join(vault, 'projects/web-shop.md'), 'utf8')).toContain('- 2026-12-06 A (source: file a.txt 2026-12-06)');
   const day = readFileSync(join(vault, 'daily/2026-12-14.md'), 'utf8');
   expect(day).toContain('### Possible rule conflicts\n\n\n');
   expect(day).not.toContain('Made-up rule');
-  expect(day).not.toContain('## Weekly status');
 });
 
 test('an inbox file that changed after the plan was checked stays in inbox/, and the run goes on', async () => {
@@ -313,7 +298,7 @@ test('daily run skips a file: a Skip: term, written either way, in a line of a f
   for (const text of ['acmecorp', 'Deal', 'salary', token]) expect(said).not.toContain(text);
 });
 
-test('daily run skips a file: a new note only a skipped file writes gets no Home.md entry, and a weekly line with it as source stays out', async () => {
+test('daily run skips a file: a new note only a skipped file writes gets no Home.md entry', async () => {
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n');
   writeFileSync(join(vault, 'Home.md'), '# Home\n\n## Tasks by project\n');
   writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');
@@ -330,14 +315,9 @@ test('daily run skips a file: a new note only a skipped file writes gets no Home
         { note: 'projects/web-shop.md', heading: 'Log', lines: ['- 2026-12-06 Price raised'] },
       ] },
     ],
-    weekly: ['- Kickoff planned (source: [[Kickoff]])', '- Shipped the shop (source: [[web-shop]])'],
-    visibility: ['- Kickoff went well (source: [[kickoff|the kickoff]]; goals.md)'],
   });
-  expect(out.filter((line) => /^(added|skipped|Tasks embed|Error|weekly)/.test(line))).toEqual([
-    'Error: a line for daily/2026-12-14.md was left out by the rule "Clients"',
-    'Error: a line for daily/2026-12-14.md was left out by the rule "Clients"',
+  expect(out.filter((line) => /^(added|skipped|Tasks embed|Error)/.test(line))).toEqual([
     'added e.txt to projects/web-shop.md',
-    'weekly status in daily/2026-12-14.md',
     'skipped d.msg by the rule "Clients"',
     'skipped f.msg by the rule "Clients"',
   ]);
@@ -347,6 +327,5 @@ test('daily run skips a file: a new note only a skipped file writes gets no Home
   expect(readFileSync(join(vault, 'projects/web-shop.md'), 'utf8')).toMatch(/^# web-shop\n\n## Log\n\n- 2026-12-06 Shipped \(source: file e\.txt 2026-12-06\) \^l[0-9a-z]{6}\n$/);
   expect(readdirSync(join(vault, 'inbox/skipped')).sort()).toEqual(['d.msg', 'f.msg']);
   const day = readFileSync(join(vault, 'daily/2026-12-14.md'), 'utf8');
-  expect(day).toContain('## Weekly status\n\n- Shipped the shop (source: [[web-shop]])\n');
   expect(day).not.toMatch(/kickoff/i);
 });
