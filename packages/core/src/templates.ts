@@ -11,8 +11,11 @@ export function coreFields(dir: string): Field[] {
   const text = readFileSync(join(dir, 'core.md'), 'utf8');
   const fields: Field[] = [];
   for (const [, name, where, values] of text.matchAll(/^\| `(\w+)` \| front matter, ([^|]+?) \| ([^|]+) \|$/gm)) {
+    if (name === undefined || where === undefined || values === undefined) continue;
     const folder = where === 'every note' ? null : where.startsWith('project') ? 'projects' : where.startsWith('person') ? 'people' : undefined;
-    const list = /^(`[^`]+`(, )?)+$/.test(values.trim()) ? [...values.matchAll(/`([^`]+)`/g)].map((m) => m[1]) : null;
+    const list = /^(`[^`]+`(, )?)+$/.test(values.trim())
+      ? [...values.matchAll(/`([^`]+)`/g)].flatMap((m) => (m[1] === undefined ? [] : [m[1]]))
+      : null;
     const date = list?.join() === 'YYYY-MM-DD';
     fields.push({ name, folder, every: where === 'every note', date, list: date ? null : list });
   }

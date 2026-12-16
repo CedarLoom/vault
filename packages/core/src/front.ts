@@ -33,7 +33,7 @@ export function frontMatter(rows: string[]): Front | { ok: false } | null {
   let key: string | null = null;
   for (const r of rows.slice(1, end).map((x) => x.replace(/\r$/, ''))) {
     const kv = /^([^\s#:-][^:]*?):(?:\s+(.*))?$/.exec(r);
-    if (kv) {
+    if (kv && kv[1] !== undefined) {
       key = kv[1];
       raw[key] = r;
       const v = uncomment((kv[2] ?? '').trim());
@@ -41,15 +41,16 @@ export function frontMatter(rows: string[]): Front | { ok: false } | null {
       continue;
     }
     const list = key === null ? undefined : keys[key];
-    const block = key !== null && Array.isArray(list) && !/^\[/.test(raw[key].slice(key.length + 1).trim());
+    const headRaw = key === null ? undefined : raw[key];
+    const block = key !== null && headRaw !== undefined && Array.isArray(list) && !/^\[/.test(headRaw.slice(key.length + 1).trim());
     if (/^\s*(#.*)?$/.test(r)) {
-      if (block) raw[key!] += `\n${r}`;
+      if (block && key !== null) raw[key] = `${headRaw}\n${r}`;
       continue;
     }
     const item = /^(\s*)-\s+(.*)$/.exec(r);
-    if (!item || !block || !Array.isArray(list)) return { ok: false };
+    if (!item || item[2] === undefined || !block || key === null || !Array.isArray(list)) return { ok: false };
     list.push(unquote(uncomment(item[2])));
-    raw[key!] += `\n${r}`;
+    raw[key] = `${headRaw}\n${r}`;
   }
   return { ok: true, end, keys, raw };
 }

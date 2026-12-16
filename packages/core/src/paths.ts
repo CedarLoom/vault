@@ -26,6 +26,7 @@ export function notePaths(vault: string, dir = ''): string[] {
 
 export function noteKind(path: string) {
   const parts = path.slice(0, -'.md'.length).split('/');
-  if (parts[0] === 'projects' && (parts.length === 2 || (parts.length === 3 && parts[1] === parts[2]))) return 'project';
-  return (parts.length === 1 ? rootKinds.get(path) : folderKinds.get(parts[0])) ?? 'note';
+  const top = parts[0] ?? '';
+  if (top === 'projects' && (parts.length === 2 || (parts.length === 3 && parts[1] === parts[2]))) return 'project';
+  return (parts.length === 1 ? rootKinds.get(path) : folderKinds.get(top)) ?? 'note';
 }

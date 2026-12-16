@@ -17,13 +17,15 @@ const content = (line: string) => line.replace(/\r?\n$/, '');
 const first = (line: string) => content(line).replace(/^\uFEFF/, '');
 
 function frontMatter(lines: string[]): FrontMatter | undefined {
-  if (lines.length === 0 || first(lines[0]) !== '---') return undefined;
+  const head = lines[0];
+  if (head === undefined || first(head) !== '---') return undefined;
   const close = lines.findIndex((line, i) => i > 0 && content(line) === '---');
   if (close === -1) return { lines, error: 'the front matter opened on line 1 has no closing ---' };
   const block = lines.slice(0, close + 1);
   // logLevel error: a YAML warning goes nowhere instead of to stderr.
   const doc = parseDocument(block.slice(1, -1).join(''), { logLevel: 'error' });
-  if (doc.errors.length > 0) return { lines: block, error: doc.errors[0].message };
+  const yamlError = doc.errors[0];
+  if (yamlError !== undefined) return { lines: block, error: yamlError.message };
   let data: unknown;
   try {
     // An unresolved alias, such as `title: *Important*`, throws here and not in doc.errors.
@@ -56,7 +58,8 @@ function rows(lines: string[], front: number) {
   // The opening marker of the code block the line is in: a `#` line in it is code, not a heading.
   let fence: string | undefined;
   for (let i = front; i < lines.length; i++) {
-    const text = i === 0 ? first(lines[i]) : content(lines[i]);
+    const raw = lines[i] ?? '';
+    const text = i === 0 ? first(raw) : content(raw);
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
     if (fence) {
       if (marker?.startsWith(fence) && text.trim() === marker) fence = undefined;
@@ -66,7 +69,7 @@ function rows(lines: string[], front: number) {
       fence = marker;
       kinds.push({ code: true });
     } else {
-      kinds.push({ code: false, level: /^ {0,3}(#{1,6})(?:[ \t]|$)/.exec(text)?.[1].length ?? 0 });
+      kinds.push({ code: false, level: /^ {0,3}(#{1,6})(?:[ \t]|$)/.exec(text)?.[1]?.length ?? 0 });
     }
   }
   return { kinds, fence };
@@ -79,11 +82,11 @@ export function parse(text: string): Note {
   const start = front?.lines.length ?? 0;
   const { kinds, fence } = rows(lines, start);
   kinds.forEach((kind, k) => {
-    const line = lines[start + k];
+    const line = lines[start + k] ?? '';
     if (!kind.code && kind.level > 0) {
       const text = start + k === 0 ? first(line) : content(line);
-      const heading = /^ {0,3}#{1,6}(?:[ \t]|$)/.exec(text)!;
-      note.sections.push({ level: kind.level, title: title(text.slice(heading[0].length)), heading: line, lines: [] });
+      const heading = /^ {0,3}#{1,6}(?:[ \t]|$)/.exec(text);
+      note.sections.push({ level: kind.level, title: title(text.slice(heading?.[0].length ?? 0)), heading: line, lines: [] });
     } else (note.sections.at(-1)?.lines ?? note.lines).push(line);
   });
   if (fence) note.fence = fence;

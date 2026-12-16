@@ -17,7 +17,7 @@ export function uncomment(v: string) {
     else if (q === "'" && c === "'" && v[i + 1] === "'") i++;
     else if (q) q = c === q ? null : q;
     else if ((c === '"' || c === "'") && /(^|[[,])\s*$/.test(v.slice(0, i))) q = c;
-    else if (c === '#' && (i === 0 || /\s/.test(v[i - 1]))) return v.slice(0, i).trimEnd();
+    else if (c === '#' && (i === 0 || /\s/.test(v[i - 1] ?? ''))) return v.slice(0, i).trimEnd();
   }
   return v;
 }

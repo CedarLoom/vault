@@ -48,7 +48,7 @@ function validate(rules: VaultRules, vault: string, path: string): Finding[] {
   const note = parse(text);
   const front = note.front;
   if (front !== undefined && 'error' in front) add('parse', 1, `front matter: ${front.error}`);
-  const inScope = checked.has(path.split('/')[0]);
+  const inScope = checked.has(path.split('/')[0] ?? '');
   const schema = inScope ? fronts.get(noteKind(path)) ?? DailyFront : undefined;
   if (front !== undefined && 'data' in front && schema !== undefined) {
     for (const issue of schema.safeParse(front.data).error?.issues ?? []) {

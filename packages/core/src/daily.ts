@@ -86,8 +86,9 @@ function filedHashes(home: string, vault: string) {
   const last = new Map(rows.map(([hash], i) => [hash, i]));
   const known = new Map<string, string>();
   for (const [i, [hash, path = '']] of rows.entries()) {
+    if (hash === undefined) continue;
     // An inbox row with a later row of its hash was moved, so a file restored to that path is not its own duplicate.
-    if (path.startsWith('inbox/') && last.get(hash)! > i) continue;
+    if (path.startsWith('inbox/') && (last.get(hash) ?? -1) > i) continue;
     if (/^[0-9a-f]{64}$/.test(hash) && !known.has(hash) && path && lstatSync(join(vault, path), { throwIfNoEntry: false })?.isFile()) known.set(hash, path);
   }
   return known;
@@ -147,8 +148,8 @@ function line(value: unknown, what: string, task = false) {
   if (task && !/^- \[ \] \S/.test(text)) throw new Error(`${what} must be an open task "- [ ] ..."`);
   if (!task && /^- \[.\]/.test(text)) throw new Error(`${what} may not start with a checkbox`);
   if (/\(source:/i.test(text)) throw new Error(`${what} holds a source: the run adds it`);
-  for (const [, key, value] of text.matchAll(/\[(due|completion)::([^\]]*)\]/g)) {
-    const date = value.trim();
+  for (const [, key, rawValue] of text.matchAll(/\[(due|completion)::([^\]]*)\]/g)) {
+    const date = (rawValue ?? '').trim();
     if (!isDate(date)) throw new Error(`${what} has ${key}:: ${date}: it must be a date YYYY-MM-DD`);
   }
   return text;
@@ -197,10 +198,10 @@ export function checkPlan(home: string, vault: string, plan: unknown): Plan {
   // that is no real folder, such as a symlink that could lead out of the vault, is refused.
   const people = lstatSync(join(vault, 'people'), { throwIfNoEntry: false })?.isDirectory()
     ? mdFiles(vault, 'people').filter((n) => n.file).map((n) => n.path) : [];
-  const stored: Record<string, string[]> = { projects: projectNotes(vault), people: people.filter((p) => !mergedAway(join(vault, 'people', p))) };
-  const all: Record<string, string[]> = { projects: projectShaped(vault), people };
+  const stored = { projects: projectNotes(vault), people: people.filter((p) => !mergedAway(join(vault, 'people', p))) };
+  const all = { projects: projectShaped(vault), people };
   const planned = new Map<string, string>();
-  const resolve = (dir: string, name: string, path: string) => {
+  const resolve = (dir: 'projects' | 'people', name: string, path: string) => {
     const nfc = (s: string) => s.normalize('NFC');
     const own = (paths: string[]) => paths.find((p) => p === path.slice(dir.length + 1)) ?? paths.find((p) => nfc(p) === nfc(path.slice(dir.length + 1)));
     const same = stored[dir].filter((p) => nfc(basename(p, '.md')) === nfc(name));
@@ -254,16 +255,19 @@ export function checkPlan(home: string, vault: string, plan: unknown): Plan {
       // A note one folder down: a folder project's note, or a person in a group folder.
       const m = note.match(/^(projects|people|daily)\/(?:([^/\\]+)\/)?([^/\\]+)\.md$/);
       if (CONFLICT.test(basename(note))) throw new Error(`${w}.note is a sync conflict copy: merge it by hand: ${note}`);
-      if (!m || [m[2], m[3]].some((s) => s?.startsWith('.')) || (m[2] !== undefined && (m[1] === 'daily' || (m[1] === 'projects' && m[2].normalize('NFC') !== m[3].normalize('NFC'))))) {
+      const dir = m?.[1] as 'projects' | 'people' | 'daily' | undefined;
+      const group = m?.[2];
+      const name = m?.[3];
+      if (dir === undefined || name === undefined || [group, name].some((s) => s?.startsWith('.')) || (group !== undefined && (dir === 'daily' || (dir === 'projects' && group.normalize('NFC') !== name.normalize('NFC'))))) {
         throw new Error(`${w}.note must be projects/<name>.md, projects/<name>/<name>.md, people/<name>.md, people/<group>/<name>.md or daily/<date>.md: ${note}`);
       }
-      const [, dir, , name] = m;
       if (dir === 'daily' && !isDate(name)) throw new Error(`${w}.note must name a date YYYY-MM-DD: ${note}`);
       const target = dir === 'daily' ? note : resolve(dir, name, note);
       if (dir === 'projects' && project && target.normalize('NFC') !== project.normalize('NFC')) throw new Error(`${w}.note: a file in inbox/${folder}/ files into ${project}: ${note}`);
       const heading = oneLine(a.heading, `${w}.heading`);
-      const kind = Object.hasOwn(HEADINGS[dir], heading) ? HEADINGS[dir][heading] : undefined;
-      if (kind === undefined) throw new Error(`${w}.heading must be one of ${Object.keys(HEADINGS[dir]).join(', ')} in ${dir}/: ${heading}`);
+      const dirHeadings = HEADINGS[dir];
+      const kind = dirHeadings !== undefined && Object.hasOwn(dirHeadings, heading) ? dirHeadings[heading] : undefined;
+      if (kind === undefined) throw new Error(`${w}.heading must be one of ${Object.keys(dirHeadings ?? {}).join(', ')} in ${dir}/: ${heading}`);
       const texts = sourced(lines(a.lines, `${w}.lines`, heading === 'Tasks' || heading === 'Commitments'));
       const at2 = dir === 'projects' && project ? project : target;
       const fresh = `# ${name}\n`;
@@ -388,10 +392,10 @@ function dueTasks(vault: string, date: string) {
         if (lv <= 2) section = row.replace(/^#+\s+/, '').trim();
         continue;
       }
-      const task = section === 'Tasks' ? row.match(/^\s*[-*+] \[[ /]\] (.*)/) : null;
-      if (!task) continue;
+      const task = section === 'Tasks' ? row.match(/^\s*[-*+] \[[ /]\] (.*)/)?.[1] : undefined;
+      if (task === undefined) continue;
       // The due date of the line itself, not one that its source names; a block id ends the line after its source.
-      const own = task[1].replace(/\s+\^[0-9a-z]{7}\s*$/, '').replace(/\s*\(source: [^()]*\)\s*$/, '');
+      const own = task.replace(/\s+\^[0-9a-z]{7}\s*$/, '').replace(/\s*\(source: [^()]*\)\s*$/, '');
       const when = own.match(DUE);
       const day = when && (when[1] ?? when[2]);
       if (!day || day > date) continue;

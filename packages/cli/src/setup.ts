@@ -125,6 +125,7 @@ const starter = command('starter', 'usage: sb starter --dir <plugin folder> [add
   const [flag, dir, action, id, ...names] = args;
   if (flag !== '--dir' || dir === undefined || (action !== undefined && (action !== 'add' || id === undefined))) return undefined;
   if (action === undefined) return starters(dir).map((entry) => `${entry.id}\t${entry.notes.join(', ')}`).join('\n');
+  if (id === undefined) return undefined;
   return await createStarter(configHome(), ensureVault(configured().vault, configFile()), dir, id, names, { client: 'sb' });
 });
 

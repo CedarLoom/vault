@@ -111,7 +111,10 @@ export function parseSchema(text: string, file: string): VaultRules {
     throw new Error(`${file}: ${(error as Error).message}`);
   }
   const parsed = VaultSchema.safeParse(data);
-  if (!parsed.success) throw new Error(`${file}: ${issueText('', parsed.error.issues[0])}`);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw new Error(`${file}: ${first ? issueText('', first) : parsed.error.message}`);
+  }
   const { kinds, views, fields, folders } = parsed.data;
   const regex = (what: string, source: string) => {
     try {
@@ -121,11 +124,12 @@ export function parseSchema(text: string, file: string): VaultRules {
     }
   };
   const rules = Object.entries(folders);
-  const forgettable = rules.filter(([, rule]) => rule.forgettable).map(([name]) => name);
+  const forgets = rules.filter(([, rule]) => rule.forgettable);
+  const forgettable = forgets.map(([name]) => name);
   if (forgettable.length > 1) throw new Error(`${file}: more than one forgettable folder: ${forgettable.join(', ')}`);
-  for (const name of forgettable) {
+  for (const [name, rule] of forgets) {
     // forget reads the folder's notes through a link its scan of the vault skips (people.ts).
-    if (!folders[name].noSymlink) throw new Error(`${file}: the forgettable folder ${name} needs noSymlink`);
+    if (!rule.noSymlink) throw new Error(`${file}: the forgettable folder ${name} needs noSymlink`);
   }
   const linked = rules.filter(([, rule]) => rule.noSymlink).map(([name]) => name);
   const schema: VaultRules = {

@@ -54,15 +54,15 @@ type Stat = { dev: bigint; ino: bigint; mode: bigint; size: bigint; mtimeNs: big
 export type Snapshot = { vault: string; path: string; text: string; stat: Stat };
 
 export class ConflictError extends Error {
-  name = 'ConflictError';
+  override name = 'ConflictError';
 }
 export class LockError extends Error {
-  name = 'LockError';
+  override name = 'LockError';
 }
 // A batch the screen refused. `rule` is the rule's heading in `rules.md` or `secret: <kind>`; the message names it
 // and, when it failed, the refusal's event, never the text.
 export class RuleError extends Error {
-  name = 'RuleError';
+  override name = 'RuleError';
   readonly rule: string;
   constructor(rule: string, message: string) {
     super(message);
@@ -125,7 +125,9 @@ export function locateNew(vault: string, path: string) {
       if (!lstatSync(folder).isDirectory()) throw new Error(`${path}: ${relative(root, folder)} is not a folder`);
     } else missing.push(part);
   }
-  return { root, folder, missing, name: parts.at(-1)! };
+  const name = parts.at(-1);
+  if (name === undefined) throw new Error(`not a note path inside the vault: ${path}`);
+  return { root, folder, missing, name };
 }
 
 // The note's text and stat. A symlink or a second hard link is refused: the write replaces the file by a rename, which
@@ -169,16 +171,27 @@ export function read(vault: string, path: string): Snapshot {
   return { vault, path, ...load(locate(vault, path), path) };
 }
 
+function kindSpec(schema: Schema, kind: string) {
+  const spec = Object.hasOwn(schema.kinds, kind) ? schema.kinds[kind] : undefined;
+  if (spec === undefined) throw new Error(`unknown kind: ${kind}`);
+  return spec;
+}
+
+function viewSpec(schema: Schema, view: string) {
+  const spec = Object.hasOwn(schema.views, view) ? schema.views[view] : undefined;
+  if (spec === undefined) throw new Error(`no view under the heading ${view}`);
+  return spec;
+}
+
 // Each addition is one line that the note's structure keeps where it lands: a top-level `- ` list line with a source and
 // no block id that opens no code block, or for the meeting kind a heading below the level of its heading, such as
 // `## Meetings`. An ordered marker such as `2.` cannot interrupt a paragraph, so the line would join the user's text
 // above it.
 function validate(schema: Schema, { kind, text }: Addition) {
-  if (!Object.hasOwn(schema.kinds, kind)) throw new Error(`unknown kind: ${kind}`);
+  const { meeting } = kindSpec(schema, kind);
   if (/[\r\n]/.test(text)) throw new Error(`a ${kind} line holds a line break: ${JSON.stringify(text)}`);
   // A lone surrogate would reach the note as U+FFFD, unlike the text append returns.
   if (!text.isWellFormed()) throw new Error(`a ${kind} line holds a lone surrogate: ${JSON.stringify(text)}`);
-  const { meeting } = schema.kinds[kind];
   if (meeting) {
     if (!new RegExp(`^#{${meeting.level},6} [^\\r\\n]*[^\\s#]$`).test(text) || / \^[A-Za-z0-9-]+$/.test(text)) {
       throw new Error(`a ${kind} line is a ${'#'.repeat(meeting.level)} heading without a block id: ${text}`);
@@ -306,7 +319,8 @@ export function outsideVault(home: string, vault: string) {
 }
 
 // The block ids of a note's text.
-const noteIds = (text: string) => new Set(Array.from(text.matchAll(/ \^([A-Za-z0-9-]+)[ \t]*\r?$/gm), (match) => match[1]));
+const noteIds = (text: string) =>
+  new Set([...text.matchAll(/ \^([A-Za-z0-9-]+)[ \t]*\r?$/gm)].flatMap((match) => (match[1] === undefined ? [] : [match[1]])));
 // A new block id of the prefix that `ids` does not hold, added to `ids`.
 function newId(prefix: string, ids: Set<string>) {
   let id;
@@ -324,7 +338,7 @@ function insert(schema: Schema, text: string, path: string, additions: Addition[
   const ids = noteIds(text);
   const added: { id: string; at: number; text: string }[] = [];
   for (const { kind, text: body } of additions) {
-    const { prefix, heading, meeting } = schema.kinds[kind];
+    const { prefix, heading, meeting } = kindSpec(schema, kind);
     const id = newId(prefix, ids);
     const note = parse(lines.join(''));
     if (note.front && 'error' in note.front) throw new Error(`${path}: its front matter is broken: ${note.front.error}`);
@@ -336,29 +350,29 @@ function insert(schema: Schema, text: string, path: string, additions: Addition[
       return { ...section, start };
     });
     const line = `${body} ^${id}`;
-    const index = sections.findIndex((section) => section.level === 2 && section.title === heading);
+    const section = sections.find((s) => s.level === 2 && s.title === heading);
     let pos;
     let block;
-    if (index === -1) {
+    if (section === undefined) {
       pos = lines.length;
-      block = [...(pos > 0 && !blank(lines[pos - 1]) ? [eol] : []), `## ${heading}${eol}`, eol, line + eol];
+      block = [...(pos > 0 && !blank(lines[pos - 1] ?? '') ? [eol] : []), `## ${heading}${eol}`, eol, line + eol];
     } else {
-      const section = sections[index];
       // A list line goes after the section's own lines, before its subsections; a meeting after its subsections.
       let end = section.start + 1 + section.lines.length;
       if (meeting) end = sections.find((s) => s.start > section.start && s.level <= 2)?.start ?? lines.length;
       pos = end;
-      while (pos > section.start + 1 && blank(lines[pos - 1])) pos--;
+      while (pos > section.start + 1 && blank(lines[pos - 1] ?? '')) pos--;
       // Under a heading with only blank lines, after its first blank line.
       if (pos === section.start + 1 && pos < end) pos++;
-      block = [...(meeting && pos > section.start + 1 && !blank(lines[pos - 1]) ? [eol] : []), line + eol];
+      block = [...(meeting && pos > section.start + 1 && !blank(lines[pos - 1] ?? '') ? [eol] : []), line + eol];
     }
     // A code block that never closes runs past every heading, so a line after the last heading would be code.
-    if (note.fence && sections.every((section) => section.start < pos)) {
+    if (note.fence && sections.every((s) => s.start < pos)) {
       throw new Error(`${path} ends inside a code block that never closes: close it first`);
     }
     // A last line without a line ending gets one before a line follows it.
-    if (pos === lines.length && pos > 0 && !lines[pos - 1].endsWith('\n')) lines[pos - 1] += eol;
+    const tail = pos > 0 ? lines[pos - 1] : undefined;
+    if (pos === lines.length && tail !== undefined && !tail.endsWith('\n')) lines[pos - 1] = tail + eol;
     lines = [...lines.slice(0, pos), ...block, ...lines.slice(pos)];
     for (const entry of added) if (entry.at >= pos) entry.at += block.length;
     added.push({ id, at: pos + block.length - 1, text: line });
@@ -469,7 +483,7 @@ function fence(schema: Schema, vault: string, root: string, notes: string[]) {
   const refused = new Set(schema.refused.map(fold));
   for (const note of notes) {
     const { folder, missing, name } = locateNew(vault, note);
-    const top = relative(root, join(folder, ...missing, name)).split(sep)[0];
+    const top = relative(root, join(folder, ...missing, name)).split(sep)[0] ?? '';
     if (refused.has(fold(top))) throw new Error(`${note} lands in ${top}/, a folder the vault's schema.json refuses writes to`);
   }
 }
@@ -587,7 +601,7 @@ async function batch(
       what: 'an event handler failed',
     });
   }
-  if (failures.length > 0) {
+  if (failures[0] !== undefined) {
     const what = failures.map(({ error, what }) => `${what}: ${error.message}`).join('; ');
     const done = op === 'append' ? `${added.map((entry) => entry.id).join(' ')} were written` :
       isMulti(op) ? `${landed.map((step) => step.path).join(', ')} were written` : `the ${op} was written`;
@@ -624,7 +638,7 @@ export async function append(schema: Schema, home: string, snapshot: Snapshot, a
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
       return [{ path, text, added, put: () => replace(file, note, text, now.stat) }];
     },
-    (added, at) => added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: given[i].kind, note, client: options.client, at })));
+    (added, at) => added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: given[i]?.kind ?? '', note, client: options.client, at })));
 }
 
 // The lines of a text that the screen reads, and its check: one line of well-formed text each.
@@ -684,7 +698,9 @@ export type Supersede = {
 // `check` runs before git's checks, so what is written is what was checked. One `<kind>.superseded` event, such as
 // `decision.superseded`, follows the batch. The screen reads the old line after the edit and the new line. The rest is the batch's (batch); a dry run runs
 // `check` and writes nothing.
-export async function supersede(schema: Schema, home: string, snapshot: Snapshot, change: Supersede, options: Options) {
+export async function supersede(
+  schema: Schema, home: string, snapshot: Snapshot, change: Supersede, options: Options,
+): Promise<[Added, Added]> {
   checkClient(options.client);
   const note = snapshot.path;
   const file = locate(snapshot.vault, note);
@@ -695,8 +711,7 @@ export async function supersede(schema: Schema, home: string, snapshot: Snapshot
     () => [edited, text],
     options,
     () => {
-      if (!Object.hasOwn(schema.kinds, kind)) throw new Error(`unknown kind: ${kind}`);
-      const { prefix } = schema.kinds[kind];
+      const { prefix } = kindSpec(schema, kind);
       if (!new RegExp(`^${prefix}[0-9a-z]{${ID_LENGTH}}$`).test(id)) throw new Error(`a supersede takes a ${kind}'s block id, such as ${prefix}1a2b3c: ${id}`);
       const ends = (row: string) => row.endsWith(` ^${id}${row.slice(row.trimEnd().length)}`);
       if (!ends(before) || !ends(after.replace(/\r?\n$/, '')) || /[\r\n]/.test(edited) || !edited.isWellFormed()) {
@@ -711,6 +726,7 @@ export async function supersede(schema: Schema, home: string, snapshot: Snapshot
       check();
       const changed = [...lines.slice(0, line - 1), after, ...lines.slice(line)].join('');
       const { text: final, added: [next] } = insert(schema, changed, note, [item]);
+      if (next === undefined) throw new Error(`${note}: insert returned no line`);
       // The old line's number after the new line above it, when insert put it there.
       const old = { id, line: next.line <= line ? line + 1 : line, text: edited };
       const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
@@ -718,8 +734,14 @@ export async function supersede(schema: Schema, home: string, snapshot: Snapshot
         path, text: final, added: [old, next], put: () => replace(file, note, final, now.stat),
       }];
     },
-    (pair, at) => [{ type: `${kind}.superseded`, id, by: pair[1].id, note, client: options.client, at }]);
-  return added;
+    (pair, at) => {
+      const next = pair[1];
+      if (next === undefined) throw new Error(`${note}: supersede returned no replacement line`);
+      return [{ type: `${kind}.superseded`, id, by: next.id, note, client: options.client, at }];
+    });
+  const [old, next] = added;
+  if (old === undefined || next === undefined) throw new Error(`${note}: supersede returned fewer than two lines`);
+  return [old, next];
 }
 
 // Removes the note, after a last check that it is still the note read, as `replace` checks.
@@ -768,7 +790,7 @@ export type Guard = { check: () => void };
 // section of its heading; or under its heading path, once each, within `max` lines unless the user grew it, and `empty`
 // only to start it.
 function viewText(schema: Schema, note: string, text: string, view: string, lines: string[]) {
-  const { place } = schema.views[view];
+  const { place } = viewSpec(schema, view);
   if ('at' in place) {
     if (fenced(rowsOf(text))) throw new Error(`${note} ends inside a code fence that never closes; close it and run again`);
     return `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}\n## ${view}\n\n${lines.join('\n')}\n`;
@@ -803,7 +825,7 @@ function checkWrite(schema: Schema, write: NoteWrite) {
   switch (write.kind) {
     case 'append':
       for (const item of write.additions) {
-        if (Object.hasOwn(schema.kinds, item.kind) && schema.kinds[item.kind].meeting) throw new Error(`a ${item.kind} goes in as a meeting write`);
+        if (Object.hasOwn(schema.kinds, item.kind) && schema.kinds[item.kind]?.meeting) throw new Error(`a ${item.kind} goes in as a meeting write`);
         validate(schema, item);
       }
       return;
@@ -831,8 +853,7 @@ function checkWrite(schema: Schema, write: NoteWrite) {
       wellFormed(note, write.text);
       return;
     case 'view': {
-      if (!Object.hasOwn(schema.views, write.view)) throw new Error(`no view under the heading ${write.view}`);
-      const { notes, line: form } = schema.views[write.view];
+      const { notes, line: form } = viewSpec(schema, write.view);
       const at = notes.path.exec(note);
       if (at === null || (notes.date && !isDate(at[1]))) throw new Error(`the view ${write.view} goes into ${notes.label}: ${note}`);
       for (const line of write.lines) {
@@ -922,6 +943,7 @@ export async function writeNotes(
       }
       if (!now && homeOnly) continue;
       const first = mine[0];
+      if (first === undefined) continue;
       let text = now?.text ?? (first.kind === 'create' ? first.text : mine.find((entry) => entry.fresh !== undefined)?.fresh);
       if (text === undefined) throw new Error(`${note} is missing`);
       const ids: string[] = [];
@@ -930,20 +952,28 @@ export async function writeNotes(
           if (now && !now.text.startsWith(entry.text)) throw new ConflictError(`${note} exists with other text`);
         } else if (entry.kind === 'append') {
           for (const item of entry.additions) {
-            if (unheld(sectionRows(text, [`## ${schema.kinds[item.kind].heading}`]) ?? [], [item.text]).length === 0) continue;
+            const spec = kindSpec(schema, item.kind);
+            if (unheld(sectionRows(text, [`## ${spec.heading}`]) ?? [], [item.text]).length === 0) continue;
             const result = insert(schema, text, note, [item]);
             text = result.text;
-            ids.push(result.added[0].id);
-            kindOf.set(result.added[0].id, item.kind);
+            const inserted = result.added[0];
+            if (inserted !== undefined) {
+              ids.push(inserted.id);
+              kindOf.set(inserted.id, item.kind);
+            }
           }
         } else if (entry.kind === 'meeting') {
-          // checkWrite refused a meeting write against a schema without a meeting kind.
-          const { kind, heading } = meetingOf(schema)!;
+          const meeting = meetingOf(schema);
+          if (meeting === undefined) throw new Error(`a meeting write takes a meeting kind, and the schema has none: ${note}`);
+          const { kind, heading } = meeting;
           if (sectionRows(text, [`## ${heading}`, entry.heading]) === undefined) {
             const result = insert(schema, text, note, [{ kind, text: entry.heading }]);
             text = result.text;
-            ids.push(result.added[0].id);
-            kindOf.set(result.added[0].id, kind);
+            const inserted = result.added[0];
+            if (inserted !== undefined) {
+              ids.push(inserted.id);
+              kindOf.set(inserted.id, kind);
+            }
           }
           text = addLines(note, text, [`## ${heading}`, entry.heading], entry.lines);
         } else if (entry.kind === 'view') {
@@ -961,7 +991,7 @@ export async function writeNotes(
       const rows = rowsOf(text);
       const added = ids.map((id): Added => {
         const at = rows.findIndex((row) => row.endsWith(` ^${id}`));
-        return { id, line: at + 1, text: rows[at] };
+        return { id, line: at + 1, text: rows[at] ?? '' };
       });
       out.push(...added.map((entry) => ({ ...entry, note })));
       const bytes = text;
@@ -1045,9 +1075,10 @@ export async function writeNotes(
     writes.push(...rest);
     return { removed, left: writes.length > 0 };
   };
-  await batch(schema, home, vault, notes.length === 1 ? notes[0] : `the ${op}`, [...notes], op, texts, options, () => writes.forEach((write) => checkWrite(schema, write)), steps,
+  const label = notes.length === 1 && notes[0] !== undefined ? notes[0] : `the ${op}`;
+  await batch(schema, home, vault, label, [...notes], op, texts, options, () => writes.forEach((write) => checkWrite(schema, write)), steps,
     (added, at) => added.map(({ id }): VaultEvent => ({
-      type: 'item.added', id, kind: kindOf.get(id)!, note: out.find((entry) => entry.id === id)!.note, client: options.client, at,
+      type: 'item.added', id, kind: kindOf.get(id) ?? '', note: out.find((entry) => entry.id === id)?.note ?? '', client: options.client, at,
     })), options.drop ? drop : undefined);
   return { added: [...out], changed: [...changed], skipped: [...skipped, ...dropped] };
 }
@@ -1060,7 +1091,8 @@ export function inboxFolder(path: string) {
   const [top, ...rest] = path.split('/');
   if (top !== 'inbox' || rest.length === 0 || rest.length > 2 || !rest.every(isName)) return undefined;
   if (rest.length === 1) return null;
-  return rest[0].startsWith('.') || rest[0].toLowerCase() === 'skipped' ? undefined : rest[0];
+  const sub = rest[0];
+  return sub === undefined || sub.startsWith('.') || sub.toLowerCase() === 'skipped' ? undefined : sub;
 }
 
 // A file move of moveFile: the inbox file `from` to archive/<date>/ (a file of inbox/<folder>/ to
@@ -1083,10 +1115,11 @@ export async function moveFile(schema: Schema, home: string, vault: string, move
     if (!isDate(date)) throw new Error(`an archive date is YYYY-MM-DD: ${date}`);
   }, () => {
     const root = realpathSync(vault);
-    const top = realpathSync(join(root, from.split('/')[0]));
+    const first = from.split('/')[0] ?? '';
+    const top = realpathSync(join(root, first));
     const folder = realpathSync(join(root, dirname(from)));
-    if (top !== join(root, from.split('/')[0]) || (folder !== top && !folder.startsWith(top + sep))) {
-      throw new Error(`${from} lies outside the vault's ${from.split('/')[0]}/ folder`);
+    if (top !== join(root, first) || (folder !== top && !folder.startsWith(top + sep))) {
+      throw new Error(`${from} lies outside the vault's ${first}/ folder`);
     }
     const src = join(folder, basename(from));
     if (!lstatSync(src).isFile()) throw new Error(`${from} is not a file`);

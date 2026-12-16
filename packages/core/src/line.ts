@@ -76,7 +76,7 @@ export function fieldSpans(text: string) {
   for (let i = text.indexOf('['); i !== -1; i = text.indexOf('[', i + 1)) {
     fieldKey.lastIndex = i;
     const key = fieldKey.exec(text);
-    if (!key) continue;
+    if (!key || key[1] === undefined) continue;
     // The value ends at the bracket that closes the field, so `[owe:: [[Riya Patel]]]` keeps its link.
     let depth = 0;
     let end = i;
@@ -106,7 +106,10 @@ function fieldsOf(text: string, stamps: string) {
     from = end + 1;
   }
   outside += text.slice(from) + stamps;
-  for (const [, symbol, date] of outside.matchAll(tasksDate)) add(tasksKey[symbol], date);
+  for (const [, symbol, date] of outside.matchAll(tasksDate)) {
+    const mapped = symbol === undefined ? undefined : tasksKey[symbol];
+    if (mapped !== undefined && date !== undefined) add(mapped, date);
+  }
   return fields;
 }
 
@@ -125,7 +128,7 @@ export function parseLine(line: string): Line | undefined {
   const eol = /\r?\n$/.exec(line)?.[0] ?? '';
   let rest = line.slice(0, line.length - eol.length);
   const match = head.exec(rest);
-  if (!match || rule.test(rest)) return undefined;
+  if (!match || match[1] === undefined || match[2] === undefined || rule.test(rest)) return undefined;
   rest = rest.slice(match[0].length);
   // A loop, as `/[ \t]*$/` takes quadratic time on a long run of blanks inside the line.
   let cut = rest.length;

@@ -31,7 +31,7 @@ export type Result = (Added & { note: string; skipped?: undefined; dryRun?: unde
 // A record the operation refuses by its own input: a line that breaks its kind's shape or schema, or a note it may not
 // go into. It writes nothing.
 export class ShapeError extends Error {
-  name = 'ShapeError';
+  override name = 'ShapeError';
 }
 
 type Fields = [string, string | string[] | undefined][];
@@ -55,8 +55,9 @@ function check(kind: ListKind, record: unknown) {
 
 // The kind's spec in the vault's schema, which may lack it.
 function specOf(schema: Schema, kind: ListKind) {
-  if (!Object.hasOwn(schema.kinds, kind)) throw new ShapeError(`the vault's schema.json has no kind ${kind}`);
-  return schema.kinds[kind];
+  const spec = Object.hasOwn(schema.kinds, kind) ? schema.kinds[kind] : undefined;
+  if (spec === undefined) throw new ShapeError(`the vault's schema.json has no kind ${kind}`);
+  return spec;
 }
 
 function unchanged(kind: ListKind, lost: string[]) {
@@ -73,15 +74,18 @@ type Draft = { line: string; verify: () => (item: Item) => boolean };
 // The line of a dated record, an achievement or decision, with its fields in the order given and one field per value of
 // a list. Its twin is a line of its kind with the same normalized text (templates/core.md).
 function shape(schema: Schema, kind: ListKind, date: string, text: string, source: string, fields: Fields): Draft {
-  const given = fields.flatMap(([key, value]) => (value === undefined ? [] : [value].flat().map((one) => [key, one])));
+  const given: [string, string][] = fields.flatMap(([key, value]) =>
+    value === undefined ? [] : [value].flat().map((one): [string, string] => [key, one]),
+  );
   const body = `${text}${given.map(([key, value]) => ` [${key}:: ${blockRefs.has(key) ? '^' : ''}${value}]`).join('')}`;
   const line = `- ${date} ${body} (source: ${source})`;
   const { heading } = specOf(schema, kind);
   const read = (text: string) => records(schema, parse(`## ${heading}\n${text}\n`), 'note.md');
   const verify = () => {
     const items = read(line);
-    if (items.length === 1) check(kind, items[0].record);
-    const back = items.length === 1 ? items[0].record : undefined;
+    const only = items.length === 1 ? items[0] : undefined;
+    if (only !== undefined) check(kind, only.record);
+    const back = only?.record;
     const readBack = Object.entries(back?.fields ?? {}).flatMap(([key, value]) => [value].flat().map((one) => [key, one]));
     unchanged(kind, [
       ...(back?.date === date ? [] : ['date']), ...(back?.text === body ? [] : ['text']),
@@ -100,7 +104,7 @@ function shape(schema: Schema, kind: ListKind, date: string, text: string, sourc
 // The raw folder, `inbox` or `archive`, a note lies in by the real folders, as the gateway writes through them, in any
 // case: a symbolic link into inbox/ is inbox/. Undefined for any other note.
 function rawFolder(root: string, note: string) {
-  const top = relative(root, realpathSync(join(root, dirname(note)))).split(sep)[0].toLowerCase();
+  const top = (relative(root, realpathSync(join(root, dirname(note)))).split(sep)[0] ?? '').toLowerCase();
   return top === 'inbox' || top === 'archive' ? top : undefined;
 }
 
@@ -110,7 +114,11 @@ async function add(schema: Schema, home: string, snapshot: Snapshot, kind: ListK
   const top = rawFolder(root, note);
   if (top) throw new ShapeError(`${article(kind)} goes into a note, not into ${top}/: ${note}`);
   const addition = [{ kind, text: line }];
-  if (screen(rules(root), [line])) return { note, ...(await append(schema, home, snapshot, addition, options))[0] };
+  if (screen(rules(root), [line])) {
+    const [refused] = await append(schema, home, snapshot, addition, options);
+    if (refused === undefined) throw new Error(`${note}: append returned no line`);
+    return { note, ...refused };
+  }
   const found = records(schema, parse(snapshot.text), note).find(verify());
   if (found) {
     // The twin as the note holds it now: append refuses a changed note the same way.
@@ -121,10 +129,11 @@ async function add(schema: Schema, home: string, snapshot: Snapshot, kind: ListK
     }
     return {
       note, skipped: 'duplicate', ...(found.record.id !== undefined && { id: found.record.id }), line: found.line,
-      text: snapshot.text.split(/\r?\n/)[found.line - 1],
+      text: snapshot.text.split(/\r?\n/)[found.line - 1] ?? '',
     };
   }
   const [added] = await append(schema, home, snapshot, addition, options);
+  if (added === undefined) throw new Error(`${note}: append returned no line`);
   // The line as append would write it, without its block id.
   const text = added.text.slice(0, -` ^${added.id}`.length);
   return options.dryRun ? { note, dryRun: true, line: added.line, text } : { note, ...added };
@@ -162,7 +171,7 @@ export function findItem(schema: Schema, vault: string, id: string) {
     }
     const lines = snapshot.text.split(/\r?\n/);
     for (const item of records(schema, parse(snapshot.text), note)) {
-      if (item.record.id === id) found.push({ snapshot, item, text: lines[item.line - 1] });
+      if (item.record.id === id) found.push({ snapshot, item, text: lines[item.line - 1] ?? '' });
     }
   }
   return { found, skipped };
@@ -182,16 +191,17 @@ function editable(schema: Schema, vault: string, id: string, op: string, kind: '
     throw new ShapeError(`no ${op} while a note cannot be read, as it could hold ^${id}: ` +
       skipped.map(({ note, reason }) => `${note}: ${reason}`).join('; '));
   }
-  if (found.length === 0) throw new ShapeError(`no line holds ^${id}`);
+  const [only] = found;
+  if (only === undefined) throw new ShapeError(`no line holds ^${id}`);
   if (found.length > 1) {
     throw new ShapeError(`^${id} stands on more than one line: ${found.map(({ snapshot, item }) => `${snapshot.path}:${item.line}`).join(', ')}`);
   }
-  const [{ snapshot, item }] = found;
+  const { snapshot, item } = only;
   const where = `${snapshot.path}:${item.line}`;
   const root = realpathSync(vault);
   if (rawFolder(root, snapshot.path)) throw new ShapeError(`${where} lies in raw material, not in a note`);
   if (item.kind !== kind) throw new ShapeError(`${where} is ${article(item.kind)}, not ${article(kind)}`);
-  const before = (snapshot.text.match(/[^\n]*\n|[^\n]+$/g) ?? [])[item.line - 1];
+  const before = (snapshot.text.match(/[^\n]*\n|[^\n]+$/g) ?? [])[item.line - 1] ?? '';
   const parts = parseLine(before);
   if (parts?.id !== id || parts.indent !== '') throw new ShapeError(`${where} is no ${kind} line that ends with ^${id}`);
   if (parts.source === undefined) throw new ShapeError(`${where} is the user's line, without a (source: ...) at its end`);

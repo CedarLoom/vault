@@ -26,12 +26,13 @@ async function supersedeCommand(args: string[]): Promise<number> {
   }
   const names = parsed?.tokens.flatMap((token) => (token.kind === 'option' ? [token.name] : [])) ?? [];
   const { date, text, source, ref, yes } = parsed?.values ?? {};
-  if (!parsed || parsed.positionals.length !== 1 || new Set(names).size !== names.length ||
+  const rawId = parsed?.positionals.length === 1 ? parsed.positionals[0] : undefined;
+  if (!parsed || rawId === undefined || new Set(names).size !== names.length ||
     date === undefined || text === undefined || source === undefined) {
     console.error(usage);
     return 2;
   }
-  const id = parsed.positionals[0].replace(/^\^/, '');
+  const id = rawId.replace(/^\^/, '');
   const input = { date, text, source, ...(ref !== undefined && { ref }) };
   let result;
   try {

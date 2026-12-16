@@ -26,10 +26,10 @@ export function rules(root: string): Rule[] {
   }
   const found: Rule[] = [];
   for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
-    const heading = /^#{1,6}\s+(.*\S)/.exec(line);
-    if (heading) found.push({ heading: heading[1], terms: [] });
-    const skip = /^Skip(?: line)?:\s*(.*\S)/i.exec(line);
-    if (skip) found.at(-1)?.terms.push(skip[1].toLowerCase());
+    const heading = /^#{1,6}\s+(.*\S)/.exec(line)?.[1];
+    if (heading !== undefined) found.push({ heading, terms: [] });
+    const skip = /^Skip(?: line)?:\s*(.*\S)/i.exec(line)?.[1];
+    if (skip !== undefined) found.at(-1)?.terms.push(skip.toLowerCase());
   }
   return found;
 }
