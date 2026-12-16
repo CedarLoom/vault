@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { withSchema } from '../../core/test/shipped.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 
@@ -22,6 +23,7 @@ test('forget preview then yes: the preview prints as JSON and writes nothing; --
   const vault = join(dir, 'vault');
   mkdirSync(join(vault, 'people'), { recursive: true });
   mkdirSync(join(vault, 'projects'));
+  withSchema(vault);
   mkdirSync(join(dir, 'config'));
   writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault }));
   writeFileSync(join(vault, 'people', 'Sam Lee.md'), '# Sam Lee\n');

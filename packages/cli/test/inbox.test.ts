@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { schemaFile } from '../../core/test/shipped.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 
@@ -17,7 +18,7 @@ test('sb inbox saves files and text, and a failed item exits 1', () => {
   const run = (args: string[], input = '') =>
     spawnSync(process.execPath, [sb, ...args], { env: { PATH: process.env.PATH, HOME: home }, input, encoding: 'utf8' });
   const vault = join(home, 'brain');
-  expect(run(['init', '--vault', '~/brain']).status).toBe(0);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
   writeFileSync(join(vault, 'projects/shop.md'), '# shop\n');
   writeFileSync(join(home, 'a.txt'), 'A\n');
 

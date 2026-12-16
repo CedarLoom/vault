@@ -1,19 +1,25 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, expect, test } from 'vitest';
+import { withSchema } from '../../core/test/shipped.ts';
 import { type Filters, rebuild, search } from '../src/index.ts';
 
 const golden = fileURLToPath(new URL('../../../test/golden/second-brain/ask/vault', import.meta.url));
 
-// One scratch config folder holds the index of the golden ask vault: no test reaches the real config or vault.
+// One scratch config folder holds the index of a scratch copy of the golden ask vault with the plugin's schema.json: no
+// test reaches the real config or vault.
 let home: string;
+let ask: string;
 beforeAll(() => {
   home = mkdtempSync(join(tmpdir(), 'index-search-'));
-  rebuild(golden, home);
+  ask = mkdtempSync(join(tmpdir(), 'index-search-vault-'));
+  cpSync(golden, ask, { recursive: true });
+  withSchema(ask);
+  rebuild(ask, home);
 });
-afterAll(() => rmSync(home, { recursive: true, force: true }));
+afterAll(() => [home, ask].forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 const ids = (query: string, filters?: Filters) => search(home, query, filters).map((hit) => hit.id);
 
@@ -61,6 +67,7 @@ test('search filters: kind, state and dates narrow the hits of a query', () => {
 
 test('search bounds accept unpadded due and completion dates and compare the calendar days', () => {
   const vault = mkdtempSync(join(tmpdir(), 'index-search-vault-'));
+  withSchema(vault);
   const config = mkdtempSync(join(tmpdir(), 'index-search-'));
   try {
     writeFileSync(join(vault, 'tasks.md'), '## Tasks\n\n' +
@@ -89,6 +96,7 @@ test('a hit cites its note, line and id', () => {
 
 test('a word with a decomposed diacritic finds the composed one, and without it too', () => {
   const vault = mkdtempSync(join(tmpdir(), 'index-search-vault-'));
+  withSchema(vault);
   const config = mkdtempSync(join(tmpdir(), 'index-search-'));
   try {
     mkdirSync(join(vault, 'projects'));

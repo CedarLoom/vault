@@ -1,8 +1,10 @@
 // `sb session start|end`, which hooks/hook.mjs runs on each host's session start and end.
-//   sb session start --templates <folder>   reads one session as JSON on stdin, {folders}, and prints the context it
+//   sb session start --templates <folder> --schema <file>
+//                                           reads one session as JSON on stdin, {folders}, writes the vault's
+//                                           schema.json from the file when it has none, and prints the context it
 //                                           starts with: the vault, the core file of the plugin's templates folder, and
-//                                           the user's rules and goals. An error goes into that text, so the agent can
-//                                           tell the user.
+//                                           the user's rules and goals. An error, such as of the vault's schema.json,
+//                                           goes into that text, so the agent can tell the user.
 //   sb session end                          reads one session as JSON on stdin, {host, sessionId, transcriptPath, cwd,
 //                                           folders, once}, and leaves one pointer to it in the vault's inbox/.
 // The pointer names the session and its transcript; it copies nothing from it. The config's sessions key turns both
@@ -10,7 +12,7 @@
 // no pointer, and touches neither the vault nor the config folder. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { ensureVault, expandHome, isHost, isSessionId, realPath, writePointer } from '@second-brain/core';
+import { createSchema, ensureVault, expandHome, isHost, isSessionId, loadSchema, realPath, writePointer } from '@second-brain/core';
 import type { Config } from '@second-brain/schema';
 import { configFile, configHome, readConfig, resolveVault, updateConfig } from './config.ts';
 
@@ -30,7 +32,7 @@ function guide(vault: string, room: number) {
 
 // The context line a session starts with, empty for a session outside the sessions key. It never throws: an error is
 // surfaced to the session.
-function start(dir: string, folders: unknown) {
+async function start(dir: string, schema: string, folders: unknown) {
   try {
     const parsed = readConfig();
     if (parsed === null) {
@@ -39,6 +41,8 @@ function start(dir: string, folders: unknown) {
     if (outside(parsed.sessions, folders)) return '';
     const config = resolveVault(parsed);
     const vault = ensureVault(config.vault, configFile());
+    await createSchema(configHome(), vault, schema, { client: 'sb' });
+    loadSchema(vault);
     let notice = '';
     if (Object.hasOwn(parsed, 'people')) {
       if (parsed.people === 'roles') {
@@ -112,7 +116,7 @@ function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = fal
   }
 }
 
-const usage = 'usage: sb session start --templates <folder> | sb session end';
+const usage = 'usage: sb session start --templates <folder> --schema <file> | sb session end';
 
 // The session JSON object on stdin.
 function input(): Record<string, unknown> {
@@ -121,16 +125,17 @@ function input(): Record<string, unknown> {
   return value;
 }
 
-export function session(args: string[]): number {
-  const [step, flag, dir, ...rest] = args;
-  const starts = step === 'start' && flag === '--templates' && dir !== undefined && rest.length === 0;
+export async function session(args: string[]): Promise<number> {
+  const [step, flag, dir, schemaFlag, schema, ...rest] = args;
+  const starts = step === 'start' && flag === '--templates' && dir !== undefined && schemaFlag === '--schema' && schema !== undefined &&
+    rest.length === 0;
   if (!starts && (step !== 'end' || args.length !== 1)) {
     console.error(usage);
     return 2;
   }
   try {
     if (starts) {
-      const line = start(dir, input().folders);
+      const line = await start(dir, schema, input().folders);
       if (line !== '') console.log(line);
     } else end(input());
   } catch (error) {

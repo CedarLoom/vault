@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { schemaFile, withSchema } from '../../core/test/shipped.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
@@ -45,7 +46,7 @@ function initialized(config = '.config/second-brain') {
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tuseConfigOnly = true\n');
   const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', SECOND_BRAIN_HOME: join(home, config), ...(process.env.TZ && { TZ: process.env.TZ }) };
   const run = (...args: string[]) => spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
-  expect(run('init', '--vault', '~/second-brain').status).toBe(0);
+  expect(run('init', '--schema', schemaFile, '--vault', '~/second-brain').status).toBe(0);
   return { vault: join(home, 'second-brain'), plugin, run };
 }
 
@@ -101,7 +102,7 @@ test('sb check reports uncommitted vault changes in text and JSON, omits the lin
     ...(process.env.TZ && { TZ: process.env.TZ }),
   };
   const run = (...args: string[]) => spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
-  expect(run('init', '--vault', vault).status).toBe(0);
+  expect(run('init', '--schema', schemaFile, '--vault', vault).status).toBe(0);
 
   // Clean git vault: no Uncommitted: line, exit 0.
   const cleanText = run('check', '--dir', plugin);
@@ -132,6 +133,7 @@ test('sb check --json on the golden health vault: the three keys, the health gol
   const home = folder();
   const vault = join(home, 'vault');
   cpSync(join(tests, 'golden/health'), vault, { recursive: true });
+  withSchema(vault);
   writeFileSync(join(vault, 'inbox/.DS_Store'), 'x');
   for (const file of readdirSync(vault, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())) utimesSync(join(file.parentPath, file.name), old, old);
   writeFileSync(join(vault, 'inbox/fresh.txt'), 'new');
@@ -151,7 +153,11 @@ test('sb check --json on the golden health vault: the three keys, the health gol
 test('validate golden: the validate findings of sb check on each golden vault and the fixture vault', () => {
   const vaults = [...globSync('golden/**/vault', { cwd: tests }).map((dir) => join(tests, dir)), fixture];
   const findings = vaults.flatMap((vault) => {
-    const result = check(vault, ['--dir', repo, '--json']);
+    // A scratch copy with the plugin's schema.json, as setup gives a vault.
+    const copy = folder();
+    cpSync(vault, copy, { recursive: true });
+    withSchema(copy);
+    const result = check(copy, ['--dir', repo, '--json']);
     expect(result.stderr).toBe('');
     return (JSON.parse(result.stdout).validate as { note: string }[]).map((f) => ({ ...f, note: `${relative(tests, vault)}/${f.note}` }));
   });
@@ -163,6 +169,7 @@ test('validate golden: the validate findings of sb check on each golden vault an
 test('sb check exit codes: 1 with findings, 2 on a bad call or an error, and the vault unchanged; the old commands are gone', () => {
   const broken = folder();
   cpSync(fixture, broken, { recursive: true });
+  withSchema(broken);
   const before = files(broken);
   const found = check(broken, ['--dir', repo]);
   expect(found.stdout.split('\n').slice(0, 2)).toEqual([

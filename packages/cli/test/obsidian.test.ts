@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { schemaFile } from '../../core/test/shipped.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -25,7 +26,7 @@ test('sb obsidian prepares and opens the vault; removed tools and plugins comman
   expect(run(['tools', '--dir', plugin]).status).toBe(1);
 
   const vault = join(home, 'brain');
-  expect(run(['init', '--vault', '~/brain']).status).toBe(0);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
   expect(run(['obsidian', 'prepare', '--dir', plugin])).toMatchObject({ status: 0, stdout: 'created Projects.base\ncreated People.base\ncreated Home.md\n' });
   expect(existsSync(join(vault, 'Home.md'))).toBe(true);
   expect(run(['obsidian', 'prepare']).status).toBe(2);

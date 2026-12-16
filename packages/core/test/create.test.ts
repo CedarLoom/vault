@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { writeNotes } from '../src/gateway.ts';
-import { brain, ConflictError } from '../src/index.ts';
+import { ConflictError } from '../src/index.ts';
+import { brain } from './shipped.ts';
 
 // A scratch config folder and vault per test, and a git identity and config of their own: never the real ones.
 let dir: string;

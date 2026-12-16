@@ -1,0 +1,49 @@
+{
+  "type": "second-brain",
+  "version": 1,
+  "kinds": {
+    "task": { "prefix": "t", "heading": "Tasks", "form": "checkbox" },
+    "commitment": { "prefix": "c", "heading": "Commitments", "form": "checkbox" },
+    "decision": { "prefix": "d", "heading": "Decisions", "form": "optionally dated" },
+    "log": { "prefix": "l", "heading": "Log", "form": "dated" },
+    "achievement": { "prefix": "a", "heading": "Wins", "form": "dated" },
+    "claim": { "prefix": "k", "heading": "Claims", "form": "fields" },
+    "meeting": {
+      "prefix": "m",
+      "heading": "Meetings",
+      "meeting": {
+        "level": 3,
+        "folder": "daily",
+        "title": "^\\d\\d:\\d\\d \\S",
+        "form": "HH:MM title",
+        "read": "^(\\d{2}:\\d{2}) (.*?)(?: \\^([A-Za-z0-9-]+))?$"
+      }
+    }
+  },
+  "views": {
+    "Review": {
+      "notes": { "path": "^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$", "date": true, "label": "a daily note, daily/<YYYY-MM-DD>.md" },
+      "line": "^(|### [^\\s#].*|- .*|<!-- health \\{.*\\} -->)$",
+      "place": { "at": "end" }
+    },
+    "Weekly status": {
+      "notes": { "path": "^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$", "date": true, "label": "a daily note, daily/<YYYY-MM-DD>.md" },
+      "line": "^- (?!\\[.\\]).*\\(source: .+\\)$",
+      "place": { "under": ["## Weekly status"], "empty": "- None", "max": { "lines": 20, "why": "so it reads in five minutes" } }
+    },
+    "Health": {
+      "notes": { "path": "^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$", "date": true, "label": "a daily note, daily/<YYYY-MM-DD>.md" },
+      "line": "^(- .*|<!-- health \\{.*\\} -->)$",
+      "place": { "under": ["## Review", "### Health"] }
+    },
+    "Working with": {
+      "notes": { "path": "^people/(?:[^/]+/)?[^/]+\\.md$", "label": "a people note" },
+      "line": "^- (?!\\[.\\]).*\\(source: .+\\)$",
+      "place": { "under": ["## Working with"] }
+    }
+  },
+  "fields": ["criterion", "seen"],
+  "folders": {
+    "people": { "noSymlink": true, "forgettable": true }
+  }
+}

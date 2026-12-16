@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { withSchema } from '../../core/test/shipped.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 const golden = fileURLToPath(new URL('../../../test/golden/second-brain/ask/vault', import.meta.url));
@@ -16,6 +17,7 @@ function home() {
   const dir = mkdtempSync(join(tmpdir(), 'sb-queries-'));
   scratch.push(dir);
   cpSync(golden, join(dir, 'vault'), { recursive: true });
+  withSchema(join(dir, 'vault'));
   mkdirSync(join(dir, 'config'));
   writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault: join(dir, 'vault') }));
   return dir;

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { checkVaultPath, createStarter, ensureVault, privacyWarning, writePointer } from '../src/index.ts';
+import { withSchema } from './shipped.ts';
 
 // A scratch HOME per test, so ~ and the home folder checks never reach the real ones.
 let home: string;
@@ -110,7 +111,9 @@ test('ensureVault creates the missing folders and starter files, keeps the user\
 function starterVault() {
   const config = join(home, 'config');
   mkdirSync(config);
-  return { config, vault: ensureVault(join(home, 'brain'), '/c/config.json', true), plugin: fileURLToPath(new URL('../../..', import.meta.url)) };
+  const vault = ensureVault(join(home, 'brain'), '/c/config.json', true);
+  withSchema(vault);
+  return { config, vault, plugin: fileURLToPath(new URL('../../..', import.meta.url)) };
 }
 
 test('createStarter writes the missing notes through the gateway in one starter commit, keeps a note that is there, and reports where each lands', async () => {
@@ -165,7 +168,7 @@ test('createStarter checks every path before the first write: a fixed or dot fol
   rmSync(join(vault, 'areas'));
   writeFileSync(join(vault, 'reference'), 'a file\n');
   await expect(add([])).rejects.toThrow('reference/Reference.md: reference is not a folder');
-  expect(readdirSync(vault).sort()).toEqual(['.obsidian', 'archive', 'daily', 'dot', 'goals.md', 'inbox', 'notes', 'out', 'people', 'projects', 'reference', 'research', 'rules.md']);
+  expect(readdirSync(vault).sort()).toEqual(['.obsidian', 'archive', 'daily', 'dot', 'goals.md', 'inbox', 'notes', 'out', 'people', 'projects', 'reference', 'research', 'rules.md', 'schema.json']);
   expect(readdirSync(join(vault, 'inbox'))).toEqual([]);
   expect(readdirSync(join(vault, 'projects'))).toEqual([]);
   expect(readdirSync(home).sort()).toEqual(['brain', 'config']);

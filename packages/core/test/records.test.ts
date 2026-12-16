@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { brain, normalized, parse, parseLine, records } from '../src/index.ts';
+import { normalized, parse, parseLine, records } from '../src/index.ts';
+import { brain } from './shipped.ts';
 
 const note = [
   '---', 'date: 2026-12-01', '---', '# 2026-12-01',

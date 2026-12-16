@@ -50,7 +50,7 @@ afterEach(() => {
 });
 
 const schema = (kinds: Schema['kinds'], more: Partial<Schema> = {}): Schema =>
-  ({ kinds, views: {}, listFields: [], guard: () => {}, ...more });
+  ({ kinds, views: {}, listFields: [], guard: () => {}, refused: [], ...more });
 const notes = schema({ note: { prefix: 'n', heading: 'Notes', form: 'optionally dated' } });
 const meeting = { level: 3, folder: 'journal', title: /^\d\d:\d\d \S/, form: 'HH:MM title', read: /^(\d{2}:\d{2}) (.*?)(?: \^([A-Za-z0-9-]+))?$/ };
 

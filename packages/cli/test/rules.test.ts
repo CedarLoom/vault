@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { schemaFile } from '../../core/test/shipped.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 
@@ -16,7 +17,7 @@ test('rules commands: sb rules screen skips and logs a forbidden inbox file, sb 
   const run = (args: string[]) =>
     spawnSync(process.execPath, [sb, ...args], { env: { PATH: process.env.PATH, HOME: home, ...(process.env.TZ && { TZ: process.env.TZ }) }, encoding: 'utf8' });
   const vault = join(home, 'brain');
-  expect(run(['init', '--vault', '~/brain']).status).toBe(0);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
   writeFileSync(join(vault, 'inbox/pay.txt'), 'from #payroll\n');
   writeFileSync(join(vault, 'inbox/plan.txt'), 'the plan\n');

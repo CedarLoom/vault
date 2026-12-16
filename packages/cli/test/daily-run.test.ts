@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'vitest';
+import { schemaFile } from '../../core/test/shipped.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -25,7 +26,7 @@ function scratch() {
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tuseConfigOnly = true\n');
   const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', ...(process.env.TZ && { TZ: process.env.TZ }) };
   const sbRun = (args: string[]) => spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
-  assert.equal(sbRun(['init', '--vault', '~/brain']).status, 0);
+  assert.equal(sbRun(['init', '--schema', schemaFile, '--vault', '~/brain']).status, 0);
   writeFileSync(join(home, '.config/second-brain/config.json'), JSON.stringify({ vault: '~/brain' }));
   const vault = join(home, 'brain');
   const planFile = join(home, 'plan.json');

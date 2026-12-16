@@ -1,5 +1,5 @@
-// `sb forget`: forgets a person of a people/ note, by `## People notes` of templates/core.md and the owner's rules of
-// CedarLoom/second-brain#178 and #327. The plan reads the vault and lists where the person is mentioned: each row of
+// `sb forget`: forgets a person of a note in the forgettable folder of the vault's schema.json, people/ in
+// second-brain's, by `## People notes` of templates/core.md and the owner's rules of CedarLoom/second-brain#178 and #327. The plan reads the vault and lists where the person is mentioned: each row of
 // another note that names the person by the note name, an alias or a link, and, marked unsure, each row that names
 // them only by the first name or by a name another person note shares; and the files whose path, or for inbox/ and
 // archive/ whose text, names them. The forget deletes only the person note, under the vault lock and only while it is
@@ -7,10 +7,10 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { forget as forgetBatch, type Options, outsideVault, read } from './gateway.ts';
-import { brain } from './kinds.ts';
 import { ShapeError } from './ops.ts';
 import { notePaths } from './paths.ts';
 import { decode, key, personNotes, words } from './people.ts';
+import { loadSchema } from './schema.ts';
 
 // A row of a note that names the person: its path, 1-based line number and text without its line ending; `unsure`
 // when it names them only by the first name or a shared name.
@@ -30,10 +30,10 @@ const stays = [
 // The matchers of the person: certain by a name or alias no other person note has, unsure by the first name or a
 // shared name. Each tests a text as people.ts compares names: percent escapes decoded, in NFC, as whole words in any
 // case.
-function matchers(root: string, person: string) {
-  const notes = personNotes(root);
+function matchers(root: string, folder: string, person: string) {
+  const notes = personNotes(root, folder);
   const own = notes.find((entry) => entry.path === person);
-  if (!own) throw new ShapeError(`${person} is no person note of people/`);
+  if (!own) throw new ShapeError(`${person} is no person note of ${folder}/`);
   const others = new Set(notes.filter((entry) => entry.path !== person).flatMap((entry) => entry.names));
   const parts = key(person.slice(0, -'.md'.length).split('/').at(-1)!).split(' ');
   const first = parts.length > 1 && !own.names.includes(parts[0]) ? [parts[0]] : [];
@@ -49,11 +49,16 @@ function matchers(root: string, person: string) {
   };
 }
 
-// The plan of the forget, read from the vault now: its preview and the snapshot of the person note. Throws ShapeError
-// for a call the forget refuses, and an error for a note it cannot read.
+// The plan of the forget, read from the vault now: its preview, the snapshot of the person note and the vault's schema.
+// Throws ShapeError for a call the forget refuses, such as for a note outside the forgettable folder, and an error for a
+// note it cannot read.
 function plan(home: string, vault: string, person: string) {
   const root = outsideVault(home, vault);
-  if (!/^people\/(?:[^/]+\/)?[^/]+\.md$/.test(person)) throw new ShapeError(`a forget takes a person note of people/: ${person}`);
+  const schema = loadSchema(vault);
+  const folder = schema.forgettable;
+  if (folder === undefined) throw new ShapeError(`the vault's schema.json names no forgettable folder: ${person}`);
+  const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!new RegExp(`^${escaped}/(?:[^/]+/)?[^/]+\\.md$`).test(person)) throw new ShapeError(`a forget takes a person note of ${folder}/: ${person}`);
   const snapshot = read(vault, person);
   // The person note by its file: on a volume that ignores case, notePaths may list it as People/<name>.md.
   const self = statSync(join(root, person), { bigint: true });
@@ -61,7 +66,7 @@ function plan(home: string, vault: string, person: string) {
     const stat = lstatSync(join(root, path), { bigint: true });
     return stat.ino === self.ino && stat.dev === self.dev;
   };
-  const { names, sure, maybe } = matchers(root, person);
+  const { names, sure, maybe } = matchers(root, folder, person);
   const named = (text: string) => sure(text) || maybe(text);
   const mentions: Mention[] = [];
   for (const note of notePaths(root)) {
@@ -74,7 +79,7 @@ function plan(home: string, vault: string, person: string) {
     });
   }
   const preview: ForgetPreview = { person, names, delete: person, mentions, files: files(root, named, isSelf), stays };
-  return { preview, snapshot };
+  return { preview, snapshot, schema };
 }
 
 // The files whose path names the person, surely or not, the person note aside, and the files of inbox/ and archive/
@@ -105,15 +110,15 @@ function files(root: string, names: (text: string) => boolean, isSelf: (path: st
 // `sb forget <person>` without `--yes`: the preview of the forget (plan), after a dry run of its batch, so the
 // gateway's checks run first. It writes nothing.
 export async function previewForget(home: string, vault: string, person: string, options: Options) {
-  const { preview, snapshot } = plan(home, vault, person);
-  await forgetBatch(brain, home, vault, snapshot, { ...options, dryRun: true });
+  const { preview, snapshot, schema } = plan(home, vault, person);
+  await forgetBatch(schema, home, vault, snapshot, { ...options, dryRun: true });
   return preview;
 }
 
 // `sb forget <person> --yes`: deletes the person note, which under the vault lock must still be the note read; else
 // ConflictError, and nothing is written. Returns the preview, whose mentions were read before the lock.
 export async function forgetPerson(home: string, vault: string, person: string, options: Options) {
-  const { preview, snapshot } = plan(home, vault, person);
-  await forgetBatch(brain, home, vault, snapshot, options);
+  const { preview, snapshot, schema } = plan(home, vault, person);
+  await forgetBatch(schema, home, vault, snapshot, options);
   return preview;
 }

@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { commitMoves, moveFile, type NoteWrite, writeNotes } from '../src/gateway.ts';
 import {
-  type Addition, append, brain, read, startRepository, supersedeDecision, uncommitted, type VaultEvent,
+  type Addition, append, read, startRepository, supersedeDecision, uncommitted, type VaultEvent,
 } from '../src/index.ts';
+import { brain, withSchema } from './shipped.ts';
 
 // A test sets `fault.renameSync` to stand in for the gateway's, `real` being node's.
 type RenameSync = (from: string, to: string) => void;
@@ -420,6 +421,7 @@ const supersedeIt = () => supersedeDecision(home, vault, 'd000001', successor, {
 
 test('supersede: one commit that names the old id and the new one and changes only the note', async () => {
   writeFileSync(note, `${plain}\n## Decisions\n\n${decision}`);
+  withSchema(vault);
   const start = repository();
   const result = await supersedeIt();
   expect(git(vault, 'rev-parse', 'HEAD^').trim()).toBe(start);

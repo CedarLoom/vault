@@ -8,8 +8,8 @@ import {
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import {
-  brain, ConflictError, type Item, normalized, noteKind, notePaths, parse, read, records, type Snapshot,
-  unfenced, type VaultEvent,
+  ConflictError, type Item, loadSchema, normalized, noteKind, notePaths, parse, read, records, type Schema, type Snapshot,
+  unfenced, type VaultEvent, type VaultRules,
 } from '@second-brain/core';
 import { SCHEMA, SCHEMA_VERSION, TABLES } from './schema.ts';
 
@@ -95,13 +95,14 @@ function* identified(path: string, items: Item[], held: (block: string) => boole
 
 // Resolves the ids search assigns against the current vault without opening the index.
 export function findIndexedItem(vault: string, id: string) {
+  const schema = loadSchema(vault);
   const skipped: Skipped[] = [];
   const taken = new Set<string>();
   let found: { note: string; line: number; text: string; record: Item['record'] } | undefined;
   for (const note of notePaths(vault)) {
     const snapshot = readable(vault, note, skipped);
     if (!snapshot || found) continue;
-    const items = records(brain, parse(snapshot.text), note);
+    const items = records(schema, parse(snapshot.text), note);
     for (const entry of identified(note, items, (block) => taken.has(block))) {
       if (entry.id === id) {
         const { line, record } = entry.item;
@@ -114,7 +115,7 @@ export function findIndexedItem(vault: string, id: string) {
   return { found, skipped };
 }
 
-function readNote(snapshot: Snapshot): Read {
+function readNote(schema: Schema, snapshot: Snapshot): Read {
   const { path, text } = snapshot;
   // A byte order mark counts only at the start of the file, so a later line that starts with one opens no fence.
   const source = text.replace(/^\uFEFF/, '');
@@ -126,7 +127,7 @@ function readNote(snapshot: Snapshot): Read {
     lines: lines.slice(parsed.front?.lines.length ?? 0), mtime: mtime(snapshot),
     hash: sha('sha256', text),
   };
-  return { note, items: records(brain, parsed, path) };
+  return { note, items: records(schema, parsed, path) };
 }
 
 // Whether notePaths lists the path: a Markdown file outside inbox/ and archive/, without a hidden part, a symbolic
@@ -240,7 +241,7 @@ function validity(row: ItemRow): [string | null, string | null] {
 // - a later note whose block id a changed note now holds, as the first note in path order keeps it;
 // - a note with a copy of a block id that a changed note no longer holds, as the first copy gets it.
 // The decisions that a changed row supersedes, or did, get their end again.
-function update(db: DatabaseSync, vault: string, paths: string[], listed: (path: string) => boolean,
+function update(db: DatabaseSync, vault: string, schema: Schema, paths: string[], listed: (path: string) => boolean,
   cache = new Map<string, Snapshot>()) {
   const statements = new Map<string, StatementSync>();
   const sql = (text: string) => statements.get(text) ?? statements.set(text, db.prepare(text)).get(text)!;
@@ -260,7 +261,7 @@ function update(db: DatabaseSync, vault: string, paths: string[], listed: (path:
     for (let path; (path = queue.pop()) !== undefined;) {
       if (work.has(path)) continue;
       const snapshot = cache.get(path) ?? (listed(path) ? readable(vault, path) : undefined);
-      const read = snapshot === undefined ? null : readNote(snapshot);
+      const read = snapshot === undefined ? null : readNote(schema, snapshot);
       work.set(path, read);
       const name = all('SELECT name FROM notes WHERE path = ?', path)[0]?.name;
       const old = name === undefined ? [] :
@@ -349,18 +350,20 @@ function update(db: DatabaseSync, vault: string, paths: string[], listed: (path:
   for (const id of ends) end.run(id);
 }
 
-// Empties the index and fills it from the vault.
-function fill(db: DatabaseSync, vault: string) {
+// Empties the index and fills it from the vault, by the vault's schema, whose hash it keeps.
+function fill(db: DatabaseSync, vault: string, schema: VaultRules) {
   for (const table of TABLES) db.exec(`DELETE FROM ${table}`);
   const paths = notePaths(vault);
   const listed = new Set(paths);
-  update(db, vault, paths, (path) => listed.has(path));
+  update(db, vault, schema, paths, (path) => listed.has(path));
   db.prepare('INSERT INTO meta VALUES (?, ?)').run('schema_version', SCHEMA_VERSION);
+  db.prepare('INSERT INTO meta VALUES (?, ?)').run('vault_schema', schema.hash);
 }
 
-// Runs `change` on the index in `home`/index.sqlite in one transaction, so a reader sees the old or the new index and
-// never a part. An index of another schema version, or none yet, is filled from the vault instead.
-function transact(vault: string, home: string, change: (db: DatabaseSync) => void) {
+// Runs `change` on the index in `home`/index.sqlite in one transaction, by the vault's schema.json, so a reader sees
+// the old or the new index and never a part. An index of another schema version or of another schema.json, or none
+// yet, is filled from the vault instead.
+function transact(vault: string, home: string, change: (db: DatabaseSync, schema: VaultRules) => void) {
   // The native real paths, in the case stored on disk, so ~/Brain on a case-insensitive volume is still the vault ~/brain.
   const up = relative(realpathSync.native(vault), realpathSync.native(home));
   if (up.split(sep)[0] !== '..' && !isAbsolute(up)) {
@@ -373,6 +376,7 @@ function transact(vault: string, home: string, change: (db: DatabaseSync) => voi
       throw new Error(`${path} is a symbolic link; the index is written to regular files outside the vault only`);
     }
   }
+  const schema = loadSchema(vault);
   // The index holds the text of the user's notes: only its owner reads it. SQLite gives its -wal and -shm files the
   // mode of the database file.
   closeSync(openSync(file, 'a', 0o600));
@@ -384,8 +388,8 @@ function transact(vault: string, home: string, change: (db: DatabaseSync) => voi
     db.exec('BEGIN IMMEDIATE');
     try {
       const hasMeta = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'meta'").get();
-      const version = hasMeta && db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value;
-      if (version === SCHEMA_VERSION) change(db);
+      const meta = (key: string) => hasMeta && db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value;
+      if (meta('schema_version') === SCHEMA_VERSION && meta('vault_schema') === schema.hash) change(db, schema);
       else {
         // Every table the file holds goes, those of older versions too; dropping a virtual table drops its shadow tables.
         // notes goes last, so the tables that reference it are gone before its rows would cascade into them.
@@ -393,7 +397,7 @@ function transact(vault: string, home: string, change: (db: DatabaseSync) => voi
           AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name = 'notes'`).all() as { name: string }[];
         for (const { name } of tables) db.exec(`DROP TABLE IF EXISTS "${name.replaceAll('"', '""')}"`);
         db.exec(SCHEMA);
-        fill(db, vault);
+        fill(db, vault, schema);
       }
       db.exec('COMMIT');
     } catch (error) {
@@ -407,13 +411,13 @@ function transact(vault: string, home: string, change: (db: DatabaseSync) => voi
 
 // Empties the index in `home`/index.sqlite and fills it from the vault.
 export function rebuild(vault: string, home: string) {
-  transact(vault, home, (db) => fill(db, vault));
+  transact(vault, home, (db, schema) => fill(db, vault, schema));
 }
 
 // Updates the index to the vault: the rows of each note whose hash changed, which is new or which is gone, and of the
 // notes that depend on them. A note whose hash is unchanged keeps its rows and gets its new mtime.
 export function sync(vault: string, home: string) {
-  transact(vault, home, (db) => {
+  transact(vault, home, (db, schema) => {
     const paths = notePaths(vault);
     const listed = new Set<string>();
     const stored = new Map((db.prepare('SELECT path, hash, mtime FROM notes').all() as { path: string; hash: string; mtime: number }[])
@@ -432,7 +436,7 @@ export function sync(vault: string, home: string) {
       }
     }
     const gone = [...stored.keys()].filter((path) => !listed.has(path));
-    update(db, vault, [...cache.keys(), ...gone], (path) => listed.has(path), cache);
+    update(db, vault, schema, [...cache.keys(), ...gone], (path) => listed.has(path), cache);
   });
 }
 
@@ -443,5 +447,5 @@ export function sync(vault: string, home: string) {
 export function apply(vault: string, home: string, event: VaultEvent) {
   if (event.type === 'rule.blocked') return;
   if (event.type === 'person.forgotten') return sync(vault, home);
-  transact(vault, home, (db) => update(db, vault, [onDisk(vault, event.note)], (path) => isNote(vault, path)));
+  transact(vault, home, (db, schema) => update(db, vault, schema, [onDisk(vault, event.note)], (path) => isNote(vault, path)));
 }

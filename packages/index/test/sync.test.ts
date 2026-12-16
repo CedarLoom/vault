@@ -1,12 +1,13 @@
 import {
-  existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
+  cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { append, brain, read as readNote } from '@second-brain/core';
+import { append, read as readNote } from '@second-brain/core';
 import { afterEach, expect, test } from 'vitest';
+import { brain, withSchema } from '../../core/test/shipped.ts';
 import { apply, rebuild, sync } from '../src/index.ts';
 
 const golden = fileURLToPath(new URL('../../../test/golden/', import.meta.url));
@@ -30,6 +31,15 @@ function vault(files: Record<string, string>) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
   }
+  withSchema(dir);
+  return dir;
+}
+
+// A scratch copy of a golden vault with the plugin's schema.json, as setup gives a vault.
+function copy(source: string) {
+  const dir = folder();
+  cpSync(source, dir, { recursive: true });
+  withSchema(dir);
   return dir;
 }
 
@@ -113,15 +123,16 @@ test.each([
   ['second-brain/ingest/vault', { project: 2 }, { task: 2 }],
   ['log-vault/vault', { daily: 2, project: 1 }, { achievement: 4 }],
 ])('rebuild counts the notes and items per kind of golden %s', (path, notes, items) => {
-  const db = build(join(golden, path));
+  const db = build(copy(join(golden, path)));
   expect(counts(db, 'notes')).toEqual(notes);
   expect(counts(db, 'items')).toEqual(items);
 });
 
 test('two rebuilds give identical row dumps', () => {
   const home = folder();
+  const ask = copy(join(golden, 'second-brain/ask/vault'));
   const dump = () => {
-    rebuild(join(golden, 'second-brain/ask/vault'), home);
+    rebuild(ask, home);
     const db = read(home);
     const tables = ['notes', 'aliases', 'items', 'links', 'fts', 'meta'];
     const all = Object.fromEntries(tables.map((table) => [table, rows(db, `SELECT * FROM ${table} ORDER BY rowid`)]));
@@ -180,7 +191,7 @@ test('a block id copied to a second line keeps the first line; the copy gets a p
 });
 
 test('an fts5 match on the golden rebuild returns its one row', () => {
-  const db = build(join(golden, 'second-brain/ask/vault'));
+  const db = build(copy(join(golden, 'second-brain/ask/vault')));
   expect(rows(db, "SELECT id, kind, note, text FROM fts WHERE fts MATCH 'leipzig'")).toEqual([{
     id: 'h:f99119b186d463444b768848e2d6ffbf05a3fe66', kind: 'decision', note: 'projects/web-shop.md',
     text: '2026-11-27: Orders ship from the Leipzig warehouse.',
@@ -188,7 +199,7 @@ test('an fts5 match on the golden rebuild returns its one row', () => {
 });
 
 test('links resolve names, aliases and wikilinks to notes', () => {
-  const db = build(join(golden, 'second-brain/daily/vault'));
+  const db = build(copy(join(golden, 'second-brain/daily/vault')));
   const sam = 'h:3dd2b53c374bacda7faae54635770f3e196d6622';
   expect(rows(db, "SELECT src, dst, rel FROM links WHERE rel NOT IN ('belongs_to', 'derived_from') ORDER BY rel, src"))
     .toEqual([
@@ -201,7 +212,7 @@ test('links resolve names, aliases and wikilinks to notes', () => {
 
 test('the index is readable only by its owner', () => {
   const home = folder();
-  rebuild(join(golden, 'second-brain/ingest/vault'), home);
+  rebuild(copy(join(golden, 'second-brain/ingest/vault')), home);
   expect(statSync(join(home, 'index.sqlite')).mode & 0o777).toBe(0o600);
 });
 
@@ -396,4 +407,16 @@ test('sync gives the rows of a rebuild after changes that reach unchanged notes'
   expect(rows(read(home), "SELECT dst, rel FROM links WHERE src = 'projects/h.md' ORDER BY dst")).toEqual([
     { dst: 'Store', rel: 'links_to' }, { dst: 'people/Riya.md', rel: 'links_to' },
   ]);
+});
+
+test('schema.json change: a sync after the vault\'s schema.json changed rebuilds the index by the new one', () => {
+  const source = vault({ 'projects/a.md': '## Notes\n\n- Paid the rent (source: chat) ^n1abc\n' });
+  const home = folder();
+  rebuild(source, home);
+  expect(rows(read(home), 'SELECT id FROM items')).toEqual([]);
+  const schema = JSON.parse(readFileSync(join(source, 'schema.json'), 'utf8'));
+  schema.kinds.note = { prefix: 'n', heading: 'Notes', form: 'optionally dated' };
+  writeFileSync(join(source, 'schema.json'), JSON.stringify(schema));
+  sync(source, home);
+  expect(rows(read(home), 'SELECT id, kind, note FROM items')).toEqual([{ id: 'n1abc', kind: 'note', note: 'projects/a.md' }]);
 });

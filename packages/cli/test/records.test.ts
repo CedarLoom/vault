@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import { whileLocked } from './held.ts';
+import { withSchema } from '../../core/test/shipped.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 
@@ -20,6 +21,7 @@ function home() {
   mkdirSync(join(dir, 'vault', 'daily'));
   writeFileSync(join(dir, 'vault', 'projects', 'shop.md'), '# Shop\n');
   writeFileSync(join(dir, 'vault', 'daily', '2026-12-13.md'), '# 2026-12-13\n');
+  withSchema(join(dir, 'vault'));
   mkdirSync(join(dir, 'config'));
   writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault: join(dir, 'vault') }));
   return dir;

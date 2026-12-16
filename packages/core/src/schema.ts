@@ -1,5 +1,10 @@
 // The schema of a vault the write gateway and records read: its record kinds, its views and the guard of its batches.
-// The gateway names no kind, view or folder of its own; the caller passes the schema, such as second-brain's (kinds.ts).
+// The gateway names no kind, view or folder of its own; the caller passes the schema, which loadSchema reads from the
+// vault's schema.json (packages/schema VaultSchema).
+import { createHash } from 'node:crypto';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { issueText, VaultSchema } from '@second-brain/schema';
 
 // How the text of a record's list line reads: with a checkbox such as `- [ ]`, after a YYYY-MM-DD date, after an
 // optional date, or as fields only with no text beside them.
@@ -21,12 +26,14 @@ export type ViewSpec = {
   place: { at: 'end' } | { under: string[]; empty?: string; max?: { lines: number; why: string } };
 };
 // `listFields` are the fields a record reads as a list also with one value. `guard`, given the vault's real path,
-// throws to refuse a batch: it runs before the screen and again under the vault lock.
+// throws to refuse a batch: it runs before the screen and again under the vault lock, as does the check of `refused`,
+// the top-level folders, in any case, whose notes take no write.
 export type Schema = {
   kinds: Readonly<Record<string, KindSpec>>;
   views: Readonly<Record<string, ViewSpec>>;
   listFields: readonly string[];
   guard: (root: string) => void;
+  refused: readonly string[];
 };
 
 // A text the gateway writes as one line or heading: not empty, without a line break, not starting with `#`.
@@ -39,9 +46,12 @@ function stateless(what: string, regex: RegExp) {
 // Throws for a schema whose kinds and views the gateway could not tell apart or place: two kinds of one prefix or
 // heading, more than one meeting kind, a prefix that is not one lowercase ASCII letter, a kind heading or view name
 // that is empty, holds a line break or starts with `#`, a meeting level outside 3 to 6, a meeting folder that is empty
-// or holds a slash or line break, a view's heading path or empty line with a line break, or a regex with the g or y
-// flag. The gateway and records check the schema on each call.
+// or holds a slash or line break, a view's heading path or empty line with a line break, a regex with the g or y
+// flag, or a refused folder that is empty or holds a slash. The gateway and records check the schema on each call.
 export function checkSchema(schema: Schema) {
+  for (const folder of schema.refused) {
+    if (folder === '' || /[/\\]/.test(folder)) throw new Error(`the refused folder ${JSON.stringify(folder)} is empty or holds a slash`);
+  }
   const prefixes = new Map<string, string>();
   const headings = new Map<string, string>();
   let meeting: string | undefined;
@@ -81,4 +91,96 @@ export function checkSchema(schema: Schema) {
 export function meetingOf(schema: Schema) {
   const found = Object.entries(schema.kinds).find(([, spec]) => spec.meeting !== undefined);
   return found && { kind: found[0], heading: found[1].heading, ...found[1].meeting! };
+}
+
+// A schema loaded from a vault: `forgettable` names the one folder whose notes `sb forget` deletes, if any, and `hash`
+// is the sha256 of schema.json, so a change of it rebuilds the index.
+export type VaultRules = Schema & { forgettable?: string; hash: string };
+
+const noSchema = (vault: string) =>
+  `no schema.json in the vault ${vault}: run the brain-setup skill, or sb init --vault ${vault} --schema <file>`;
+
+// The schema of the text of a schema.json, as the vault's schema.json or a file setup copies; `file` names it in an
+// error. Throws for text that is no JSON, breaks VaultSchema or holds a regex that does not compile, for a forgettable
+// folder without noSymlink or more than one, and for a schema checkSchema refuses.
+export function parseSchema(text: string, file: string): VaultRules {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${file}: ${(error as Error).message}`);
+  }
+  const parsed = VaultSchema.safeParse(data);
+  if (!parsed.success) throw new Error(`${file}: ${issueText('', parsed.error.issues[0])}`);
+  const { kinds, views, fields, folders } = parsed.data;
+  const regex = (what: string, source: string) => {
+    try {
+      return new RegExp(source);
+    } catch (error) {
+      throw new Error(`${file}: ${what} is no valid regex: ${(error as Error).message}`);
+    }
+  };
+  const rules = Object.entries(folders);
+  const forgettable = rules.filter(([, rule]) => rule.forgettable).map(([name]) => name);
+  if (forgettable.length > 1) throw new Error(`${file}: more than one forgettable folder: ${forgettable.join(', ')}`);
+  for (const name of forgettable) {
+    // forget reads the folder's notes through a link its scan of the vault skips (people.ts).
+    if (!folders[name].noSymlink) throw new Error(`${file}: the forgettable folder ${name} needs noSymlink`);
+  }
+  const linked = rules.filter(([, rule]) => rule.noSymlink).map(([name]) => name);
+  const schema: VaultRules = {
+    kinds: Object.fromEntries(Object.entries(kinds).map(([kind, spec]) => [kind, 'meeting' in spec ? {
+      ...spec,
+      meeting: {
+        ...spec.meeting, title: regex(`kinds.${kind}.meeting.title`, spec.meeting.title),
+        read: regex(`kinds.${kind}.meeting.read`, spec.meeting.read),
+      },
+    } : spec])),
+    views: Object.fromEntries(Object.entries(views).map(([view, spec]) => [view, {
+      ...spec, notes: { ...spec.notes, path: regex(`views.${view}.notes.path`, spec.notes.path) }, line: regex(`views.${view}.line`, spec.line),
+    }])),
+    listFields: fields,
+    // A folder behind a symbolic link, by its name in any case, as a volume that ignores case finds it.
+    guard: (root) => {
+      for (const name of readdirSync(root)) {
+        const folder = linked.find((each) => each.toLowerCase() === name.toLowerCase());
+        if (folder !== undefined && lstatSync(join(root, name)).isSymbolicLink()) {
+          throw new Error(`the ${folder} folder ${name}/ of the vault is a symbolic link: make it a folder`);
+        }
+      }
+    },
+    refused: rules.filter(([, rule]) => rule.refuse).map(([name]) => name),
+    ...(forgettable.length > 0 && { forgettable: forgettable[0] }),
+    hash: createHash('sha256').update(text).digest('hex'),
+  };
+  try {
+    checkSchema(schema);
+  } catch (error) {
+    throw new Error(`${file}: ${(error as Error).message}`);
+  }
+  return schema;
+}
+
+// The schema of the vault's schema.json, read from the vault's real path: a regular file, no symbolic link. Throws for a
+// missing file or vault, with how to create it, and for one parseSchema refuses; another error, such as the macOS
+// privacy block, keeps its own text.
+export function loadSchema(vault: string) {
+  const file = join(vault, 'schema.json');
+  let fd;
+  try {
+    fd = openSync(join(realpathSync(vault), 'schema.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') throw new Error(noSchema(vault));
+    if (code === 'ELOOP') throw new Error(`${file} is a symbolic link: make it a file`);
+    throw error;
+  }
+  let text;
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${file} is not a regular file`);
+    text = readFileSync(fd, 'utf8');
+  } finally {
+    closeSync(fd);
+  }
+  return parseSchema(text, file);
 }

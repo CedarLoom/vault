@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { withSchema } from '../../core/test/shipped.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
@@ -30,6 +31,7 @@ function vaultOf() {
     writeFileSync(to, readFileSync(join(golden, 'before', file), 'utf8').replaceAll('DATE', today()));
     utimesSync(to, old, old);
   }
+  withSchema(vault);
   const env = { PATH: process.env.PATH, HOME: home, SECOND_BRAIN_HOME: join(home, 'config'), ...(process.env.TZ && { TZ: process.env.TZ }) };
   const run = (...args: string[]) => spawnSync(process.execPath, [sb, ...args], { env, encoding: 'utf8' });
   return { home, vault, run };
@@ -40,7 +42,7 @@ test('daily apply golden: sb daily apply on the golden plan writes what the scri
   const r = run('daily', 'apply', join(golden, 'plan.json'), '--dir', repo);
   expect(r.status, r.stderr).toBe(0);
   const ids = /( \^[a-z][0-9a-z]{6})$/gm;
-  const got = Object.fromEntries(files(vault).map((file) => [file.replaceAll(today(), 'DATE'), readFileSync(join(vault, file), 'utf8').replaceAll(today(), 'DATE')]));
+  const got = Object.fromEntries(files(vault).filter((file) => file !== 'schema.json').map((file) => [file.replaceAll(today(), 'DATE'), readFileSync(join(vault, file), 'utf8').replaceAll(today(), 'DATE')]));
   const want = Object.fromEntries(files(join(golden, 'after')).map((file) => [file, readFileSync(join(golden, 'after', file), 'utf8')]));
   expect(Object.keys(got)).toEqual(Object.keys(want));
   for (const file of Object.keys(want)) expect(got[file].replace(ids, ''), file).toBe(want[file]);

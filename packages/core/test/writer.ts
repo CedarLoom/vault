@@ -1,6 +1,7 @@
 // A writer process of the gateway test: appends `count` log lines tagged `tag` to the note, one write each, and reads
 // the note again after each conflict. Arguments: vault, config folder, note path, tag, count.
-import { append, brain, ConflictError, read } from '../src/index.ts';
+import { append, ConflictError, read } from '../src/index.ts';
+import { brain } from './shipped.ts';
 
 const [vault, home, path, tag, count] = process.argv.slice(2);
 for (let i = 0; i < Number(count); i++) {

@@ -1,11 +1,14 @@
 // The setup commands of `sb`: the config folder ($SECOND_BRAIN_HOME) names exactly one vault.
-//   sb init --vault <path> [--git] [--profile personal|shared|team]
-//                                        writes the config once, then creates the vault and, where it has
-//                                        none, its git repository with a first commit of its notes; --git starts one
-//                                        also inside another repository; --profile sets the profile of a new config,
-//                                        personal when left out, or changes it in a config that names the same vault,
-//                                        whose stored profile a rerun without --profile keeps
-//   sb ensure                            creates what is missing of the configured vault and prints its path
+//   sb init --vault <path> [--schema <file>] [--git] [--profile personal|shared|team]
+//                                        writes the config once, then creates the vault, its schema.json from the
+//                                        file when it has none, and, where it has none, its git repository with a
+//                                        first commit of its notes and schema.json; without --schema the vault must
+//                                        hold a schema.json; --git starts one also inside another repository;
+//                                        --profile sets the profile of a new config, personal when left out, or
+//                                        changes it in a config that names the same vault, whose stored profile a
+//                                        rerun without --profile keeps
+//   sb ensure [--schema <file>]          creates what is missing of the configured vault, its schema.json from the
+//                                        file included, and prints its path
 //   sb starter --dir <plugin folder> [add <id> [<from>=<to>...]]
 //                                        lists the starters of the plugin folder's starters/, one per line with its notes,
 //                                        or creates the missing notes of one in the vault, a note or folder renamed by
@@ -15,8 +18,8 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  checkVaultPath, createStarter, ensureVault, gitStatus, notePaths, privacyWarning, read, type Snapshot, startRepository,
-  starters,
+  checkVaultPath, createSchema, createStarter, ensureVault, gitStatus, loadSchema, notePaths, privacyWarning, read,
+  type Snapshot, startRepository, starters,
 } from '@second-brain/core';
 import { Profile } from '@second-brain/schema';
 import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
@@ -70,11 +73,11 @@ async function repository(vault: string, nested: boolean) {
   return `git: started the repository at ${sha}${skipped.length > 0 ? `, without the notes it could not read: ${skipped.join(', ')}` : ''}`;
 }
 
-const init = command('init', 'usage: sb init --vault <path> [--git] [--profile personal|shared|team]', async (args) => {
+const init = command('init', 'usage: sb init --vault <path> [--schema <file>] [--git] [--profile personal|shared|team]', async (args) => {
   let values;
   try {
     let tokens;
-    ({ values, tokens } = parseArgs({ args, tokens: true, options: { vault: { type: 'string' }, git: { type: 'boolean' }, profile: { type: 'string' } } }));
+    ({ values, tokens } = parseArgs({ args, tokens: true, options: { vault: { type: 'string' }, schema: { type: 'string' }, git: { type: 'boolean' }, profile: { type: 'string' } } }));
     // parseArgs keeps the last value of an option given twice: refuse it, so no value is lost.
     const names = tokens.flatMap((token) => (token.kind === 'option' ? [token.name] : []));
     if (new Set(names).size !== names.length) return undefined;
@@ -88,10 +91,14 @@ const init = command('init', 'usage: sb init --vault <path> [--git] [--profile p
   if (config !== null && config.vault !== vault) {
     throw new Error(`${configFile()} already names the vault ${config.vault}; set SECOND_BRAIN_HOME to another folder for a second brain`);
   }
+  // A vault that gets no schema.json from --schema must hold one already.
+  if (values.schema === undefined) loadSchema(vault);
   // The vault and its repository first: a vault that cannot be created leaves no config behind that names it. A
   // profile change of a configured vault creates no vault: its folder may be moved or on a drive that is not mounted.
   ensureVault(vault, configFile(), config === null || profile === undefined);
   mkdirSync(configHome(), { recursive: true });
+  // Before the repository, so its first commit holds it.
+  if (values.schema !== undefined) await createSchema(configHome(), vault, values.schema, { client: 'sb' });
   // On stderr: stdout stays the vault path.
   console.error(await repository(vault, values.git === true));
   if (config === null) {
@@ -106,9 +113,12 @@ const init = command('init', 'usage: sb init --vault <path> [--git] [--profile p
   return vault;
 });
 
-const ensure = command('ensure', 'usage: sb ensure', (args) => {
-  if (args.length > 0) return undefined;
-  return ensureVault(configured().vault, configFile());
+const ensure = command('ensure', 'usage: sb ensure [--schema <file>]', async (args) => {
+  const [flag, file, ...rest] = args;
+  if (args.length > 0 && (flag !== '--schema' || file === undefined || rest.length > 0)) return undefined;
+  const vault = ensureVault(configured().vault, configFile());
+  if (file !== undefined) await createSchema(configHome(), vault, file, { client: 'sb' });
+  return vault;
 });
 
 const starter = command('starter', 'usage: sb starter --dir <plugin folder> [add <id> [<from>=<to>...]]', async (args) => {

@@ -18,8 +18,8 @@ import { basename, join } from 'node:path';
 import { type Addition, commitMoves, ConflictError, inboxFolder, moveFile, type NoteWrite, type Options, outsideVault, textsOf, writeNotes } from './gateway.ts';
 import { CONFLICT, healthStep, INGEST } from './health.ts';
 import { inboxFiles, isGeneral, mdFiles, mergedAway, named, projectNotes, projectShaped } from './inbox.ts';
-import { brain, type Kind } from './kinds.ts';
 import { audit, skip } from './rules.ts';
+import { loadSchema } from './schema.ts';
 import { holds, rules as readRules } from './screen.ts';
 import { fenced, levels, rowsOf, sectionRows } from './sections.ts';
 import { DUE, isDate } from './values.ts';
@@ -27,7 +27,7 @@ import { findTranscript } from './vault.ts';
 
 // The headings of templates/core.md the plan may add lines under, by note folder, with the record kind of each; the
 // `Working with` lines of a people note are a view. Meetings go through meetings, the review is the run's.
-const HEADINGS: Record<string, Record<string, Kind | 'Working with'>> = {
+const HEADINGS: Record<string, Record<string, string>> = {
   projects: { Log: 'log', Tasks: 'task', Decisions: 'decision', Wins: 'achievement', Commitments: 'commitment' },
   people: { 'Working with': 'Working with', Log: 'log' },
   daily: { Wins: 'achievement', Commitments: 'commitment' },
@@ -442,6 +442,7 @@ function review(home: string, vault: string, date: string, plan: Plan, healthLin
 // refuses to file one again and takes it only as a duplicate.
 export async function* applyPlan(home: string, vault: string, templates: string, raw: unknown, date: string, options: Options) {
   outsideVault(home, vault);
+  const schema = loadSchema(vault);
   const checked = checkPlan(home, vault, raw);
   const name = `daily/${date}.md`;
   // The review is appended at the end, where a code fence that never closes would hide its Health block from later runs.
@@ -499,7 +500,7 @@ export async function* applyPlan(home: string, vault: string, templates: string,
   const home_ = created.map((note): NoteWrite => ({ note: 'Home.md', kind: 'home', project: note.slice('projects/'.length, -'.md'.length) }));
   const weekly: NoteWrite[] = plan.weekly ? [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Weekly status', lines: plan.weekly }] : [];
   // A line the screen finds is left out and reported, and the run goes on.
-  const { changed, skipped } = await writeNotes(brain, home, vault, 'plan', [...writes, ...home_, ...weekly], { ...options, drop: true });
+  const { changed, skipped } = await writeNotes(schema, home, vault, 'plan', [...writes, ...home_, ...weekly], { ...options, drop: true });
   for (const f of plan.files) for (const note of new Set(f.writes.map((w) => w.note))) if (changed.includes(note)) yield `added ${f.file} to ${note}`;
   const homeText = changed.includes('Home.md') ? readFileSync(join(vault, 'Home.md'), 'utf8') : '';
   for (const note of created) if (homeText.includes(`![[${note.slice(0, -'.md'.length)}#Tasks]]`)) yield `Tasks embed of ${note} in Home.md`;
@@ -535,7 +536,7 @@ export async function* applyPlan(home: string, vault: string, templates: string,
       const own = f.duplicate && f.hash !== null && filedHashes(home, vault).get(f.hash) === `inbox/${f.file}`;
       let dest;
       try {
-        dest = await moveFile(brain, home, vault, { from: `inbox/${f.file}`, date }, { ...options, guard });
+        dest = await moveFile(schema, home, vault, { from: `inbox/${f.file}`, date }, { ...options, guard });
       } catch (error) {
         if (!changed) throw error;
         yield error as Error;
@@ -554,13 +555,13 @@ export async function* applyPlan(home: string, vault: string, templates: string,
     yield error as Error;
   }
   if (stopped) throw stopped.error;
-  const health = await healthStep(home, vault, templates, date, archived, options);
+  const health = await healthStep(schema, home, vault, templates, date, archived, options);
   for (const done of health.done) yield `health: ${done.slice(2)}`;
   if (health.uncommitted) yield health.uncommitted;
   const tasks = dueTasks(vault, date);
   for (const message of tasks.errors) yield new Error(message);
   const body = review(home, vault, date, plan, health.lines, tasks.lines);
-  const written = await writeNotes(brain, home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Review', lines: body.lines, screen: body.screen }], { ...options, drop: true });
+  const written = await writeNotes(schema, home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Review', lines: body.lines, screen: body.screen }], { ...options, drop: true });
   for (const message of written.skipped) yield new Error(message);
   yield `review in ${name}`;
   yield `files left in inbox/: ${inboxFiles(vault).filter((f) => INGEST.test(f)).length}`;
@@ -572,8 +573,9 @@ export async function applyWeekly(home: string, vault: string, raw: unknown, dat
   if (!raw || typeof raw !== 'object' || Object.keys(raw).join() !== 'weekly' || !Array.isArray((raw as { weekly: unknown }).weekly)) {
     throw new Error('a weekly plan holds only the key "weekly", a list of lines');
   }
+  const schema = loadSchema(vault);
   const plan = checkPlan(home, vault, raw);
   const name = `daily/${date}.md`;
-  const { changed, skipped } = await writeNotes(brain, home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Weekly status', lines: plan.weekly ?? [] }], { ...options, drop: true });
+  const { changed, skipped } = await writeNotes(schema, home, vault, 'view', [{ note: name, fresh: `# ${date}\n`, kind: 'view', view: 'Weekly status', lines: plan.weekly ?? [] }], { ...options, drop: true });
   return [...(changed.length > 0 ? [`weekly status in ${name}`] : []), ...skipped.map((message) => new Error(message))];
 }

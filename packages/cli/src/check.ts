@@ -9,9 +9,11 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { brain, check as health, ConflictError, noteKind, notePaths, parse, read, records, summary, uncommitted } from '@second-brain/core';
-import { DailyFront, LineRecord, OrganizationFront, PersonFront, ProjectFront, ResearchFront } from '@second-brain/schema';
-import { configFile, issueText, loadConfig } from './config.ts';
+import {
+  check as health, ConflictError, loadSchema, noteKind, notePaths, parse, read, records, summary, uncommitted, type VaultRules,
+} from '@second-brain/core';
+import { DailyFront, issueText, LineRecord, OrganizationFront, PersonFront, ProjectFront, ResearchFront } from '@second-brain/schema';
+import { configFile, loadConfig } from './config.ts';
 
 type Finding = { kind: 'parse' | 'schema'; note: string; line: number; message: string };
 
@@ -30,7 +32,7 @@ const usage = 'usage: sb check --dir <plugin folder> [--json]';
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, ' ').trim();
 const at = (path: PropertyKey[]) => path.map(String).join('.');
 
-function validate(vault: string, path: string): Finding[] {
+function validate(rules: VaultRules, vault: string, path: string): Finding[] {
   const findings: Finding[] = [];
   const add = (kind: Finding['kind'], line: number, message: string) =>
     findings.push({ kind, note: path, line, message: oneLine(message) });
@@ -56,7 +58,7 @@ function validate(vault: string, path: string): Finding[] {
       add('schema', line, issueText('front matter', issue));
     }
   }
-  for (const { kind, line, record, error } of records(brain, note, path)) {
+  for (const { kind, line, record, error } of records(rules, note, path)) {
     if (error !== undefined) {
       add('parse', line, error);
       continue;
@@ -92,7 +94,8 @@ export function checkCommand(args: string[]): number {
     if (config === null) throw new Error(`no config at ${configFile()}; run: sb init --vault <path>`);
     const { vault } = config;
     if (!existsSync(vault)) throw new Error(`the vault folder ${vault} is missing`);
-    const findings = notePaths(vault).filter((path) => path !== 'goals.md' && path !== 'rules.md').flatMap((path) => validate(vault, path));
+    const schema = loadSchema(vault);
+    const findings = notePaths(vault).filter((path) => path !== 'goals.md' && path !== 'rules.md').flatMap((path) => validate(schema, vault, path));
     // Sorted by note in code unit order, then by line; a stable sort keeps the order of one line's findings.
     findings.sort((a, b) => (a.note < b.note ? -1 : a.note > b.note ? 1 : a.line - b.line));
     // Every check, whatever the cadence: an on-demand report lists what the daily run counted on any day.

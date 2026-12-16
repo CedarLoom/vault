@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 import {
   addAchievement, ConflictError, previewSupersede, read, RuleError, ShapeError, supersedeDecision, type VaultEvent,
 } from '../src/index.ts';
+import { withSchema } from './shipped.ts';
 
 // A scratch config folder and vault per test: never the real ones.
 let dir: string;
@@ -21,6 +22,7 @@ beforeEach(() => {
   home = join(dir, 'home');
   mkdirSync(join(vault, 'projects'), { recursive: true });
   mkdirSync(home);
+  withSchema(vault);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 

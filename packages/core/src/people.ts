@@ -1,5 +1,6 @@
-// The names of the person notes in people/, as forget.ts compares them, and the people folder check of every batch.
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+// The names of the person notes in the forgettable folder of the vault's schema, such as people/, as forget.ts compares
+// them.
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
@@ -26,11 +27,11 @@ export const decode = (text: string) => text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (r
   }
 });
 
-// Each person note of people/: its path, and its name and aliases folded by `key`, without an empty one.
-export function personNotes(root: string) {
+// Each person note of `folder`, such as people/: its path, and its name and aliases folded by `key`, without an empty one.
+export function personNotes(root: string, folder: string) {
   let paths;
   try {
-    paths = notePaths(root, 'people');
+    paths = notePaths(root, folder);
   } catch (error) {
     if (code(error) === 'ENOENT') return [];
     throw error;
@@ -39,20 +40,9 @@ export function personNotes(root: string) {
     const name = path.slice(0, -'.md'.length).split('/').at(-1)!;
     const front = parse(readFileSync(join(root, path), 'utf8')).front;
     // Its aliases are unknown, so one of them could reach the vault. The path could name the person.
-    if (front && 'error' in front) throw new Error('a note in people/ has broken front matter: run sb check --dir <plugin folder>');
+    if (front && 'error' in front) throw new Error(`a note in ${folder}/ has broken front matter: run sb check --dir <plugin folder>`);
     const aliases = [front?.data.aliases].flat().filter((alias): alias is string => typeof alias === 'string');
     const names = [name, ...aliases].map(key).filter((each) => each.trim() !== '');
     return { path, names };
   });
-}
-
-// A people folder behind a symbolic link: forget's scan of the vault (notePaths) skips a linked folder while
-// personNotes reads through it, so a forget would miss mentions. The vault takes no write. Its name in any case, as a
-// volume that ignores case finds it. Second-brain's schema guard (kinds.ts).
-export function peopleFolder(root: string) {
-  for (const name of readdirSync(root)) {
-    if (name.toLowerCase() === 'people' && lstatSync(join(root, name)).isSymbolicLink()) {
-      throw new Error(`the people folder ${name}/ of the vault is a symbolic link: make it a folder`);
-    }
-  }
 }

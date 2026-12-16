@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { schemaFile } from '../../core/test/shipped.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 
@@ -28,11 +29,11 @@ test('setup commands: init and ensure create the vault and keep other config key
   const vault = join(home, 'brain');
   expect(run(['ensure']).stderr).toBe(`sb ensure: no config at ${file}; run: sb init --vault <path>\n`);
 
-  const init = run(['init', '--vault', '~/brain']);
+  const init = run(['init', '--schema', schemaFile, '--vault', '~/brain']);
   expect(init.stderr).toMatch(/^git: started the repository at [0-9a-f]{40}\n$/);
   expect([init.status, init.stdout]).toEqual([0, `${vault}\n`]);
   expect(config()).toEqual({ vault, profile: 'personal' });
-  expect(readdirSync(vault).sort()).toEqual(['.git', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md']);
+  expect(readdirSync(vault).sort()).toEqual(['.git', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md', 'schema.json']);
   expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('# Goals\n\nWhat you want to achieve at work, and who should see it.\n');
 
   // ensure recreates what is missing and keeps the user's files; init again with the same vault changes nothing.
@@ -41,7 +42,7 @@ test('setup commands: init and ensure create the vault and keep other config key
   expect([run(['ensure']).status, run(['ensure']).stdout]).toEqual([0, `${vault}\n`]);
   expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('mine\n');
   expect(existsSync(join(vault, 'inbox'))).toBe(true);
-  expect(run(['init', '--vault', vault]).status).toBe(0);
+  expect(run(['init', '--schema', schemaFile, '--vault', vault]).status).toBe(0);
   expect(config()).toEqual({ vault, profile: 'personal' });
 
   // The removed templates subcommand no longer exists.
@@ -50,7 +51,7 @@ test('setup commands: init and ensure create the vault and keep other config key
   const before = readFileSync(file, 'utf8');
 
   // A bad call prints the usage and changes nothing.
-  for (const args of [['init'], ['init', '--vault', '~/brain', '--offline'], ['ensure', '--online']]) {
+  for (const args of [['init'], ['init', '--schema', schemaFile, '--vault', '~/brain', '--offline'], ['ensure', '--online']]) {
     const result = run(args);
     expect(result.status, args.join(' ')).toBe(2);
     expect(result.stderr, args.join(' ')).toMatch(/^usage: sb /);
@@ -61,33 +62,33 @@ test('setup commands: init and ensure create the vault and keep other config key
 test('on macOS sb init prints the privacy warning and sets up the vault', { skip: process.platform !== 'darwin' }, () => {
   const { home, run, config } = setup();
   const vault = join(home, 'Documents/brain');
-  const init = run(['init', '--vault', '~/Documents/brain']);
+  const init = run(['init', '--schema', schemaFile, '--vault', '~/Documents/brain']);
   expect(init.stderr).toMatch(new RegExp('^git: started the repository at [0-9a-f]{40}\n' +
     'the vault is under ~/Documents: macOS privacy protection blocks scheduled jobs there, so a scheduled daily run could not read or write it\n$'));
   expect([init.status, init.stdout]).toEqual([0, `${vault}\n`]);
   expect(config()).toEqual({ vault, profile: 'personal' });
-  expect(readdirSync(vault).sort()).toEqual(['.git', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md']);
+  expect(readdirSync(vault).sort()).toEqual(['.git', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md', 'schema.json']);
 });
 
 test('init takes no second vault and leaves no config behind a vault it cannot create; a bad config stops ensure', () => {
   const { home, run, file } = setup();
   const other = join(home, 'private-config');
-  expect(run(['init', '--vault', '~/work']).status).toBe(0);
-  expect(run(['init', '--vault', '~/private'], { SECOND_BRAIN_HOME: other }).status).toBe(0);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/work']).status).toBe(0);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/private'], { SECOND_BRAIN_HOME: other }).status).toBe(0);
   expect(run(['ensure'], { SECOND_BRAIN_HOME: other }).stdout).toBe(`${join(home, 'private')}\n`);
-  const second = run(['init', '--vault', '~/private']);
+  const second = run(['init', '--schema', schemaFile, '--vault', '~/private']);
   expect(second.status).toBe(2);
   expect(second.stderr).toBe(`sb init: ${file} already names the vault ${join(home, 'work')}; set SECOND_BRAIN_HOME to another folder for a second brain\n`);
   expect(existsSync(join(home, 'private/inbox'))).toBe(true);
 
   const fresh = join(home, 'fresh-config');
-  expect(run(['init', '--vault', 'brain'], { SECOND_BRAIN_HOME: fresh }).stderr).toBe('sb init: the vault path must be absolute or start with ~/: brain\n');
-  for (const vault of ['~', '~/', '/']) expect(run(['init', '--vault', vault], { SECOND_BRAIN_HOME: fresh }).stderr, vault).toMatch(/a folder of its own/);
-  expect(run(['init', '--vault', '~/brain'], { SECOND_BRAIN_HOME: 'conf' }).stderr).toBe('sb init: SECOND_BRAIN_HOME must be an absolute path: conf\n');
+  expect(run(['init', '--schema', schemaFile, '--vault', 'brain'], { SECOND_BRAIN_HOME: fresh }).stderr).toBe('sb init: the vault path must be absolute or start with ~/: brain\n');
+  for (const vault of ['~', '~/', '/']) expect(run(['init', '--schema', schemaFile, '--vault', vault], { SECOND_BRAIN_HOME: fresh }).stderr, vault).toMatch(/a folder of its own/);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain'], { SECOND_BRAIN_HOME: 'conf' }).stderr).toBe('sb init: SECOND_BRAIN_HOME must be an absolute path: conf\n');
   mkdirSync(join(home, 'locked'));
   chmodSync(join(home, 'locked'), 0o500);
   try {
-    expect(run(['init', '--vault', '~/locked/brain'], { SECOND_BRAIN_HOME: fresh }).status).toBe(2);
+    expect(run(['init', '--schema', schemaFile, '--vault', '~/locked/brain'], { SECOND_BRAIN_HOME: fresh }).status).toBe(2);
   } finally {
     chmodSync(join(home, 'locked'), 0o700);
   }
@@ -104,27 +105,27 @@ test('init takes no second vault and leaves no config behind a vault it cannot c
 test('init --profile: a new config takes it; a rerun changes only the profile, and creates no vault that is missing', () => {
   const { home, run, file, config } = setup();
   const vault = join(home, 'brain');
-  const usage = 'usage: sb init --vault <path> [--git] [--profile personal|shared|team]\n';
-  const team = run(['init', '--vault', '~/team', '--profile', 'team'], { SECOND_BRAIN_HOME: join(home, 'team-config') });
+  const usage = 'usage: sb init --vault <path> [--schema <file>] [--git] [--profile personal|shared|team]\n';
+  const team = run(['init', '--schema', schemaFile, '--vault', '~/team', '--profile', 'team'], { SECOND_BRAIN_HOME: join(home, 'team-config') });
   expect([team.status, team.stdout]).toEqual([0, `${join(home, 'team')}\n`]);
   expect(JSON.parse(readFileSync(join(home, 'team-config/config.json'), 'utf8'))).toEqual({ vault: join(home, 'team'), profile: 'team' });
   for (const args of [['--profile', 'x'], ['--profile', 'shared', '--profile', 'team'], ['--vault', '~/other']]) {
-    const refused = run(['init', '--vault', '~/brain', ...args]);
+    const refused = run(['init', '--schema', schemaFile, '--vault', '~/brain', ...args]);
     expect([refused.status, refused.stderr], args.join(' ')).toEqual([2, usage]);
   }
   expect(existsSync(vault) || existsSync(join(home, 'other')) || existsSync(file)).toBe(false);
 
-  expect(run(['init', '--vault', '~/brain']).status).toBe(0);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
   writeFileSync(file, JSON.stringify({ ...config(), sessions: 'off', mine: { kept: true } }));
-  expect(run(['init', '--vault', '~/brain', '--profile', 'team']).status).toBe(0);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain', '--profile', 'team']).status).toBe(0);
   expect(config()).toEqual({ vault, profile: 'team', sessions: 'off', mine: { kept: true } });
-  expect(run(['init', '--vault', '~/brain']).status).toBe(0);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
   expect(config().profile).toBe('team');
 
   // The vault folder moved away: a profile change refuses, as sb ensure does, and writes nothing.
   const before = readFileSync(file, 'utf8');
   renameSync(vault, join(home, 'moved'));
-  const moved = run(['init', '--vault', '~/brain', '--profile', 'shared']);
+  const moved = run(['init', '--schema', schemaFile, '--vault', '~/brain', '--profile', 'shared']);
   expect([moved.status, moved.stdout, moved.stderr]).toEqual([2, '', `sb init: the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in ${file}, or run sb init with it to create an empty vault there\n`]);
   expect(existsSync(vault)).toBe(false);
   expect(readFileSync(file, 'utf8')).toBe(before);
@@ -137,7 +138,7 @@ test('init --profile keeps a symlinked config a symlink, with its mode', () => {
   writeFileSync(join(home, 'dotfiles/config.json'), JSON.stringify({ vault: '~/brain' }), { mode: 0o600 });
   mkdirSync(join(home, '.config/second-brain'), { recursive: true });
   symlinkSync(join(home, 'dotfiles/config.json'), file);
-  expect(run(['init', '--vault', '~/brain', '--profile', 'team']).status).toBe(0);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain', '--profile', 'team']).status).toBe(0);
   expect(lstatSync(file).isSymbolicLink()).toBe(true);
   expect(statSync(file).mode & 0o777).toBe(0o600);
   expect(JSON.parse(readFileSync(join(home, 'dotfiles/config.json'), 'utf8'))).toEqual({ vault: '~/brain', profile: 'team' });
@@ -152,18 +153,18 @@ test('init starts git: a first commit of the vault\'s notes, or why none, and th
   mkdirSync(join(vault, 'projects'), { recursive: true });
   writeFileSync(join(vault, 'projects/billing.md'), '# Billing\n');
   writeFileSync(join(vault, 'projects/bad.md'), Buffer.from([0xff, 0x0a]));
-  const started = run(['init', '--vault', vault]);
+  const started = run(['init', '--schema', schemaFile, '--vault', vault]);
   expect([started.status, started.stdout]).toEqual([0, `${vault}\n`]);
   expect(started.stderr).toMatch(/^git: started the repository at [0-9a-f]{40}, without the notes it could not read: projects\/bad\.md \(.+\)\n$/);
   expect(git(vault, 'log', '--format=%s')).toBe('sb: start the repository with 3 notes');
-  expect(git(vault, 'show', '--name-only', '--format=', 'HEAD').split('\n')).toEqual(['goals.md', 'projects/billing.md', 'rules.md']);
-  expect(run(['init', '--vault', vault]).stderr).toBe('git: the vault keeps its repository\n');
+  expect(git(vault, 'show', '--name-only', '--format=', 'HEAD').split('\n')).toEqual(['goals.md', 'projects/billing.md', 'rules.md', 'schema.json']);
+  expect(run(['init', '--schema', schemaFile, '--vault', vault]).stderr).toBe('git: the vault keeps its repository\n');
 
   // No identity: no repository, the reason, and the config all the same.
   const other = setup();
   writeFileSync(join(other.home, '.gitconfig'), '[user]\n\tuseConfigOnly = true\n');
   const none = { GIT_AUTHOR_NAME: '', GIT_AUTHOR_EMAIL: '', GIT_COMMITTER_NAME: '', GIT_COMMITTER_EMAIL: '' };
-  const bare = other.run(['init', '--vault', '~/brain'], none);
+  const bare = other.run(['init', '--schema', schemaFile, '--vault', '~/brain'], none);
   expect([bare.status, bare.stderr]).toEqual([0, 'git: no identity, set user.name and user.email; the vault gets no commits until it has a repository\n']);
   expect(existsSync(join(other.home, 'brain/.git'))).toBe(false);
   expect(other.config().vault).toBe(join(other.home, 'brain'));
@@ -171,9 +172,48 @@ test('init starts git: a first commit of the vault\'s notes, or why none, and th
   // Inside another repository: none, unless --git says yes.
   const third = setup();
   spawnSync('git', ['init', '-q'], { cwd: third.home, env: { PATH: process.env.PATH ?? '', HOME: third.home, GIT_CONFIG_NOSYSTEM: '1' } });
-  const inside = third.run(['init', '--vault', '~/brain']);
+  const inside = third.run(['init', '--schema', schemaFile, '--vault', '~/brain']);
   expect(inside.stderr).toBe(`git: inside the repository ${third.home}; the vault gets no commits until it has a repository (sb init --git)\n`);
   expect(existsSync(join(third.home, 'brain/.git'))).toBe(false);
-  expect(third.run(['init', '--vault', '~/brain', '--git']).stderr).toMatch(/^git: started the repository at [0-9a-f]{40}\n$/);
+  expect(third.run(['init', '--schema', schemaFile, '--vault', '~/brain', '--git']).stderr).toMatch(/^git: started the repository at [0-9a-f]{40}\n$/);
   expect(config().vault).toBe(vault);
+});
+
+test('schema.json init: init --schema writes a missing schema.json and keeps one that is there, ensure --schema commits a missing one alone, and init without it refuses', () => {
+  const { home, run, file } = setup();
+  const env = { PATH: process.env.PATH ?? '', HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
+  const vault = join(home, 'brain');
+  const git = (...args: string[]) => spawnSync('git', args, { cwd: vault, env, encoding: 'utf8' }).stdout.trim();
+  const schema = join(vault, 'schema.json');
+  const shipped = readFileSync(schemaFile, 'utf8');
+  const bare = run(['init', '--vault', '~/brain']);
+  expect([bare.status, bare.stderr]).toEqual([2, `sb init: no schema.json in the vault ${vault}: run the brain-setup skill, or sb init --vault ${vault} --schema <file>\n`]);
+  expect([existsSync(vault), existsSync(file)]).toEqual([false, false]);
+
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
+  expect(readFileSync(schema, 'utf8')).toBe(shipped);
+  expect(git('show', '--name-only', '--format=%s', 'HEAD').split('\n')).toEqual(['sb: start the repository with 2 notes', '', 'goals.md', 'rules.md', 'schema.json']);
+
+  // A schema.json the user changed stays byte for byte.
+  const mine = shipped.replace('"type": "second-brain"', '"type": "mine"');
+  writeFileSync(schema, mine);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
+  expect(run(['ensure', '--schema', schemaFile]).status).toBe(0);
+  expect(readFileSync(schema, 'utf8')).toBe(mine);
+
+  // A vault that lacks one gets it from ensure in a commit of its own.
+  rmSync(schema);
+  git('commit', '-qam', 'gone');
+  const ensured = run(['ensure', '--schema', schemaFile]);
+  expect([ensured.status, ensured.stdout, ensured.stderr]).toEqual([0, `${vault}\n`, '']);
+  expect(readFileSync(schema, 'utf8')).toBe(shipped);
+  expect(git('show', '--name-status', '--format=%s', 'HEAD')).toBe('sb: schema.json\n\nA\tschema.json');
+
+  // A file that is no valid schema writes nothing.
+  rmSync(schema);
+  git('commit', '-qam', 'gone again');
+  writeFileSync(join(home, 'bad.json'), '{"type": "x", "version": 1}');
+  const bad = run(['ensure', '--schema', join(home, 'bad.json')]);
+  expect([bad.status, bad.stderr]).toEqual([2, `sb ensure: ${join(home, 'bad.json')}: kinds: Invalid input: expected record, received undefined\n`]);
+  expect([existsSync(schema), git('log', '-1', '--format=%s')]).toEqual([false, 'gone again']);
 });

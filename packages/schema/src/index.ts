@@ -182,5 +182,43 @@ export const Config = z.looseObject({
 });
 export type Config = z.infer<typeof Config>;
 
+// <vault>/schema.json: the record kinds, views, list fields and folder rules of the vault, which the core compiles into
+// the schema of its writes (packages/core schema.ts). Each regex is a string, compiled without flags. A kind takes a
+// line form or, for the meeting kind, a meeting; a folder is one name of the vault's top level.
+const regex = z.string();
+export const VaultSchema = z.strictObject({
+  type: z.string(),
+  version: z.literal(1),
+  kinds: z.record(z.string(), z.union([
+    z.strictObject({ prefix: z.string(), heading: z.string(), form: z.enum(['checkbox', 'dated', 'optionally dated', 'fields']) }),
+    z.strictObject({
+      prefix: z.string(), heading: z.string(),
+      meeting: z.strictObject({ level: z.int(), folder: z.string(), title: regex, form: z.string(), read: regex }),
+    }),
+  ])),
+  views: z.record(z.string(), z.strictObject({
+    notes: z.strictObject({ path: regex, date: z.boolean().optional(), label: z.string() }),
+    line: regex,
+    place: z.union([
+      z.strictObject({ at: z.literal('end') }),
+      z.strictObject({
+        under: z.array(z.string()), empty: z.string().optional(),
+        max: z.strictObject({ lines: z.int().positive(), why: z.string() }).optional(),
+      }),
+    ]),
+  })),
+  fields: z.array(z.string()),
+  folders: z.record(z.string().regex(/^[^/\\]+$/), z.strictObject({
+    refuse: z.boolean().optional(), forgettable: z.boolean().optional(), noSymlink: z.boolean().optional(),
+  })),
+});
+export type VaultSchema = z.infer<typeof VaultSchema>;
+
+// A schema issue as one text: what failed, the path of the failing part and the message.
+export function issueText(what: string, issue: { path: PropertyKey[]; message: string }) {
+  const where = [what, issue.path.map(String).join('.')].filter(Boolean).join(' ');
+  return where === '' ? issue.message : `${where}: ${issue.message}`;
+}
+
 // The JSON Schema of what a schema accepts. It leaves out the owe-or-wait check of Commitment, which zod alone makes.
 export const jsonSchema = (schema: z.ZodType) => z.toJSONSchema(schema, { io: 'input' });

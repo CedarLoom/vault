@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { schemaFile } from '../../core/test/shipped.ts';
 
 const sb = fileURLToPath(new URL('../src/sb.ts', import.meta.url));
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
@@ -21,11 +22,11 @@ function setup(config: Record<string, unknown>) {
   mkdirSync(configDir);
   writeFileSync(join(configDir, 'config.json'), JSON.stringify({ vault, ...config }, null, 2));
   const env = { PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: configDir };
-  const start = () => spawnSync(process.execPath, [sb, 'session', 'start', '--templates', templates], {
+  const start = () => spawnSync(process.execPath, [sb, 'session', 'start', '--templates', templates, '--schema', schemaFile], {
     env, input: JSON.stringify({ folders: [vault] }), encoding: 'utf8',
   });
   const readCfg = () => JSON.parse(readFileSync(join(configDir, 'config.json'), 'utf8'));
-  return { start, readCfg };
+  return { start, readCfg, vault };
 }
 
 test('roles notice once: people "roles" prints one notice and drops the key; other values drop quietly; missing key gets none', () => {
@@ -55,4 +56,18 @@ test('roles notice once: people "roles" prints one notice and drops the key; oth
   const plainRun = plain.start();
   expect([plainRun.stderr, plainRun.status]).toEqual(['', 0]);
   expect(plainRun.stdout).not.toContain('roles mode is gone');
+});
+
+test('schema.json session start: a session start writes a missing schema.json, keeps one that is there and names an invalid one', () => {
+  const { start, vault } = setup({});
+  const schema = join(vault, 'schema.json');
+  expect(existsSync(schema)).toBe(false);
+  const first = start();
+  expect([first.stderr, first.status]).toEqual(['', 0]);
+  expect(first.stdout).toMatch(/^second-brain vault: /);
+  expect(readFileSync(schema, 'utf8')).toBe(readFileSync(schemaFile, 'utf8'));
+  writeFileSync(schema, '{}');
+  const second = start();
+  expect([second.stdout, second.stderr, second.status]).toEqual([`second-brain: ${schema}: type: Invalid input: expected string, received undefined\n`, '', 0]);
+  expect(readFileSync(schema, 'utf8')).toBe('{}');
 });

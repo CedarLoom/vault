@@ -7,7 +7,8 @@
 // writeNotes writes several notes in one batch and one commit: record lines, meetings, new notes, the views of the
 // schema and the Home.md entry of a new project. moveFile moves one inbox file to the archive under the lock and with no
 // commit, as raw material stays out of git; commitMoves records a run's moves in one empty commit that names no file.
-// The record kinds, views and the guard of a batch come from the schema the caller passes (schema.ts).
+// The record kinds, views and the guard of a batch come from the schema the caller passes (schema.ts). createSchema
+// writes the vault's schema.json when it is missing.
 import { randomBytes, randomInt } from 'node:crypto';
 import {
   accessSync, type BigIntStats, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, linkSync,
@@ -20,7 +21,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { commit, first, GIT_TIMEOUT_MS, prepare } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
-import { checkSchema, meetingOf, type Schema } from './schema.ts';
+import { checkSchema, meetingOf, parseSchema, type Schema } from './schema.ts';
 import { breaking, rules } from './screen.ts';
 import { addLines, fenced, homeEntry, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
@@ -458,6 +459,21 @@ function recordOf(op: Op, client: string, steps: Step[]): Batch {
   return { client, op, ids: steps.flatMap((step) => step.added.map((entry) => entry.id)) };
 }
 
+// The schema's guard of a batch, given the vault's real path `root`, then the refused folders: a note whose path, as it
+// lands through the real folders, starts with a refused folder in any case takes no write, such as through a link or
+// in another case.
+function fence(schema: Schema, vault: string, root: string, notes: string[]) {
+  schema.guard(root);
+  if (schema.refused.length === 0) return;
+  const fold = (name: string) => name.normalize('NFC').toLowerCase();
+  const refused = new Set(schema.refused.map(fold));
+  for (const note of notes) {
+    const { folder, missing, name } = locateNew(vault, note);
+    const top = relative(root, join(folder, ...missing, name)).split(sep)[0];
+    if (refused.has(fold(top))) throw new Error(`${note} lands in ${top}/, a folder the vault's schema.json refuses writes to`);
+  }
+}
+
 // Runs a batch on the notes `steps` returns, `note` naming them in an error. `texts(root)`, given the vault's real
 // path, returns the new lines the screen reads; `validate` throws for a change the gateway refuses by its shape;
 // `steps(write)` checks the notes and returns their changes, none when nothing changes. Under the lock, git's checks
@@ -470,7 +486,8 @@ function recordOf(op: Op, client: string, steps: Step[]): Batch {
 // below when there is one. Throws RuleError, and writes nothing to the vault, when a line breaks a rule of the screen
 // (refuse); ConflictError, and writes nothing, when a note changed after it was read or, for a create, exists;
 // LockError when the lock stays held for `wait` ms; an error, and writes nothing, when the schema is not valid
-// (checkSchema) or its guard throws, before the screen or under the lock; an error that names the note when its commit
+// (checkSchema), its guard throws or one of `targets`, the batch's notes, lands in a refused folder (fence), before
+// the screen or under the lock; an error that names the note when its commit
 // failed, after its events. A dry run runs the checks of the lines and the notes without the lock and returns the
 // steps' lines. It checks no write access (lock, a read-only note) and writes no note, folder, commit or event; a batch
 // the screen refuses throws its RuleError without them. With `drop`, a line the screen finds is left out instead:
@@ -479,14 +496,14 @@ function recordOf(op: Op, client: string, steps: Step[]): Batch {
 // `rule.blocked` event (blocked), not in a dry run; a batch with no write left writes nothing. A found text whose line
 // `drop` cannot remove refuses the batch.
 async function batch(
-  schema: Schema, home: string, vault: string, note: string, op: Op, texts: (root: string) => string[],
+  schema: Schema, home: string, vault: string, note: string, targets: string[], op: Op, texts: (root: string) => string[],
   { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS, onEvent, dryRun }: Options,
   validate: () => void, steps: (write: boolean) => Step[], eventsOf: (added: Added[], at: string) => VaultEvent[],
   drop?: (found: Map<string, string>) => { removed: number; left: boolean },
 ) {
   checkSchema(schema);
   const root = outsideVault(home, vault);
-  schema.guard(root);
+  fence(schema, vault, root, targets);
   // Before the validation, whose errors quote the text.
   const left = new Set<string>();
   let found;
@@ -520,7 +537,7 @@ async function batch(
   let result;
   try {
     // Again under the lock: a change, such as a link, made while the batch waited for it.
-    schema.guard(root);
+    fence(schema, vault, root, targets);
     const list = steps(true);
     if (list.length === 0) return [];
     // Before the write, so an error of git writes nothing.
@@ -597,7 +614,7 @@ export async function append(schema: Schema, home: string, snapshot: Snapshot, a
   const note = snapshot.path;
   if (given.length === 0) return [];
   const file = locate(snapshot.vault, note);
-  return batch(schema, home, snapshot.vault, note, 'append',
+  return batch(schema, home, snapshot.vault, note, [note], 'append',
     () => given.map((item) => item.text),
     options,
     () => given.forEach((item) => validate(schema, item)),
@@ -674,7 +691,7 @@ export async function supersede(schema: Schema, home: string, snapshot: Snapshot
   const { kind, id, line, before, after, text, check } = change;
   const edited = after.replace(/\r?\n$/, '');
   const item: Addition = { kind, text };
-  const added = await batch(schema, home, snapshot.vault, note, 'supersede',
+  const added = await batch(schema, home, snapshot.vault, note, [note], 'supersede',
     () => [edited, text],
     options,
     () => {
@@ -717,7 +734,7 @@ function remove(file: string, path: string, read: Stat) {
 export async function forget(schema: Schema, home: string, vault: string, snapshot: Snapshot, options: Options) {
   checkClient(options.client);
   const file = locate(vault, snapshot.path);
-  return batch(schema, home, vault, 'the forget', 'forget', () => [], options, () => {},
+  return batch(schema, home, vault, 'the forget', [snapshot.path], 'forget', () => [], options, () => {},
     (write) => {
       const now = current(file, snapshot, write);
       const path = relative(realpathSync(vault), file).split(sep).join('/');
@@ -1028,7 +1045,7 @@ export async function writeNotes(
     writes.push(...rest);
     return { removed, left: writes.length > 0 };
   };
-  await batch(schema, home, vault, notes.length === 1 ? notes[0] : `the ${op}`, op, texts, options, () => writes.forEach((write) => checkWrite(schema, write)), steps,
+  await batch(schema, home, vault, notes.length === 1 ? notes[0] : `the ${op}`, [...notes], op, texts, options, () => writes.forEach((write) => checkWrite(schema, write)), steps,
     (added, at) => added.map(({ id }): VaultEvent => ({
       type: 'item.added', id, kind: kindOf.get(id)!, note: out.find((entry) => entry.id === id)!.note, client: options.client, at,
     })), options.drop ? drop : undefined);
@@ -1060,7 +1077,8 @@ export async function moveFile(schema: Schema, home: string, vault: string, move
   checkClient(options.client);
   const { from, date } = move;
   let dest = '';
-  await batch(schema, home, vault, from, 'move', () => [], options, () => {
+  // A move writes no note, so no refused folder applies.
+  await batch(schema, home, vault, from, [], 'move', () => [], options, () => {
     if (inboxFolder(from) === undefined) throw new Error(`${from} is not a file in inbox/ or one of its folders`);
     if (!isDate(date)) throw new Error(`an archive date is YYYY-MM-DD: ${date}`);
   }, () => {
@@ -1160,11 +1178,46 @@ export async function commitMoves(
   }
 }
 
+// Writes the vault's schema.json from the file `from` when the vault has none, and returns whether it did. The file is
+// checked first (parseSchema) and goes in under the vault lock by an exclusive create, so an existing schema.json, or
+// a link by that name, stays as it is. In a vault with a repository it is committed alone as `<client>: schema.json`,
+// after the user's state of the path (git.ts prepare); without one the vault just gets the file. Throws for a file
+// that is no valid schema, and when the commit fails, after the write.
+export async function createSchema(
+  home: string, vault: string, from: string, { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Pick<Options, 'client' | 'wait' | 'gitTimeout'>,
+) {
+  checkClient(client);
+  const text = readFileSync(from, 'utf8');
+  parseSchema(text, from);
+  const root = outsideVault(home, vault);
+  const file = join(root, 'schema.json');
+  const missing = () => lstatSync(file, { throwIfNoEntry: false }) === undefined;
+  if (!missing()) return false;
+  const release = await lock(home, wait);
+  try {
+    if (!missing()) return false;
+    // Before the write, so an error of git writes nothing.
+    const prepared = prepare(root, ['schema.json'], client, 'schema.json', gitTimeout);
+    putNew(root, [], file, text, 0o644, 'schema.json');
+    if (prepared && prepared.kept.length > 0) {
+      try {
+        commit(prepared, `${client}: schema.json`);
+      } catch (error) {
+        throw new Error(`schema.json was written but not committed: ${(error as Error).message}`, { cause: error });
+      }
+    }
+    return true;
+  } finally {
+    release();
+  }
+}
+
 // Starts the git repository of the vault, which must have none, under the vault lock, with a first commit that holds
-// the notes of the snapshots and nothing else (git.ts first). `sb init` runs it on a vault without a repository, so each
-// later commit of an agent can be reverted. A note that group or others cannot read stays out, as git stores its
-// objects readable by others; with no note left, the first commit holds none. Throws ConflictError, and starts
-// nothing, when a note changed after it was read. It writes no note, so it emits no event. Returns the commit.
+// the notes of the snapshots and the vault's schema.json, when it is a file, and nothing else (git.ts first). `sb init`
+// runs it on a vault without a repository, so each later commit of an agent can be reverted. A file that group or
+// others cannot read stays out, as git stores its objects readable by others; with no note left, the first commit
+// holds none. Throws ConflictError, and starts nothing, when a note changed after it was read. It writes no note, so it
+// emits no event. Returns the commit.
 export async function startRepository(
   home: string, vault: string, snapshots: Snapshot[], { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Pick<Options, 'client' | 'wait' | 'gitTimeout'>,
 ) {
@@ -1179,7 +1232,10 @@ export async function startRepository(
       if ((now.mode & 0o044n) !== 0o044n) return [];
       return [relative(root, file).split(sep).join('/')];
     });
-    return first(root, files, (count) => `${client}: start the repository with ${count} notes`, gitTimeout);
+    const schema = lstatSync(join(root, 'schema.json'), { throwIfNoEntry: false });
+    const shared = schema?.isFile() && (schema.mode & 0o044) === 0o044 ? ['schema.json'] : [];
+    const notes = (kept: string[]) => kept.filter((path) => path !== 'schema.json').length;
+    return first(root, [...files, ...shared], (kept) => `${client}: start the repository with ${notes(kept)} notes`, gitTimeout);
   } finally {
     release();
   }

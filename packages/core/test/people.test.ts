@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { writeNotes } from '../src/gateway.ts';
-import { type Addition, append, brain, read } from '../src/index.ts';
+import { type Addition, append, read } from '../src/index.ts';
+import { brain } from './shipped.ts';
 
 // A scratch config folder without a config.json and a vault per test: never the real ones.
 let dir: string;

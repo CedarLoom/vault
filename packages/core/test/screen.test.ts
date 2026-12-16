@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { writeNotes } from '../src/gateway.ts';
-import { type Addition, append, brain, read, RuleError, type VaultEvent } from '../src/index.ts';
+import { type Addition, append, read, RuleError, type VaultEvent } from '../src/index.ts';
+import { brain } from './shipped.ts';
 
 // A scratch config folder and vault per test: never the real ones.
 let dir: string;

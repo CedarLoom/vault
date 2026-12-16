@@ -7,7 +7,8 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { type Addition, append, brain, ConflictError, type Kind, LockError, read } from '../src/index.ts';
+import { type Addition, append, ConflictError, LockError, read } from '../src/index.ts';
+import { brain } from './shipped.ts';
 
 // A scratch config folder and vault per test: never the real ones.
 let dir: string;
@@ -163,7 +164,7 @@ test.each<[string, Addition]>([
   ['a meeting as a list line', { kind: 'meeting', text: '- 10:00 Sync (source: chat)' }],
   ['a meeting at level 2', { kind: 'meeting', text: '## 10:00 Sync' }],
   ['a meeting with a block id', { kind: 'meeting', text: '### 10:00 Sync ^m1' }],
-  ['an unknown kind', { kind: 'note' as Kind, text: '- 2026-12-12 a (source: chat)' }],
+  ['an unknown kind', { kind: 'note', text: '- 2026-12-12 a (source: chat)' }],
 ])('refuses a line with %s', async (_, addition) => {
   await expect(append(brain, home, read(vault, path), [log, addition], { client: 'test' })).rejects.toThrow();
   expect(readFileSync(note, 'utf8')).toBe(plain);

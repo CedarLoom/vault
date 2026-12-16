@@ -168,10 +168,10 @@ export function commit({ root, kept, timeout }: Base, message: string) {
 // Starts a repository in the vault `root`, which must have none, and commits `paths` as its first commit: the commit
 // holds those notes as they are on disk and nothing else. A file an ignore rule of the vault matches stays out; with
 // no file left the commit holds none, so the branch never stays without a commit. `message` gives the commit message
-// for the count of files it holds. Git's identity is checked before the repository starts, so a commit that cannot be
+// for the files it holds. Git's identity is checked before the repository starts, so a commit that cannot be
 // made starts none. Returns the commit. Each git call may run `timeout` ms. Known limit: a timeout after `git init`
 // leaves a repository with no commit, which the next batch starts with `start the history`.
-export function first(root: string, paths: string[], message: (count: number) => string, timeout: number) {
+export function first(root: string, paths: string[], message: (kept: string[]) => string, timeout: number) {
   if (existsSync(join(root, '.git'))) throw new Error(`${root} already has a git repository`);
   for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) git(root, ['var', ident], timeout);
   git(root, ['init', '-q'], timeout);
@@ -182,7 +182,7 @@ export function first(root: string, paths: string[], message: (count: number) =>
   });
   add(root, timeout, kept);
   // The new index holds only the kept notes.
-  commitOnly(root, timeout, message(kept.length), undefined, true);
+  commitOnly(root, timeout, message(kept), undefined, true);
   return git(root, ['rev-parse', 'HEAD'], timeout);
 }
 

@@ -6,8 +6,8 @@ import { lstatSync, readdirSync, readFileSync, type Stats, statSync } from 'node
 import { basename, join } from 'node:path';
 import { type Front, frontMatter, unquote } from './front.ts';
 import { commitMoves, moveFile, type Options } from './gateway.ts';
+import type { Schema } from './schema.ts';
 import { inboxFiles, localDate } from './inbox.ts';
-import { brain } from './kinds.ts';
 import { bare, levels } from './sections.ts';
 import { coreFields } from './templates.ts';
 import { DUE, isDate, uncomment } from './values.ts';
@@ -431,7 +431,9 @@ const q = JSON.stringify;
 // finding is reported only: `sb check` lists them, and the Ok line of a run with nothing else to say names their count.
 // A fix that fails is reported in the block and the run goes on. Returns the lines, the Done lines of the fixes made and
 // the error of their commit when it failed.
-export async function healthStep(home: string, vault: string, templates: string, date: string, filed: string[], options: Options) {
+export async function healthStep(
+  schema: Schema, home: string, vault: string, templates: string, date: string, filed: string[], options: Options,
+) {
   const r = check(vault, templates, { date, filed });
   const done: string[] = [];
   const failed: string[] = [];
@@ -439,7 +441,7 @@ export async function healthStep(home: string, vault: string, templates: string,
   let moves = 0;
   for (const f of r.findings.filter((x) => x.fix === 'auto')) {
     try {
-      done.push(`- Done ${f.id}: moved ${q(f.path)} to ${q(await moveFile(brain, home, vault, { from: f.path, date }, options))}`);
+      done.push(`- Done ${f.id}: moved ${q(f.path)} to ${q(await moveFile(schema, home, vault, { from: f.path, date }, options))}`);
       moves++;
       counts[f.check]--;
     } catch (error) {

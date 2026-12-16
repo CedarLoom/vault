@@ -1,20 +1,26 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, expect, test } from 'vitest';
+import { withSchema } from '../../core/test/shipped.ts';
 import { openItems, rebuild, sync } from '../src/index.ts';
 import { reading } from '../src/query.ts';
 
 const golden = fileURLToPath(new URL('../../../test/golden/second-brain/ask/vault', import.meta.url));
 
-// One scratch config folder holds the index of the golden ask vault: no test reaches the real config or vault.
+// One scratch config folder holds the index of a scratch copy of the golden ask vault with the plugin's schema.json: no
+// test reaches the real config or vault.
 let home: string;
+let ask: string;
 beforeAll(() => {
   home = mkdtempSync(join(tmpdir(), 'index-query-'));
-  rebuild(golden, home);
+  ask = mkdtempSync(join(tmpdir(), 'index-query-vault-'));
+  cpSync(golden, ask, { recursive: true });
+  withSchema(ask);
+  rebuild(ask, home);
 });
-afterAll(() => rmSync(home, { recursive: true, force: true }));
+afterAll(() => [home, ask].forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 // The open records of the golden ask vault, by their provisional ids: projects/web-shop.md.
 const owedTestPlan = 'h:845df6ae0f1e24d9f867695e60cc77e0f8d368fa'; // line 16, open, due 2026-12-12
@@ -37,6 +43,7 @@ test('open items: open tasks and commitments by due date, the undated ones last'
 
 test('reading: each read of a query sees the index as the query began, though a sync commits in between', () => {
   const vault = mkdtempSync(join(tmpdir(), 'index-query-vault-'));
+  withSchema(vault);
   const config = mkdtempSync(join(tmpdir(), 'index-query-'));
   const task = (due: string) => writeFileSync(join(vault, 'projects', 'a.md'),
     ['# A', '', '## Tasks', '', `- [ ] Ship it [due:: ${due}] (source: chat) ^t1`, ''].join('\n'));

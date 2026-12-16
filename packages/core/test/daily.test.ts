@@ -5,6 +5,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { applyPlan, applyWeekly, duplicates, localDate, transcripts } from '../src/index.ts';
+import { withSchema } from './shipped.ts';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 // A scratch config folder, vault and templates folder per test, and a git identity and config of their own.
@@ -21,6 +22,7 @@ beforeEach(() => {
   mkdirSync(home);
   mkdirSync(templates);
   cpSync(join(repo, 'templates/core.md'), join(templates, 'core.md'));
+  withSchema(vault);
   writeFileSync(join(dir, 'gitconfig'), '');
   vi.stubEnv('HOME', dir);
   vi.stubEnv('GIT_CONFIG_GLOBAL', join(dir, 'gitconfig'));

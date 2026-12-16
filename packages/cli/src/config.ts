@@ -4,13 +4,7 @@ import { closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, 
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { checkVaultPath } from '@second-brain/core';
-import { Config } from '@second-brain/schema';
-
-// A schema issue as one text: what failed, the path of the failing part and the message.
-export function issueText(what: string, issue: { path: PropertyKey[]; message: string }) {
-  const where = [what, issue.path.map(String).join('.')].filter(Boolean).join(' ');
-  return where === '' ? issue.message : `${where}: ${issue.message}`;
-}
+import { Config, issueText } from '@second-brain/schema';
 
 // $SECOND_BRAIN_HOME, else ~/.config/second-brain. A relative config folder is refused.
 export function configHome() {

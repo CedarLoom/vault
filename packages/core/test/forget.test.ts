@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { forgetPerson, previewForget } from '../src/forget.ts';
 import { ConflictError, type VaultEvent } from '../src/gateway.ts';
+import { withSchema } from './shipped.ts';
 
 // A scratch config folder and vault per test, and a git identity of their own.
 let dir: string;
@@ -20,6 +21,7 @@ beforeEach(() => {
   home = join(dir, 'home');
   for (const folder of ['people', 'projects', 'daily', 'inbox', 'archive/2026-12-01']) mkdirSync(join(vault, folder), { recursive: true });
   mkdirSync(home);
+  withSchema(vault);
   writeFileSync(join(dir, 'gitconfig'), '');
   vi.stubEnv('HOME', dir);
   vi.stubEnv('GIT_CONFIG_GLOBAL', join(dir, 'gitconfig'));

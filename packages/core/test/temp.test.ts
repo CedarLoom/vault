@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { append, brain, read } from '../src/index.ts';
+import { append, read } from '../src/index.ts';
+import { brain } from './shipped.ts';
 
 // Fixed random bytes, so the test knows each temporary file name a write picks.
 vi.mock('node:crypto', async (original) => ({ ...await original<typeof import('node:crypto')>(), randomBytes: (n: number) => Buffer.alloc(n) }));
