@@ -3,7 +3,7 @@
 // packages/schema's LineRecord. The kinds, their headings and line forms come from the schema the caller passes.
 import { type Line, parseLine } from './line.ts';
 import type { Note } from './note.ts';
-import { type LineForm, meetingOf, type Schema } from './schema.ts';
+import { checkSchema, type LineForm, meetingOf, type Schema } from './schema.ts';
 
 // A record as read, for LineRecord of packages/schema. A key the line lacks stays out, so the schema names what is missing.
 export type Shape = {
@@ -147,6 +147,7 @@ function listItem(kind: string, form: LineForm, listFields: readonly string[], h
 // The records of a note in line order by the schema's kinds. `path` is the note's vault-relative path: the meetings of a
 // note in the meeting kind's folder, such as daily/<date>.md, take its date.
 export function records(schema: Schema, note: Note, path: string): Item[] {
+  checkSchema(schema);
   const items: Item[] = [];
   const meeting = meetingOf(schema);
   // The `##` headings whose list lines are records, by heading. A meeting is a heading, not a list line.

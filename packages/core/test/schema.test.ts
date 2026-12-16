@@ -71,9 +71,9 @@ test('a schema kind gets its own prefix and heading', async () => {
 
 test('a schema guard refuses the batch', async () => {
   const before = head();
-  const refusing = schema(notes.kinds, { guard: () => { throw new Error('no'); } });
+  const refusing = schema(notes.kinds, { guard: () => { throw new Error('the test guard refuses'); } });
   await expect(append(refusing, home, read(vault, 'projects/a.md'), [{ kind: 'note', text: '- Paid (source: chat)' }], options))
-    .rejects.toThrow('no');
+    .rejects.toThrow(/^the test guard refuses$/);
   expect(note('projects/a.md')).toBe('# A\n');
   expect(head()).toBe(before);
 });
@@ -113,8 +113,22 @@ test.each([
   [{ a: { prefix: 'a', heading: '', form: 'dated' } }, 'the kind a has a heading that is empty, holds a line break or starts with #: ""'],
   [{ a: { prefix: 'a', heading: 'A\nB', form: 'dated' } }, 'the kind a has a heading that is empty, holds a line break or starts with #: "A\\nB"'],
   [{ a: { prefix: 'a', heading: '# A', form: 'dated' } }, 'the kind a has a heading that is empty, holds a line break or starts with #: "# A"'],
+  [{ a: { prefix: 'a', heading: 'A', meeting: { ...meeting, level: 2 } } }, 'the meeting kind a has a level outside 3 to 6: 2'],
+  [{ a: { prefix: 'a', heading: 'A', meeting: { ...meeting, level: 7 } } }, 'the meeting kind a has a level outside 3 to 6: 7'],
+  [{ a: { prefix: 'a', heading: 'A', meeting: { ...meeting, folder: 'a/b' } } }, 'the meeting kind a has a folder that is empty or holds a slash or line break: "a/b"'],
+  [{ a: { prefix: 'a', heading: 'A', meeting: { ...meeting, title: /^\d/g } } }, 'the title of the meeting kind a is a regex with the g or y flag: /^\\d/g'],
 ] as [Schema['kinds'], string][])('a schema check refuses %j', (kinds, message) => {
   expect(() => checkSchema(schema(kinds))).toThrow(message);
+});
+
+test('a schema check refuses a view it could not place, and records checks the schema too', () => {
+  const view = { notes: { path: /^j\/.*\.md$/, label: 'a journal note' }, line: /^- .*$/, place: { under: ['## Standup'] } };
+  expect(() => checkSchema(schema({}, { views: { 'Stand\nup': view } }))).toThrow('the view "Stand\\nup" has a name that is empty, holds a line break or starts with #');
+  expect(() => checkSchema(schema({}, { views: { Standup: { ...view, line: /^- /y } } }))).toThrow('the line form of the view Standup is a regex with the g or y flag: /^- /y');
+  expect(() => checkSchema(schema({}, { views: { Standup: { ...view, place: { under: ['## Stand\nup'] } } } })))
+    .toThrow('the view Standup has a heading path or empty line with a line break');
+  const twins = schema({ a: { prefix: 'a', heading: 'X', form: 'dated' }, b: { prefix: 'b', heading: 'X', form: 'dated' } });
+  expect(() => records(twins, parse('## X\n- 2026-12-12 Paid (source: chat)\n'), 'projects/a.md')).toThrow('the kinds a and b have one heading: X');
 });
 
 test('a schema meeting kind not named meeting lands as a meeting does and records reads it', async () => {
@@ -159,7 +173,9 @@ test('a supersede of a schema kind checks its prefix and adds the new line under
   const change = { kind: 'rule', id: 'r1a2b3c', line: 2, before, after, text: '- New rule (source: chat)', check: () => {} };
   await expect(supersede(rules, home, read(vault, 'projects/a.md'), { ...change, id: 'd1a2b3c' }, options))
     .rejects.toThrow('a supersede takes a rule\'s block id, such as r1a2b3c: d1a2b3c');
-  const [old, next] = await supersede(rules, home, read(vault, 'projects/a.md'), change, options);
+  const events: { type: string }[] = [];
+  const [old, next] = await supersede(rules, home, read(vault, 'projects/a.md'), change, { ...options, onEvent: (event) => { events.push(event); } });
+  expect(events.map((event) => event.type)).toEqual(['rule.superseded']);
   expect(next.id).toMatch(/^r[0-9a-z]{6}$/);
   expect(old).toEqual({ id: 'r1a2b3c', line: 2, text: after.trimEnd() });
   expect(note('projects/a.md')).toBe(`## Rules\n${after}- New rule (source: chat) ^${next.id}\n`);

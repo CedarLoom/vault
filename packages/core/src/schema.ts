@@ -29,16 +29,25 @@ export type Schema = {
   guard: (root: string) => void;
 };
 
-// Throws for a schema whose kinds the gateway could not tell apart or place: two kinds of one prefix or heading, more
-// than one meeting kind, a prefix that is not one lowercase ASCII letter, or a heading that is empty, holds a line
-// break or starts with `#`. The gateway checks the schema on each call.
+// A text the gateway writes as one line or heading: not empty, without a line break, not starting with `#`.
+const oneLine = (text: string) => text !== '' && !/[\r\n]/.test(text) && !text.startsWith('#');
+// A regex with the g or y flag keeps its lastIndex between tests, so one line's test would change the next one's.
+function stateless(what: string, regex: RegExp) {
+  if (regex.global || regex.sticky) throw new Error(`${what} is a regex with the g or y flag: ${regex}`);
+}
+
+// Throws for a schema whose kinds and views the gateway could not tell apart or place: two kinds of one prefix or
+// heading, more than one meeting kind, a prefix that is not one lowercase ASCII letter, a kind heading or view name
+// that is empty, holds a line break or starts with `#`, a meeting level outside 3 to 6, a meeting folder that is empty
+// or holds a slash or line break, a view's heading path or empty line with a line break, or a regex with the g or y
+// flag. The gateway and records check the schema on each call.
 export function checkSchema(schema: Schema) {
   const prefixes = new Map<string, string>();
   const headings = new Map<string, string>();
   let meeting: string | undefined;
   for (const [kind, { prefix, heading, meeting: isMeeting }] of Object.entries(schema.kinds)) {
     if (!/^[a-z]$/.test(prefix)) throw new Error(`the kind ${kind} has a prefix that is not one lowercase letter a-z: ${JSON.stringify(prefix)}`);
-    if (heading === '' || /[\r\n]/.test(heading) || heading.startsWith('#')) {
+    if (!oneLine(heading)) {
       throw new Error(`the kind ${kind} has a heading that is empty, holds a line break or starts with #: ${JSON.stringify(heading)}`);
     }
     if (prefixes.has(prefix)) throw new Error(`the kinds ${prefixes.get(prefix)} and ${kind} have one prefix: ${prefix}`);
@@ -46,7 +55,25 @@ export function checkSchema(schema: Schema) {
     if (isMeeting && meeting !== undefined) throw new Error(`the kinds ${meeting} and ${kind} are both meetings`);
     prefixes.set(prefix, kind);
     headings.set(heading, kind);
-    if (isMeeting) meeting = kind;
+    if (isMeeting) {
+      meeting = kind;
+      if (!Number.isInteger(isMeeting.level) || isMeeting.level < 3 || isMeeting.level > 6) {
+        throw new Error(`the meeting kind ${kind} has a level outside 3 to 6: ${isMeeting.level}`);
+      }
+      if (isMeeting.folder === '' || /[/\\\r\n]/.test(isMeeting.folder)) {
+        throw new Error(`the meeting kind ${kind} has a folder that is empty or holds a slash or line break: ${JSON.stringify(isMeeting.folder)}`);
+      }
+      stateless(`the title of the meeting kind ${kind}`, isMeeting.title);
+      stateless(`the read form of the meeting kind ${kind}`, isMeeting.read);
+    }
+  }
+  for (const [view, { notes, line, place }] of Object.entries(schema.views)) {
+    if (!oneLine(view)) throw new Error(`the view ${JSON.stringify(view)} has a name that is empty, holds a line break or starts with #`);
+    stateless(`the notes of the view ${view}`, notes.path);
+    stateless(`the line form of the view ${view}`, line);
+    if ('under' in place && [...place.under, place.empty ?? ''].some((text) => /[\r\n]/.test(text))) {
+      throw new Error(`the view ${view} has a heading path or empty line with a line break`);
+    }
   }
 }
 

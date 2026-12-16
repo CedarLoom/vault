@@ -33,7 +33,7 @@ export type Added = { id: string; line: number; text: string };
 // the screen refuses.
 export type VaultEvent =
   | { type: 'item.added'; id: string; kind: string; note: string; client: string; at: string }
-  | { type: 'decision.superseded'; id: string; by: string; note: string; client: string; at: string }
+  | { type: `${string}.superseded`; id: string; by: string; note: string; client: string; at: string }
   | { type: 'person.forgotten'; at: string }
   | { type: 'rule.blocked'; rule: string; client: string; at: string };
 // The writer of a batch, such as `cli`, `mcp` or `hermes-home`: named in the commit and the events.
@@ -664,8 +664,8 @@ export type Supersede = {
 // Replaces the line `line` of the snapshot's note, which must be `before` and hold ` ^<id>`, by `after`, and adds the
 // new line under the note's first heading of its kind, such as `## Decisions`, with a new block id: every other byte of
 // the note stays. It returns the old line, then the new one, each with its line number after the write. Under the lock,
-// `check` runs before git's checks, so what is written is what was checked. One `decision.superseded` event follows the
-// batch. The screen reads the old line after the edit and the new line. The rest is the batch's (batch); a dry run runs
+// `check` runs before git's checks, so what is written is what was checked. One `<kind>.superseded` event, such as
+// `decision.superseded`, follows the batch. The screen reads the old line after the edit and the new line. The rest is the batch's (batch); a dry run runs
 // `check` and writes nothing.
 export async function supersede(schema: Schema, home: string, snapshot: Snapshot, change: Supersede, options: Options) {
   checkClient(options.client);
@@ -701,7 +701,7 @@ export async function supersede(schema: Schema, home: string, snapshot: Snapshot
         path, text: final, added: [old, next], put: () => replace(file, note, final, now.stat),
       }];
     },
-    (pair, at) => [{ type: 'decision.superseded', id, by: pair[1].id, note, client: options.client, at }]);
+    (pair, at) => [{ type: `${kind}.superseded`, id, by: pair[1].id, note, client: options.client, at }]);
   return added;
 }
 
