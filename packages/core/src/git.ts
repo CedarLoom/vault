@@ -253,8 +253,8 @@ export type Review = { remote: string; ref: string; upstream: boolean };
 // batches stay uncommitted as in any profile. Throws before git writes anything when the repository cannot commit
 // (uncommittable), when the branch is, or pushes to, the default branch of its remote (the remote's HEAD, compared in
 // NFC and case-insensitively, as a macOS file system stores the branch), when that default is not known, or when the
-// branch has no single remote to push to. The default is the one the remote names now, or, when it cannot be reached,
-// the one refs/remotes/<remote>/HEAD records. Known limit: no fetch updates that record once it exists, so after a
+// branch has no single remote or push URL to push to. The default is the one the push URL's repository names now, or,
+// when it cannot be reached, the one refs/remotes/<remote>/HEAD records; one that answers and names none refuses. Known limit: no fetch updates that record once it exists, so after a
 // rename of the default an offline batch may commit locally on the new default; its push fails offline, and the next
 // batch that reaches the remote refuses before it pushes. git remote set-head <remote> --auto refreshes it.
 export function review(root: string, timeout: number): Review | undefined {
@@ -274,12 +274,20 @@ export function review(root: string, timeout: number): Review | undefined {
   if (remotes.length > 1) {
     throw new Error(`a team vault pushes its review branch, and the repository has several remotes: push the branch once with git push -u <remote> ${short(branch)}`);
   }
+  // The repository the push goes to, which a pushurl may set apart from the one fetches read.
+  const urls = git(root, ['remote', 'get-url', '--push', '--all', name], timeout).split('\n').filter((url) => url !== '');
+  if (urls.length !== 1) {
+    throw new Error(`a team vault pushes its review branch to one repository, and the remote ${name} has ${urls.length} push URLs: keep one`);
+  }
   let live;
   try {
-    live = run(root, ['-c', 'core.hooksPath=/dev/null', 'ls-remote', '--symref', '--', name, 'HEAD'], { timeout });
+    live = run(root, ['-c', 'core.hooksPath=/dev/null', 'ls-remote', '--symref', '--', urls[0]!, 'HEAD'], { timeout });
   } catch {}
   const prefix = `refs/remotes/${name}/`;
   const known = live?.status === 0 ? /^ref: refs\/heads\/([^\t\n]+)\tHEAD$/m.exec(live.stdout)?.[1] : undefined;
+  if (live?.status === 0 && known === undefined) {
+    throw new Error(`the remote ${name} names no default branch: push the default branch to it first, or set one on the git host`);
+  }
   const target = run(root, ['symbolic-ref', '-q', `${prefix}HEAD`], { timeout }).stdout.trim();
   const last = target.startsWith(prefix) && target.length > prefix.length ? target.slice(prefix.length) : undefined;
   if ((known ?? last) === undefined) {

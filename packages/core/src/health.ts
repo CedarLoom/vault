@@ -12,6 +12,9 @@ import { keepsNoPersonalData, type Schema } from './schema.ts';
 import { contacts } from './screen.ts';
 import { profileOf } from './config.ts';
 import { inboxFiles, localDate } from './inbox.ts';
+import { parseLine } from './line.ts';
+import { parse } from './note.ts';
+import { unfenced } from './records.ts';
 import { bare, levels } from './sections.ts';
 import { coreFields } from './templates.ts';
 import { DUE, isDate, uncomment } from './values.ts';
@@ -433,17 +436,22 @@ export function check(
     }
   }
 
-  // In a team vault, each accepted decision under `## Decisions`, outside fenced code, that names no owner, by its line number.
+  // In a team vault, each accepted decision under `## Decisions` that names no owner, by its line number: the list
+  // lines and fields as records.ts reads them, outside fenced code and the source.
   if (profile === 'team') {
     for (const n of notes) {
-      const level = levels(n.rows);
-      let inDecisions = false;
-      n.rows.forEach((r, i) => {
-        const lv = level[i];
-        if (lv === 1 || lv === 2) inDecisions = bare(r) === '## Decisions';
-        const accepted = lv === 0 && /^\s*[-*+] /.test(r) && /\[status::\s*accepted\s*\]/.test(r);
-        if (inDecisions && accepted && !/\[owner::\s*[^\]\s][^\]]*\]/.test(r)) find('decision-owner', n.path, `line ${i + 1}`);
-      });
+      const note = parse(n.text);
+      let line = (note.front?.lines.length ?? 0) + note.lines.length;
+      for (const section of note.sections) {
+        const at = ++line;
+        line += section.lines.length;
+        if (section.level !== 2 || section.title !== 'Decisions') continue;
+        unfenced(section.lines).forEach((text, i) => {
+          const parts = text === undefined ? undefined : parseLine(text);
+          const accepted = parts?.indent === '' && parts.fields.status?.some((v) => v.trim() === 'accepted');
+          if (accepted && !parts.fields.owner?.some((v) => v.trim() !== '')) find('decision-owner', n.path, `line ${at + 1 + i}`);
+        });
+      }
     }
   }
 

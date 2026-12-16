@@ -151,6 +151,27 @@ test('team batch reads the default branch from the remote: on a branch the remot
   expect([git(vault, 'rev-parse', 'HEAD'), git(remote, 'rev-parse', 'review')]).toEqual([head, git(other, 'rev-parse', 'HEAD')]);
 });
 
+test('team batch checks the repository it pushes to: a push URL whose default is the branch, several push URLs or a remote naming no default writes nothing', async () => {
+  git(vault, 'switch', '-q', '-c', 'review');
+  const pushed = join(dir, 'pushed.git');
+  git(dir, 'clone', '-q', '--bare', remote, pushed);
+  git(pushed, 'branch', 'review', 'main');
+  git(pushed, 'symbolic-ref', 'HEAD', 'refs/heads/review');
+  git(vault, 'config', 'remote.origin.pushurl', pushed);
+  const head = git(vault, 'rev-parse', 'HEAD');
+  const refused = async (reason: string) => {
+    await expect(write()).rejects.toThrow(`${path}: ${reason}; the batch wrote nothing`);
+    expect([readFileSync(join(vault, path), 'utf8'), git(vault, 'rev-parse', 'HEAD')]).toEqual([plain, head]);
+  };
+  await refused('a team vault writes on a review branch, and the branch review is review, the default branch of origin: switch to a review branch with git switch --no-track -c <name>');
+  git(vault, 'config', '--add', 'remote.origin.pushurl', remote);
+  await refused('a team vault pushes its review branch to one repository, and the remote origin has 2 push URLs: keep one');
+  git(vault, 'config', '--unset-all', 'remote.origin.pushurl');
+  git(remote, 'update-ref', '--no-deref', 'HEAD', head);
+  await refused('the remote origin names no default branch: push the default branch to it first, or set one on the git host');
+  expect([git(pushed, 'rev-parse', 'review'), git(remote, 'for-each-ref', 'refs/heads/review')]).toEqual([head, '']);
+});
+
 test('team decision owner: a decision line takes an owner, and cvault check reports each accepted decision without one in a team vault', async () => {
   profile('personal');
   const [owned] = await append(brain, home, read(vault, path), [
@@ -165,13 +186,14 @@ test('team decision owner: a decision line takes an owner, and cvault check repo
   const report = (name: 'personal' | 'team') => check(vault, templates, { date: '2026-12-16', all: true, profile: name });
   expect([report('team').counts['decision-owner'], report('personal').counts['decision-owner']]).toEqual([0, undefined]);
   writeFileSync(join(vault, 'projects/shop.md'), [
-    '# Shop', '', '## Decisions', '', '- Ship in March [status:: accepted] (source: chat)', '- Use one region [status:: superseded] (source: chat)',
+    '# Shop', '', '## Decisions ##', '', '- Ship in March [status:: accepted] (source: chat)', '- Use one region [status:: superseded] (source: chat)',
     '- Keep the cart [status:: accepted] [owner:: Sam Lee] (source: chat)', '```', '# a comment', '- Not a decision [status:: accepted]', '```',
-    '- Price in euros [status::accepted] (source: chat)', '- Ship twice [status:: accepted] [owner:: Sam (source: chat)', '', '## Log', '',
+    '- Price in euros [status::accepted] (source: chat)', '- Ship twice [status:: accepted] [owner:: Sam (source: chat)',
+    '1. Ship in order [status:: accepted] (source: chat)', '- Ship later [status:: accepted] (source: chat [owner:: Alex])', '', '## Log', '',
     '- 2026-12-01 Talked [status:: accepted] (source: chat)', '',
   ].join('\n'));
   const owners = (name: 'personal' | 'team') => report(name).findings
     .filter((f) => f.check === 'decision-owner').map((f) => `${f.path} ${f.detail}`);
-  expect(owners('team')).toEqual(['projects/shop.md line 5', 'projects/shop.md line 12', 'projects/shop.md line 13']);
+  expect(owners('team')).toEqual([5, 12, 13, 14, 15].map((n) => `projects/shop.md line ${n}`));
   expect(owners('personal')).toEqual([]);
 });
