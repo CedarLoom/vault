@@ -94,14 +94,10 @@ jobs:
           set -euo pipefail
           export LC_ALL=C
           re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          sha_re='^[0-9a-f]{40}$'
           if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$DISPATCH_TAG" ]]; then
             if [[ ! "$DISPATCH_TAG" =~ $re ]]; then
               echo "Invalid tag input (expected v<x.y.z>)" >&2
-              exit 1
-            fi
-            ref=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${DISPATCH_TAG}" --jq 'if type == "object" then .ref else empty end')
-            if [[ "$ref" != "refs/tags/${DISPATCH_TAG}" ]]; then
-              echo "Git tag refs/tags/${DISPATCH_TAG} not found in ${GITHUB_REPOSITORY}" >&2
               exit 1
             fi
             rel=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${DISPATCH_TAG}" --jq 'select(.draft == false and .prerelease == false) | .tag_name')
@@ -119,7 +115,35 @@ jobs:
             TAG="$RP_TAG"
             VERSION="$RP_VERSION"
           fi
-          printf 'tag=%s\nversion=%s\n' "$TAG" "$VERSION" >> "$GITHUB_OUTPUT"
+          ref_info=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq 'if type == "object" then [.ref, .object.type, .object.sha] | @tsv else empty end')
+          IFS=$'\t' read -r ref_name obj_type obj_sha <<< "$ref_info"
+          if [[ "$ref_name" != "refs/tags/${TAG}" || ! "$obj_sha" =~ $sha_re ]]; then
+            echo "Git tag refs/tags/${TAG} not found in ${GITHUB_REPOSITORY}" >&2
+            exit 1
+          fi
+          if [[ "$obj_type" == "commit" ]]; then
+            commit_sha="$obj_sha"
+          elif [[ "$obj_type" == "tag" ]]; then
+            tag_info=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${obj_sha}" --jq 'if type == "object" then [.object.type, .object.sha] | @tsv else empty end')
+            IFS=$'\t' read -r target_type commit_sha <<< "$tag_info"
+            if [[ "$target_type" != "commit" || ! "$commit_sha" =~ $sha_re ]]; then
+              echo "Annotated tag ${TAG} does not resolve to a commit" >&2
+              exit 1
+            fi
+          else
+            echo "Git tag ${TAG} points to unsupported object type" >&2
+            exit 1
+          fi
+          if [[ ! "$GITHUB_SHA" =~ $sha_re ]]; then
+            echo "Invalid GITHUB_SHA" >&2
+            exit 1
+          fi
+          cmp_status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${commit_sha}...${GITHUB_SHA}" --jq 'if type == "object" then .status else empty end')
+          if [[ "$cmp_status" != "identical" && "$cmp_status" != "ahead" ]]; then
+            echo "Tag ${TAG} commit ${commit_sha} is not on main (${cmp_status:-unknown})" >&2
+            exit 1
+          fi
+          printf 'tag=%s\nversion=%s\ncommit=%s\n' "$TAG" "$VERSION" "$commit_sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ steps.target.outputs.tag }}
@@ -128,8 +152,14 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ steps.target.outputs.version }}
+          COMMIT_SHA: ${{ steps.target.outputs.commit }}
         run: |
           set -euo pipefail
+          head_sha=$(git rev-parse HEAD)
+          if [[ "$head_sha" != "$COMMIT_SHA" ]]; then
+            echo "Checked-out HEAD ($head_sha) does not match validated tag commit ($COMMIT_SHA)" >&2
+            exit 1
+          fi
           pkg_version=$(jq -er .version packages/cli/package.json)
           if [[ "$pkg_version" != "$VERSION" ]]; then
             echo "packages/cli/package.json version ($pkg_version) does not match release tag version ($VERSION)" >&2
@@ -158,7 +188,7 @@ jobs:
             echo "@cedarloom/vault ${VERSION} is on npm already"
             exit 0
           fi
-          if [[ "$status" -eq 0 && -z "$found" ]] || { [[ "$status" -ne 0 ]] && grep -q 'E404' "$err_file"; }; then
+          if [[ "$status" -eq 0 && -z "$found" ]] || { [[ "$status" -ne 0 ]] && grep -Fq 'code E404' "$err_file"; }; then
             npm publish ./packages/cli --provenance
             exit 0
           fi

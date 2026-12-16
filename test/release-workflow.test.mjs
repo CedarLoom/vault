@@ -46,7 +46,7 @@ function extractStepRun(stepName) {
   return body.join('\n') + '\n';
 }
 
-// Extracts every `run:` script (single-line or block) in the workflow.
+// Extracts every `run:` script (single-line or YAML block scalar) in the workflow.
 function allRunBlocks() {
   const lines = workflow.split('\n');
   const blocks = [];
@@ -55,7 +55,7 @@ function allRunBlocks() {
     if (!match) continue;
     const indent = match[1].length;
     const rest = match[2].trim();
-    if (rest === '|') {
+    if (/^[|>][-+]?$/.test(rest)) {
       const body = [];
       for (let j = i + 1; j < lines.length; j++) {
         if (lines[j].trim() === '') {
@@ -86,6 +86,22 @@ function jobBlock(name) {
     out.push(lines[i]);
   }
   return out.join('\n');
+}
+
+// Extracts the normalized `if:` expression of a job block (single-line or multiline block scalar).
+function jobIf(block) {
+  const lines = block.split('\n');
+  const idx = lines.findIndex((line) => /^    if:/.test(line));
+  assert.ok(idx >= 0, 'missing job if:');
+  const rest = lines[idx].slice('    if:'.length).trim();
+  if (!/^[|>][-+]?$/.test(rest)) return rest.replace(/\s+/g, ' ').trim();
+  const body = [];
+  for (let i = idx + 1; i < lines.length; i++) {
+    if (lines[i].trim() === '') continue;
+    if (!lines[i].startsWith('      ')) break;
+    body.push(lines[i].trim());
+  }
+  return body.join(' ').replace(/\s+/g, ' ').trim();
 }
 
 const sq = (value) => `'${value.replace(/'/g, "'\\''")}'`;
@@ -153,24 +169,23 @@ process.exit(2);
   chmodSync(bin, 0o755);
 }
 
-test('release.yml declares dispatch tag input, release environment, job gating, step order, and safe interpolation', () => {
+test('release.yml declares dispatch tag input, release environment, grouped job gating, step order, and safe interpolation', () => {
   assert.match(workflow, /workflow_dispatch:\n\s+inputs:\n\s+tag:\n[\s\S]*?required: false\n\s+type: string/);
 
   const rp = jobBlock('release-please');
-  assert.match(
-    rp,
-    /if: github\.repository == 'CedarLoom\/vault' && github\.ref == 'refs\/heads\/main' && !\(github\.event_name == 'workflow_dispatch' && inputs\.tag != ''\)/,
+  assert.equal(
+    jobIf(rp),
+    "github.repository == 'CedarLoom/vault' && github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.tag != '')",
   );
   assert.match(rp, /\n    environment: release\n/);
 
   const npm = jobBlock('npm');
   assert.match(npm, /\n    needs: release-please\n/);
   assert.match(npm, /\n    environment: release\n/);
-  assert.match(npm, /!cancelled\(\)/);
-  assert.match(npm, /github\.repository == 'CedarLoom\/vault'/);
-  assert.match(npm, /github\.ref == 'refs\/heads\/main'/);
-  assert.match(npm, /needs\.release-please\.result == 'success' && needs\.release-please\.outputs\.release_created == 'true'/);
-  assert.match(npm, /needs\.release-please\.result == 'skipped' && github\.event_name == 'workflow_dispatch' && inputs\.tag != ''/);
+  assert.equal(
+    jobIf(npm),
+    "!cancelled() && github.repository == 'CedarLoom/vault' && github.ref == 'refs/heads/main' && ( (needs.release-please.result == 'success' && needs.release-please.outputs.release_created == 'true') || (needs.release-please.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.tag != '') )",
+  );
   assert.match(npm, /ref: refs\/tags\/\$\{\{ steps\.target\.outputs\.tag \}\}/);
 
   const targetIdx = npm.indexOf('id: target');
@@ -182,7 +197,7 @@ test('release.yml declares dispatch tag input, release environment, job gating, 
 
   const finish = jobBlock('finish');
   assert.match(finish, /\n    needs: release-please\n/);
-  assert.match(finish, /if: \$\{\{ needs\.release-please\.outputs\.release_created == 'true' \}\}/);
+  assert.equal(jobIf(finish), "${{ needs.release-please.outputs.release_created == 'true' }}");
 
   // Every run: script passes inputs and outputs via env:, never interpolating them directly into shell text.
   const runs = allRunBlocks();
@@ -199,26 +214,51 @@ test('release.yml declares dispatch tag input, release environment, job gating, 
   }
 });
 
-test('Resolve and validate release tag accepts valid dispatch and release-please tags and rejects invalid, missing, draft, and prerelease tags', () => {
+test('Resolve and validate release tag accepts lightweight and annotated tags on main and rejects invalid, missing, draft, prerelease, or off-main tags', () => {
   const script = extractStepRun('Resolve and validate release tag');
   const dir = scratch();
   const binDir = join(dir, 'bin');
+  const mainSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const prevMainSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const tagObjSha = 'cccccccccccccccccccccccccccccccccccccccc';
+  const sideSha = 'dddddddddddddddddddddddddddddddddddddddd';
+  const aheadSha = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+  const rpSha = '1111111111111111111111111111111111111111';
+
   writeGhStub(binDir, {
-    'repos/CedarLoom/vault/git/ref/tags/v0.1.0': { status: 200, body: { ref: 'refs/tags/v0.1.0' } },
+    // Lightweight tag at main HEAD (identical).
+    'repos/CedarLoom/vault/git/ref/tags/v0.1.0': { status: 200, body: { ref: 'refs/tags/v0.1.0', object: { type: 'commit', sha: mainSha } } },
     'repos/CedarLoom/vault/releases/tags/v0.1.0': { status: 200, body: { tag_name: 'v0.1.0', draft: false, prerelease: false } },
+    [`repos/CedarLoom/vault/compare/${mainSha}...${mainSha}`]: { status: 200, body: { status: 'identical' } },
+    // Annotated tag pointing to an earlier commit on main (ahead).
+    'repos/CedarLoom/vault/git/ref/tags/v0.1.1': { status: 200, body: { ref: 'refs/tags/v0.1.1', object: { type: 'tag', sha: tagObjSha } } },
+    [`repos/CedarLoom/vault/git/tags/${tagObjSha}`]: { status: 200, body: { object: { type: 'commit', sha: prevMainSha } } },
+    'repos/CedarLoom/vault/releases/tags/v0.1.1': { status: 200, body: { tag_name: 'v0.1.1', draft: false, prerelease: false } },
+    [`repos/CedarLoom/vault/compare/${prevMainSha}...${mainSha}`]: { status: 200, body: { status: 'ahead' } },
     // Prefix-array response from GitHub git/ref API when a tag name is only a prefix of other tags.
-    'repos/CedarLoom/vault/git/ref/tags/v0.2.0': { status: 200, body: [{ ref: 'refs/tags/v0.2.0-rc.1' }] },
+    'repos/CedarLoom/vault/git/ref/tags/v0.2.0': { status: 200, body: [{ ref: 'refs/tags/v0.2.0-rc.1', object: { type: 'commit', sha: mainSha } }] },
     'repos/CedarLoom/vault/releases/tags/v0.2.0': { status: 200, body: { tag_name: 'v0.2.0', draft: false, prerelease: false } },
     // Draft GitHub Release.
-    'repos/CedarLoom/vault/git/ref/tags/v0.3.0': { status: 200, body: { ref: 'refs/tags/v0.3.0' } },
+    'repos/CedarLoom/vault/git/ref/tags/v0.3.0': { status: 200, body: { ref: 'refs/tags/v0.3.0', object: { type: 'commit', sha: mainSha } } },
     'repos/CedarLoom/vault/releases/tags/v0.3.0': { status: 200, body: { tag_name: 'v0.3.0', draft: true, prerelease: false } },
     // Prerelease GitHub Release.
-    'repos/CedarLoom/vault/git/ref/tags/v0.4.0': { status: 200, body: { ref: 'refs/tags/v0.4.0' } },
+    'repos/CedarLoom/vault/git/ref/tags/v0.4.0': { status: 200, body: { ref: 'refs/tags/v0.4.0', object: { type: 'commit', sha: mainSha } } },
     'repos/CedarLoom/vault/releases/tags/v0.4.0': { status: 200, body: { tag_name: 'v0.4.0', draft: false, prerelease: true } },
     // Git tag exists without a GitHub Release.
-    'repos/CedarLoom/vault/git/ref/tags/v0.5.0': { status: 200, body: { ref: 'refs/tags/v0.5.0' } },
+    'repos/CedarLoom/vault/git/ref/tags/v0.5.0': { status: 200, body: { ref: 'refs/tags/v0.5.0', object: { type: 'commit', sha: mainSha } } },
     // GitHub Release exists without its git tag ref.
     'repos/CedarLoom/vault/releases/tags/v0.6.0': { status: 200, body: { tag_name: 'v0.6.0', draft: false, prerelease: false } },
+    // Tag on a diverged side branch (not an ancestor of main).
+    'repos/CedarLoom/vault/git/ref/tags/v0.7.0': { status: 200, body: { ref: 'refs/tags/v0.7.0', object: { type: 'commit', sha: sideSha } } },
+    'repos/CedarLoom/vault/releases/tags/v0.7.0': { status: 200, body: { tag_name: 'v0.7.0', draft: false, prerelease: false } },
+    [`repos/CedarLoom/vault/compare/${sideSha}...${mainSha}`]: { status: 200, body: { status: 'diverged' } },
+    // Tag ahead of main (compare returns behind).
+    'repos/CedarLoom/vault/git/ref/tags/v0.8.0': { status: 200, body: { ref: 'refs/tags/v0.8.0', object: { type: 'commit', sha: aheadSha } } },
+    'repos/CedarLoom/vault/releases/tags/v0.8.0': { status: 200, body: { tag_name: 'v0.8.0', draft: false, prerelease: false } },
+    [`repos/CedarLoom/vault/compare/${aheadSha}...${mainSha}`]: { status: 200, body: { status: 'behind' } },
+    // release-please tag on main.
+    'repos/CedarLoom/vault/git/ref/tags/v1.2.3': { status: 200, body: { ref: 'refs/tags/v1.2.3', object: { type: 'commit', sha: rpSha } } },
+    [`repos/CedarLoom/vault/compare/${rpSha}...${mainSha}`]: { status: 200, body: { status: 'identical' } },
   });
 
   const runTarget = (env) => {
@@ -228,6 +268,7 @@ test('Resolve and validate release tag accepts valid dispatch and release-please
       env: {
         PATH: `${binDir}:${process.env.PATH ?? ''}`,
         GITHUB_REPOSITORY: 'CedarLoom/vault',
+        GITHUB_SHA: mainSha,
         GITHUB_OUTPUT: outFile,
         EVENT_NAME: 'workflow_dispatch',
         DISPATCH_TAG: '',
@@ -241,10 +282,15 @@ test('Resolve and validate release tag accepts valid dispatch and release-please
     return { ...r, output: readFileSync(outFile, 'utf8') };
   };
 
-  // Valid dispatch tag.
-  const okDispatch = runTarget({ EVENT_NAME: 'workflow_dispatch', DISPATCH_TAG: 'v0.1.0' });
-  assert.equal(okDispatch.status, 0, okDispatch.stderr);
-  assert.equal(okDispatch.output, 'tag=v0.1.0\nversion=0.1.0\n');
+  // Valid lightweight tag at main HEAD.
+  const okLight = runTarget({ EVENT_NAME: 'workflow_dispatch', DISPATCH_TAG: 'v0.1.0' });
+  assert.equal(okLight.status, 0, okLight.stderr);
+  assert.equal(okLight.output, `tag=v0.1.0\nversion=0.1.0\ncommit=${mainSha}\n`);
+
+  // Valid annotated tag on earlier main commit.
+  const okAnnotated = runTarget({ EVENT_NAME: 'workflow_dispatch', DISPATCH_TAG: 'v0.1.1' });
+  assert.equal(okAnnotated.status, 0, okAnnotated.stderr);
+  assert.equal(okAnnotated.output, `tag=v0.1.1\nversion=0.1.1\ncommit=${prevMainSha}\n`);
 
   // Invalid syntax / injection / newline dispatch tags.
   for (const bad of [
@@ -265,8 +311,8 @@ test('Resolve and validate release tag accepts valid dispatch and release-please
     assert.equal(r.output, '', `expected no GITHUB_OUTPUT for ${JSON.stringify(bad)}`);
   }
 
-  // Missing, prefix-only, draft, prerelease, tag-without-release, release-without-tag.
-  for (const tag of ['v9.9.9', 'v0.2.0', 'v0.3.0', 'v0.4.0', 'v0.5.0', 'v0.6.0']) {
+  // Missing, prefix-only, draft, prerelease, tag-without-release, release-without-tag, diverged, behind.
+  for (const tag of ['v9.9.9', 'v0.2.0', 'v0.3.0', 'v0.4.0', 'v0.5.0', 'v0.6.0', 'v0.7.0', 'v0.8.0']) {
     const r = runTarget({ EVENT_NAME: 'workflow_dispatch', DISPATCH_TAG: tag });
     assert.notEqual(r.status, 0, `expected failure for ${tag}`);
     assert.equal(r.output, '', `expected no GITHUB_OUTPUT for ${tag}`);
@@ -276,7 +322,7 @@ test('Resolve and validate release tag accepts valid dispatch and release-please
   for (const eventName of ['push', 'workflow_dispatch']) {
     const okRp = runTarget({ EVENT_NAME: eventName, DISPATCH_TAG: '', RP_TAG: 'v1.2.3', RP_VERSION: '1.2.3' });
     assert.equal(okRp.status, 0, okRp.stderr);
-    assert.equal(okRp.output, 'tag=v1.2.3\nversion=1.2.3\n');
+    assert.equal(okRp.output, `tag=v1.2.3\nversion=1.2.3\ncommit=${rpSha}\n`);
   }
 
   // Mismatched or missing release-please outputs fail before checkout.
@@ -292,21 +338,42 @@ test('Resolve and validate release tag accepts valid dispatch and release-please
   }
 });
 
-test('Verify package version passes on matching packages/cli/package.json and fails on mismatch', () => {
+test('Verify package version checks both checked-out HEAD SHA and packages/cli/package.json version', () => {
   const script = extractStepRun('Verify package version');
   const dir = scratch();
   mkdirSync(join(dir, 'packages/cli'), { recursive: true });
   writeFileSync(join(dir, 'packages/cli/package.json'), JSON.stringify({ name: '@cedarloom/vault', version: '0.1.0' }));
+  const gitEnv = {
+    ...process.env,
+    HOME: dir,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  };
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir, env: gitEnv }).status, 0);
+  assert.equal(spawnSync('git', ['add', 'packages/cli/package.json'], { cwd: dir, env: gitEnv }).status, 0);
+  assert.equal(spawnSync('git', ['commit', '-q', '-m', 'init'], { cwd: dir, env: gitEnv }).status, 0);
+  const headSha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, env: gitEnv, encoding: 'utf8' }).stdout.trim();
 
-  const ok = spawnSync('bash', ['-c', script], { cwd: dir, env: { ...process.env, VERSION: '0.1.0' }, encoding: 'utf8' });
+  const ok = spawnSync('bash', ['-c', script], { cwd: dir, env: { ...gitEnv, VERSION: '0.1.0', COMMIT_SHA: headSha }, encoding: 'utf8' });
   assert.equal(ok.status, 0, ok.stderr);
 
-  const bad = spawnSync('bash', ['-c', script], { cwd: dir, env: { ...process.env, VERSION: '0.2.0' }, encoding: 'utf8' });
-  assert.notEqual(bad.status, 0);
-  assert.match(bad.stderr, /does not match release tag version/);
+  const badSha = spawnSync('bash', ['-c', script], {
+    cwd: dir,
+    env: { ...gitEnv, VERSION: '0.1.0', COMMIT_SHA: '0'.repeat(40) },
+    encoding: 'utf8',
+  });
+  assert.notEqual(badSha.status, 0);
+  assert.match(badSha.stderr, /does not match validated tag commit/);
+
+  const badVersion = spawnSync('bash', ['-c', script], { cwd: dir, env: { ...gitEnv, VERSION: '0.2.0', COMMIT_SHA: headSha }, encoding: 'utf8' });
+  assert.notEqual(badVersion.status, 0);
+  assert.match(badVersion.stderr, /does not match release tag version/);
 });
 
-test('Publish @cedarloom/vault skips already-published versions, publishes on E404, and fails on other npm view errors', () => {
+test('Publish @cedarloom/vault skips already-published versions, publishes on E404 or empty exit-0 view, and fails on other errors', () => {
   const script = extractStepRun('Publish @cedarloom/vault');
   const runPublish = (npmEnv) => {
     const dir = scratch();
@@ -333,7 +400,7 @@ test('Publish @cedarloom/vault skips already-published versions, publishes on E4
   assert.match(already.stdout, /@cedarloom\/vault 0\.1\.0 is on npm already/);
   assert.deepEqual(already.calls, [['view', '@cedarloom/vault@0.1.0', 'version']]);
 
-  // E404 -> calls npm publish ./packages/cli --provenance.
+  // E404 (brand-new package or unpublished version) -> calls npm publish ./packages/cli --provenance.
   const notFound = runPublish({ NPM_VIEW_EXIT: '1', NPM_VIEW_STDOUT: '', NPM_VIEW_STDERR: 'npm error code E404\n' });
   assert.equal(notFound.status, 0, notFound.stderr);
   assert.deepEqual(notFound.calls, [
@@ -341,10 +408,20 @@ test('Publish @cedarloom/vault skips already-published versions, publishes on E4
     ['publish', './packages/cli', '--provenance'],
   ]);
 
-  // Non-404 registry/network error -> exits non-zero and does NOT publish.
-  const transient = runPublish({ NPM_VIEW_EXIT: '1', NPM_VIEW_STDOUT: '', NPM_VIEW_STDERR: 'npm error code E503\n' });
-  assert.notEqual(transient.status, 0);
-  assert.deepEqual(transient.calls, [['view', '@cedarloom/vault@0.1.0', 'version']]);
+  // Package exists on npm, requested version does not (exit 0, empty stdout) -> publishes.
+  const emptyOk = runPublish({ NPM_VIEW_EXIT: '0', NPM_VIEW_STDOUT: '', NPM_VIEW_STDERR: '' });
+  assert.equal(emptyOk.status, 0, emptyOk.stderr);
+  assert.deepEqual(emptyOk.calls, [
+    ['view', '@cedarloom/vault@0.1.0', 'version'],
+    ['publish', './packages/cli', '--provenance'],
+  ]);
+
+  // Non-404 registry/network error (including incidental E404 substring without `code E404`) -> exits non-zero and does NOT publish.
+  for (const stderr of ['npm error code E503\n', 'proxy error req-E404-timeout\n']) {
+    const transient = runPublish({ NPM_VIEW_EXIT: '1', NPM_VIEW_STDOUT: '', NPM_VIEW_STDERR: stderr });
+    assert.notEqual(transient.status, 0, stderr);
+    assert.deepEqual(transient.calls, [['view', '@cedarloom/vault@0.1.0', 'version']], stderr);
+  }
 
   // Unexpected stdout version mismatch with exit 0 -> exits non-zero and does NOT publish.
   const mismatch = runPublish({ NPM_VIEW_EXIT: '0', NPM_VIEW_STDOUT: '0.2.0\n', NPM_VIEW_STDERR: '' });
