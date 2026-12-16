@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'vitest';
-import { check, ensureVault, type HealthConfig, summary } from '../src/index.ts';
+import { check, ensureVault, summary } from '../src/index.ts';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const dirs: string[] = [];
@@ -14,8 +14,8 @@ const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000
 // Noon local time, so the day is 2020-01-01 in every time zone.
 const old = new Date(2020, 0, 1, 12);
 
-// A scratch vault and a templates folder with only core.md, so the tests own the pack files.
-function scratch(config: HealthConfig = {}) {
+// A scratch vault and a templates folder with core.md.
+function scratch() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'second-brain-')));
   dirs.push(home);
   const templates = join(home, 'templates');
@@ -30,7 +30,7 @@ function scratch(config: HealthConfig = {}) {
     utimesSync(at(p), time, time);
   };
   const health = () => {
-    const r = check(vault, { templates: [], ...config }, templates);
+    const r = check(vault, templates);
     return { ...r, summary: summary(r) };
   };
   return { home, vault, templates, at, write, health };
@@ -52,8 +52,8 @@ function snapshot(dir: string) {
   return out;
 }
 
-function fixture(config?: HealthConfig) {
-  const s = scratch({ thresholds: { noteLines: 20 }, ...config });
+function fixture() {
+  const s = scratch();
   const { write, at } = s;
   write('inbox/scan.pdf', 'pdf');
   write('inbox/.DS_Store', 'x');
@@ -76,7 +76,7 @@ function fixture(config?: HealthConfig) {
   write('poc/list.md', '---\n- Buy milk\n---\n');
   // A flow list over two rows: its key's raw rows would miss the second, so the block counts as broken.
   write('research/flow.md', '---\naliases: [a,\n  b]\n---\n');
-  write('research/long.md', `# long\n\n${'- line\n'.repeat(25)}`);
+  write('research/long.md', `# long\n\n${'- line\n'.repeat(1005)}`);
   return s;
 }
 
@@ -102,13 +102,7 @@ test('the check finds each kind of decay on the first run of the month, changes 
     ['front-matter-value', 'people/Riya.md', 'relation: Peer'],
     ['front-matter-value', 'projects/billing.md', 'status: Active'],
     ['inbox-old', 'inbox/scan.pdf', '2020-01-01'],
-    ['link-unresolved', 'daily/2020-01-05.md', 'Sam'],
     ['note-long', 'research/long.md', ''],
-    ['orphan', 'people/sam-lee.md', ''],
-    ['orphan', 'poc/list.md', ''],
-    ['orphan', 'poc/rule.md', ''],
-    ['orphan', 'research/broken.md', ''],
-    ['orphan', 'research/flow.md', ''],
     ['person-quiet', 'people/Riya.md', ''],
     ['person-quiet', 'people/Sam Lee.md', ''],
     ['person-quiet', 'people/sam-lee.md', ''],
@@ -122,8 +116,7 @@ test('the check finds each kind of decay on the first run of the month, changes 
   const by = (check, path) => r.findings.find((f) => f.check === check && f.path === path);
   assert.equal(by('inbox-old', 'inbox/scan.pdf').id, 'H-bf621042');
   assert.deepEqual(by('front-matter-missing', 'daily/2020-01-05.md'), { id: 'H-e08afbaa', check: 'front-matter-missing', path: 'daily/2020-01-05.md', detail: 'date' });
-  assert.equal(r.counts.links, 1);
-  assert.equal(r.summary, '13 notes checked (monthly), 27 findings.');
+  assert.equal(r.summary, '13 notes checked (monthly), 21 findings.');
   assert.equal(health().findings.map((f) => f.id).join(), r.findings.map((f) => f.id).join());
 });
 
@@ -239,27 +232,28 @@ test('each sync conflict copy is named with its note on every run, gets no fix, 
   assert.deepEqual(strip(later).filter(([c]) => c === 'conflict-copy'), copies);
 });
 
-test('a run after a recorded one in the same week runs only the daily checks, and thresholds override the defaults', () => {
+test('a run after a recorded one in the same week runs only the daily checks, with fixed defaults', () => {
   const two = new Date(Date.now() - 2 * 864e5);
+  const eight = new Date(Date.now() - 8 * 864e5);
   const quiet = scratch();
   quiet.write('inbox/call.txt', 'call', two);
   quiet.write('projects/billing.md', '# billing\n\n## Tasks\n\n- [ ] Send the draft [due:: 2020-01-02]\n');
   // The check makes nothing the vault lacks.
   rmSync(quiet.at('poc'), { recursive: true });
-  assert.deepEqual(strip(quiet.health()), [['orphan', 'projects/billing.md', ''], ['task-overdue', 'projects/billing.md', 'Send the draft']]);
+  assert.deepEqual(strip(quiet.health()), [['task-overdue', 'projects/billing.md', 'Send the draft']]);
   assert.equal(existsSync(quiet.at('poc')), false);
-  quiet.write(`daily/${today()}.md`, `# ${today()}\n\n## Review\n\n### Health\n\n<!-- health {"counts":{"links":0}} -->\n`, new Date());
+  quiet.write(`daily/${today()}.md`, `# ${today()}\n\n## Review\n\n### Health\n\n<!-- health {"counts":{}} -->\n`, new Date());
   const r = quiet.health();
   assert.equal(r.cadence, 'daily');
   assert.deepEqual(r.findings, []);
-  assert.deepEqual(Object.keys(r.counts), ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown', 'links']);
+  assert.deepEqual(Object.keys(r.counts), ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown']);
   assert.deepEqual(r.notChecked, ['weekly checks (on the first run of the week)', 'monthly checks (on the first run of the month)']);
 
-  const strict = scratch({ thresholds: { inboxDays: 1 } });
-  mkdirSync(strict.at('inbox/general'));
-  strict.write('inbox/general/call.txt', 'call', two);
-  strict.write(`daily/${today()}.md`, `# ${today()}\n\n## Review\n\n### Health\n\n<!-- health {"counts":{}} -->\n`, new Date());
-  assert.deepEqual(strip(strict.health()), [['inbox-old', 'inbox/general/call.txt', new Date(two - two.getTimezoneOffset() * 60000).toISOString().slice(0, 10)]]);
+  const oldInbox = scratch();
+  mkdirSync(oldInbox.at('inbox/general'));
+  oldInbox.write('inbox/general/call.txt', 'call', eight);
+  oldInbox.write(`daily/${today()}.md`, `# ${today()}\n\n## Review\n\n### Health\n\n<!-- health {"counts":{}} -->\n`, new Date());
+  assert.deepEqual(strip(oldInbox.health()), [['inbox-old', 'inbox/general/call.txt', new Date(eight.getTime() - eight.getTimezoneOffset() * 60000).toISOString().slice(0, 10)]]);
 });
 
 test('two open tasks with one ref are the same task, a ref tells tasks of one text apart, a URL ref keeps its path case, and a line without one matches by text', () => {

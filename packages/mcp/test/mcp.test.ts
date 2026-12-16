@@ -36,10 +36,10 @@ async function connect(dir: string) {
   return client;
 }
 
-test('tools list: the server lists the six read tools, each an sb command', async () => {
+test('tools list: the server lists the three read tools, each an sb command', async () => {
   const client = await connect(home());
   const { tools } = await client.listTools();
-  expect(tools.map((tool) => tool.name)).toEqual(['get', 'search', 'related', 'timeline', 'open_items', 'brief']);
+  expect(tools.map((tool) => tool.name)).toEqual(['get', 'search', 'open_items']);
 });
 
 test('search schema: the search tool takes the options of sb search', async () => {
@@ -69,27 +69,17 @@ test('search hits: search answers with the hits of sb search --json, each with n
   }
 });
 
-test('tools answer: related, timeline, open_items and brief answer what their sb command prints with --json', async () => {
+test('tools answer: open_items answers what sb open prints with --json', async () => {
   const dir = home();
   const client = await connect(dir);
-  for (const [name, args, command] of [
-    ['related', { start: 'projects/web-shop.md', depth: 2 }, ['related', 'projects/web-shop.md', '--depth', '2']],
-    ['timeline', { person: 'Sam Lee', kinds: ['commitment'], limit: 3 }, ['timeline', '--person', 'Sam Lee', '--kind', 'commitment', '--limit', '3']],
-    ['open_items', { kinds: ['task'] }, ['open', '--kind', 'task']],
-    ['brief', { date: '2026-12-14' }, ['brief', '--date', '2026-12-14']],
-  ] as const) {
-    const result = await client.callTool({ name, arguments: args });
-    const cli = spawnSync(process.execPath, [sb, ...command, '--json'], { env: env(dir), encoding: 'utf8' });
-    expect([name, JSON.parse((result.content as { text: string }[])[0].text)]).toEqual([name, JSON.parse(cli.stdout)]);
-  }
+  const result = await client.callTool({ name: 'open_items', arguments: { kinds: ['task'] } });
+  const cli = spawnSync(process.execPath, [sb, 'open', '--kind', 'task', '--json'], { env: env(dir), encoding: 'utf8' });
+  expect(JSON.parse((result.content as { text: string }[])[0].text)).toEqual(JSON.parse(cli.stdout));
   const text = async (name: string, args: object) => JSON.parse(((await client.callTool({ name, arguments: args })).content as { text: string }[])[0].text);
   expect(await text('open_items', { kinds: ['task'] })).toEqual([{
     id: 'h:fa0016281309dc5663a7fc3d74434b9e9a328e06', kind: 'task', note: 'projects/web-shop.md', line: 29, heading: 'Tasks',
     text: 'Fix the refund call that fails with a 422', state: 'open', occurred_on: null, due: null, completed_on: null,
   }]);
-  expect(await text('brief', { date: '2026-12-14' })).toMatchObject({
-    date: '2026-12-14', overdue: [{ id: 'h:845df6ae0f1e24d9f867695e60cc77e0f8d368fa', due: '2026-12-12' }], open: { task: 1, commitment: 2 },
-  });
 });
 
 test('clean stdout: every line on stdout is a JSON-RPC message, and a skipped note goes to stderr', async () => {

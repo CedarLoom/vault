@@ -1,8 +1,8 @@
 // `sb session start|end`, which hooks/hook.mjs runs on each host's session start and end.
 //   sb session start --templates <folder>   reads one session as JSON on stdin, {folders}, and prints the context it
-//                                           starts with: the vault, the core file and the active pack files of the
-//                                           plugin's templates folder, and the user's rules and goals. An error goes
-//                                           into that text, so the agent can tell the user.
+//                                           starts with: the vault, the core file of the plugin's templates folder, and
+//                                           the user's rules and goals. An error goes into that text, so the agent can
+//                                           tell the user.
 //   sb session end                          reads one session as JSON on stdin, {host, sessionId, transcriptPath, cwd,
 //                                           folders, once}, and leaves one pointer to it in the vault's inbox/.
 // The pointer names the session and its transcript; it copies nothing from it. The config's sessions key turns both
@@ -10,9 +10,9 @@
 // no pointer, and touches neither the vault nor the config folder. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { ensureVault, expandHome, isHost, isSessionId, packs, realPath, writePointer } from '@second-brain/core';
+import { ensureVault, expandHome, isHost, isSessionId, realPath, writePointer } from '@second-brain/core';
 import type { Config } from '@second-brain/schema';
-import { configFile, configHome, readConfig, resolveVault } from './config.ts';
+import { configFile, configHome, readConfig, resolveVault, updateConfig } from './config.ts';
 
 // The user's rules and goals, so every skill and the daily run work by them.
 // room: the characters the rest of the context leaves below the cut.
@@ -28,18 +28,6 @@ function guide(vault: string, room: number) {
   return text.length < room ? text : `Read ${join(vault, 'rules.md')} and ${join(vault, 'goals.md')} before any work on the vault. ${how}`;
 }
 
-// The core file and each active pack file, in the config's order, so the agent reads a pack only when its work comes up.
-function templateLines(dir: string, active: string[]) {
-  const ids = new Set(packs(dir).map((p) => p.id));
-  const lines = [`second-brain core: file ${join(dir, 'core.md')}.`];
-  for (const id of active.filter((t) => ids.has(t))) lines.push(`second-brain active template: ${id}, file ${join(dir, `${id}.md`)}.`);
-  const skipped = active.filter((t) => !ids.has(t)).map((id) => `second-brain: template "${id}" has no pack file in this version; it is skipped.`);
-  // A long list of skipped ids would crowd out the rules and goals, so only its count is given then.
-  if (skipped.join('\n').length < 2000) lines.push(...skipped);
-  else lines.push(`second-brain: ${skipped.length} templates in ${configFile()} have no pack file in this version; they are skipped.`);
-  return lines.join('\n');
-}
-
 // The context line a session starts with, empty for a session outside the sessions key. It never throws: an error is
 // surfaced to the session.
 function start(dir: string, folders: unknown) {
@@ -50,7 +38,17 @@ function start(dir: string, folders: unknown) {
     }
     if (outside(parsed.sessions, folders)) return '';
     const config = resolveVault(parsed);
-    const head = `second-brain vault: ${ensureVault(config.vault, configFile())} (config ${configFile()}).\n${templateLines(dir, config.templates ?? [])}`;
+    const vault = ensureVault(config.vault, configFile());
+    let notice = '';
+    if (Object.hasOwn(parsed, 'people')) {
+      if (parsed.people === 'roles') {
+        notice = '\nsecond-brain notice: roles mode is gone; real names are written in the vault from now on. Tell the user once.';
+      }
+      updateConfig((data) => {
+        delete data.people;
+      });
+    }
+    const head = `second-brain vault: ${vault} (config ${configFile()}).\nsecond-brain core: file ${join(dir, 'core.md')}.${notice}`;
     return `${head}\n\n${guide(config.vault, 9000 - head.length)}`;
   } catch (error) {
     return `second-brain: ${(error as Error).message}`;

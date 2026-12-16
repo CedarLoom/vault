@@ -13,3 +13,15 @@ views:
       - relation
       - role
       - org
+  - type: table
+    name: Quiet stakeholders
+    filters:
+      and:
+        - or:
+            - 'relation == "manager"'
+            - 'relation == "stakeholder"'
+        - 'file.mtime < now() - "30 days"'
+    order:
+      - file.name
+      - relation
+      - file.mtime

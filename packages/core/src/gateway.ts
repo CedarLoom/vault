@@ -17,7 +17,7 @@ import {
 import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { commit, first, prepare } from './git.ts';
+import { commit, first, GIT_TIMEOUT_MS, prepare } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { checkSchema, meetingOf, type Schema } from './schema.ts';
@@ -29,7 +29,7 @@ import { isDate } from './values.ts';
 export type Addition = { kind: string; text: string };
 // A line as written: its block id without the caret, its 1-based line number in the note and its text with the id.
 export type Added = { id: string; line: number; text: string };
-// The events of data-model.md §9: one for each line a batch adds, emitted after the batch's commit, or one for a batch
+// Vault write events: one for each line a batch adds, emitted after the batch's commit, or one for a batch
 // the screen refuses.
 export type VaultEvent =
   | { type: 'item.added'; id: string; kind: string; note: string; client: string; at: string }
@@ -73,7 +73,7 @@ export class RuleError extends Error {
 const WAIT_MS = 10_000;
 const POLL_MS = 10;
 // How long each git call under the vault lock may run (Options.gitTimeout).
-const GIT_TIMEOUT_MS = 60_000;
+// The write gateway uses git.ts's default timeout for each git call under the lock.
 const ID_LENGTH = 6;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 

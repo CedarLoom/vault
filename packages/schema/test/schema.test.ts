@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { Config, Goals, jsonSchema, LineRecord, Task } from '../src/index.ts';
 
-// The examples of data-model.md's line records table, one per kind, as records.
+// Line record examples, one per kind, matching packages/schema and templates/core.md.
 const examples = {
   task: {
     kind: 'task', state: 'open', text: 'Send billing draft', fields: { due: '2026-12-09', ref: 'JIRA-12' },
@@ -57,8 +57,7 @@ test('config: the offline and reminders keys of an older config stay valid and u
   expect(Config.safeParse({ vault: '~/brain', offline: 'yes', reminders: false }).success).toBe(true);
 });
 
-// The praise and ask lines of data-model.md's line records table, as records. Its win line is the achievement of the
-// data-model examples above.
+// Praise and ask lines matching packages/schema. The win line is the achievement example above.
 test.each([
   [
     'praise',

@@ -9,12 +9,12 @@ import { commitMoves, moveFile, type Options } from './gateway.ts';
 import { inboxFiles, localDate } from './inbox.ts';
 import { brain } from './kinds.ts';
 import { bare, levels } from './sections.ts';
-import { coreFields, packs } from './templates.ts';
+import { coreFields } from './templates.ts';
 import { DUE, isDate, uncomment } from './values.ts';
 
 const THRESHOLDS = { inboxDays: 7, staleProjectDays: 90, undatedTaskDays: 90, overdueTaskDays: 30, quietPersonDays: 180, noteLines: 1000 };
-const DAILY = ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown', 'links'];
-const WEEKLY = ['link-unresolved', 'orphan', 'project-stale', 'task-undated', 'task-overdue', 'task-twice', 'note-long'];
+const DAILY = ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown'];
+const WEEKLY = ['project-stale', 'task-undated', 'task-overdue', 'task-twice', 'note-long'];
 const MONTHLY = ['person-quiet'];
 // The files the daily run reads in inbox/ and its folders; other dot files (.DS_Store) are not the user's.
 export const INGEST = /\.(eml|msg|txt|md|json)$/i;
@@ -27,12 +27,10 @@ export const CONFLICT = /(\.sync-conflict-[^./]*| \((?:[^()/]|\([^()/]*\))*confl
 
 // A finding; `fix: 'auto'` marks a processed inbox file, which healthStep moves to the archive.
 export type Finding = { id: string; check: string; path: string; detail: string; fix?: 'auto'; heading?: string | null };
-// The keys of config.json the check reads.
-export type HealthConfig = { thresholds?: Record<string, number>; templates?: string[] };
 export type Report = {
   date: string; cadence: 'daily' | 'weekly' | 'monthly'; notes: number; inbox: number; counts: Record<string, number>;
   unreadable: string[]; notChecked: string[]; previous: Record<string, number>;
-  streaks: { check: string; headings: { heading: string; packs: string[] }[] }[]; findings: Finding[];
+  streaks: { check: string; headings: string[] }[]; findings: Finding[];
 };
 type Note = { path: string; folder: string; name: string; text: string; rows: string[]; fm: Front | { ok: false } | null; mtime: number };
 
@@ -137,34 +135,6 @@ export function healthRows(rows: string[]) {
   const health = inHealth(rows);
   return rows.filter((_, k) => health[k]);
 }
-// The `## Review` sections of a daily note's rows, outside fenced code, found as healthRows finds them: per section,
-// its `###` blocks other than Health with their rows, a deeper heading and the rows under it included. Blank rows are
-// left out.
-export function reviews(rows: string[]) {
-  const level = levels(rows);
-  const found: { blocks: { title: string; lines: string[] }[] }[] = [];
-  let review: (typeof found)[number] | undefined;
-  // The rows of the block the row is in.
-  let block: string[] | undefined;
-  rows.forEach((r, k) => {
-    const lv = level[k];
-    const row = r.replace(/\r$/, '');
-    if (lv === null || !row.trim()) return;
-    if (lv === 1 || lv === 2) {
-      review = bare(row) === '## Review' ? { blocks: [] } : undefined;
-      if (review) found.push(review);
-      block = undefined;
-    } else if (lv === 3) {
-      block = undefined;
-      if (review && bare(row) !== '### Health') {
-        const b = { title: bare(row).replace(/^###\s+/, ''), lines: [] };
-        review.blocks.push(b);
-        block = b.lines;
-      }
-    } else if (block) block.push(row);
-  });
-  return found;
-}
 // Per row, whether it is one of healthRows.
 function inHealth(rows: string[]) {
   const level = levels(rows);
@@ -223,12 +193,11 @@ function processed(notes: { mtime: number; text: string }[], name: string, st: S
   return sources.find((s) => notes.some((n) => n.mtime > st.ctimeMs && n.text.includes(`(source: ${s})`))) ?? null;
 }
 
-// The check of the vault by the plugin's templates folder `templates`. config holds thresholds and templates; options:
+// The check of the vault by the plugin's templates folder `templates`. Options:
 // date (YYYY-MM-DD, today by default), all (run every check, whatever the cadence) and filed (the inbox paths this run
 // filed and archived, whose names a source line may mean).
-export function check(vault: string, config: HealthConfig, templates: string, { date = localDate(), all = false, filed = [] as string[] } = {}): Report {
-  const t = { ...THRESHOLDS, ...config.thresholds };
-  const on = new Set(config.templates);
+export function check(vault: string, templates: string, { date = localDate(), all = false, filed = [] as string[] } = {}): Report {
+  const t = THRESHOLDS;
   // unreadable: the entries a read failed on; notChecked adds the checks this run leaves out.
   const unreadable: string[] = [];
   const notChecked: string[] = [];
@@ -363,52 +332,12 @@ export function check(vault: string, config: HealthConfig, templates: string, { 
     }
   }
 
-  // Links: a [[target]] resolves to a vault file by name, with or without .md, or by path.
-  const known = new Set(files.flatMap((f) => [f, f.replace(/\.md$/, ''), f.slice(f.lastIndexOf('/') + 1), f.slice(f.lastIndexOf('/') + 1).replace(/\.md$/, '')]).map((s) => s.toLowerCase()));
-  const inbound = new Set<string>();
-  let unresolved = 0;
-  for (const n of notes) {
-    const seen = new Set<string>();
-    // Links in fenced or inline code are examples, not links, and the Health block is the run's report, not the user's
-    // links.
-    const lv = levels(n.rows);
-    const records = dailyNote(n) ? inHealth(n.rows) : [];
-    const prose = n.rows.filter((_, k) => lv[k] !== null && !records[k]).join('\n').replace(/`[^`\n]*`/g, '');
-    for (const [, raw] of prose.matchAll(/\[\[([^[\]|#^]*)[^[\]]*\]\]/g)) {
-      const to = raw.trim().toLowerCase();
-      if (!to) continue;
-      if (!known.has(to)) {
-        unresolved++;
-        if (!seen.has(to) && run.includes('link-unresolved')) find('link-unresolved', n.path, raw.trim());
-        seen.add(to);
-      } else inbound.add(`${n.path}\0${to.slice(to.lastIndexOf('/') + 1).replace(/\.md$/, '')}`);
-    }
-    for (const [, url] of prose.matchAll(/\]\(<?([^)>]+)>?\)/g)) {
-      let to = url.trim();
-      try {
-        to = decodeURIComponent(to);
-      } catch {
-        // A URL that does not decode is matched as written.
-      }
-      inbound.add(`${n.path}\0${to.slice(to.lastIndexOf('/') + 1).replace(/\.md$/, '').toLowerCase()}`);
-    }
-  }
-  counts.links = unresolved;
-
   // The day a note without dated lines began: its front matter date, else the day it last changed.
   const since = (n: Note) => {
     const own = keysOf(n)?.date;
     return isDate(own) && own <= date ? own : localDate(n.mtime);
   };
   if (cadence !== 'daily') {
-    // Orphans: the five oldest notes in these folders no other note links to.
-    const linked = new Set([...inbound].flatMap((k) => {
-      const [from, to] = k.split('\0');
-      return notes.filter((n) => n.name.toLowerCase() === to && n.path !== from).map((n) => n.path);
-    }));
-    notes.filter((n) => ['people', 'projects', 'research', 'poc'].includes(n.folder) && !merged(n) && !linked.has(n.path))
-      .sort((a, b) => a.mtime - b.mtime || a.path.localeCompare(b.path)).slice(0, 5).forEach((n) => find('orphan', n.path, ''));
-
     // Active projects with no dated line for staleProjectDays, in the project note or another note of its folder.
     for (const n of notes.filter((x) => projectNote(x) && !merged(x) && keysOf(x)?.status === 'active')) {
       const own = n.path.split('/').length > 2 ? notes.filter((x) => x.path.startsWith(n.path.slice(0, n.path.lastIndexOf('/') + 1))) : [n];
@@ -477,15 +406,11 @@ export function check(vault: string, config: HealthConfig, templates: string, { 
   for (const f of findings) if (f.check !== 'links') counts[f.check]++;
 
   // A check of lines under a heading (the task checks) that found something on this run and the three runs before it
-  // that ran it, with the active packs whose `## Ingest` names the heading. A check of other things names no pack, so it
-  // gets no line.
-  const active = packs(templates).filter((p) => on.has(p.id))
-    .map((p) => [p.id, readFileSync(join(templates, `${p.id}.md`), 'utf8').split(/^## /m).find((s) => s.startsWith('Ingest')) ?? '']);
+  // that ran it, with the headings holding its lines.
   const streaks = Object.keys(counts).filter((c) => counts[c] > 0 && records.filter((r) => r.counts[c] !== undefined).slice(-3).filter((r) => r.counts[c] > 0).length === 3)
     .map((c) => ({
       check: c,
-      headings: [...new Set(findings.filter((f) => f.check === c && f.heading).map((f) => f.heading as string))]
-        .map((h) => ({ heading: h, packs: active.filter(([, text]) => text.includes(`\`## ${h}\``)).map(([id]) => id) })),
+      headings: [...new Set(findings.filter((f) => f.check === c && f.heading).map((f) => f.heading as string))],
     }))
     .filter((s) => s.headings.length);
 
@@ -506,8 +431,8 @@ const q = JSON.stringify;
 // finding is reported only: `sb check` lists them, and the Ok line of a run with nothing else to say names their count.
 // A fix that fails is reported in the block and the run goes on. Returns the lines, the Done lines of the fixes made and
 // the error of their commit when it failed.
-export async function healthStep(home: string, vault: string, config: HealthConfig, templates: string, date: string, filed: string[], options: Options) {
-  const r = check(vault, config, templates, { date, filed });
+export async function healthStep(home: string, vault: string, templates: string, date: string, filed: string[], options: Options) {
+  const r = check(vault, templates, { date, filed });
   const done: string[] = [];
   const failed: string[] = [];
   const counts = { ...r.counts };
@@ -537,14 +462,13 @@ export async function healthStep(home: string, vault: string, config: HealthConf
     const found = open ? `${open} finding${open === 1 ? '' : 's'} (sb check lists them)` : 'nothing for you';
     return { lines: [`- Ok: ${r.notes.toLocaleString('en-US')} notes checked, ${left ? `inbox ${left} files` : 'inbox empty'}, ${found}.`, end], done, uncommitted };
   }
-  const pack = (h: { heading: string; packs: string[] }) => `## ${h.heading} (${h.packs.length ? `${h.packs.join(', ')} pack` : 'core'})`;
   const lines = [
     ...(moved.length ? [`- Moved: ${moved.join(', ')}.`] : []),
     ...done,
     ...failed.map((f) => `- Not fixed: ${f}.`),
     // A control character in a name would split the line, and a split row could pose as a record.
     ...copies.map((f) => `- Conflict copy: ${f.path}, a second version of ${f.detail}; merge them by hand.`.replace(/[\0-\x1f\x7f]/g, '?')),
-    ...r.streaks.map((s) => `- ${s.check} found something on 4 runs in a row${s.headings.length ? `; its lines sit under ${s.headings.map(pack).join(', ')}` : ''}.`),
+    ...r.streaks.map((s) => `- ${s.check} found something on 4 runs in a row${s.headings.length ? `; its lines sit under ${s.headings.map((h) => `## ${h} (core)`).join(', ')}` : ''}.`),
     ...(r.unreadable.length || r.notChecked.length ? [`- Not checked: ${[...r.unreadable, ...r.notChecked].join('; ')}.`] : []),
     end,
   ];

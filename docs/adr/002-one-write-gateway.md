@@ -4,7 +4,7 @@ Status: accepted, 2026-12-11.
 
 ## Context
 
-Agents write vault files directly by a 16 KB prose contract in `templates/core.md`. The rules screen runs on inbox files only, no line has a stable id, nothing records who wrote what, and nothing coordinates the headless daily run, coding sessions and Obsidian. The model enforces formats, so evals test formatting instead of judgement ([target-architecture.md §2.4](../architecture/target-architecture.md)).
+Agents write vault files directly by a 16 KB prose contract in `templates/core.md`. The rules screen runs on inbox files only, no line has a stable id, nothing records who wrote what, and nothing coordinates the headless daily run, coding sessions and Obsidian. The model enforces formats, so evals test formatting instead of judgement.
 
 ## Decision
 
@@ -20,7 +20,7 @@ Agents write vault files directly by a 16 KB prose contract in `templates/core.m
 - Formats, additive writes, sources and rule screening become guarantees for writes through the core, not hopes in a prompt.
 - A write that does not go through the core, such as an agent's file edit or a shell command, bypasses the screen and commit. A host that must not write into the vault gets no shell access to it.
 - Every write through the core lands in its batch's git commit, whose subject records it and which gives undo through `git revert`. A daily run's archive moves of inbox files get one empty commit and its Health step's moves a second, each with a subject that gives their count and names no file: a record only, which `git revert` cannot undo. Writes in a vault without a repository leave no record.
-- `scripts/*.mjs` are ported into `packages/core` and deleted; scheduler lines change to `sb` subcommands ([migration-plan.md §5](../architecture/migration-plan.md)).
+- `scripts/*.mjs` are ported into `packages/core` and deleted; scheduler lines change to `sb` subcommands.
 
 ## Block ids under Obsidian Tasks 8.7.0
 
@@ -38,11 +38,5 @@ Recurring: not copied. The new occurrence gets an empty block link ([Task.ts#L47
 
 - **Agents keep writing files by prose contract** (option A): the screen stays at the inbox, no audit, no ids, and the model stays the format enforcer.
 - **A database as the write target** (options B and C): moves the truth out of the vault; rejected in [ADR-001](001-vault-canonical.md).
-- **Language-model extraction on every write** (Graphiti, Mem0): makes the record non-deterministic ([research-and-comparison.md §2](../architecture/research-and-comparison.md)).
+- **Language-model extraction on every write** (Graphiti, Mem0): makes the record non-deterministic.
 - **Rules enforced per host**: each host would need its own copy of the rules; one core keeps one owner.
-
-## Sources
-
-- [target-architecture.md](../architecture/target-architecture.md) §1, §5.2, §5.6, §5.8
-- [data-model.md](../architecture/data-model.md) §2, §4, §5
-- [implementation-roadmap.md](../architecture/implementation-roadmap.md) P2

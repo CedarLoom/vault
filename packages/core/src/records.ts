@@ -1,4 +1,4 @@
-// The line records of a note by docs/architecture/data-model.md §2: the list lines without indent under a record heading
+// The line records of a note by templates/core.md and packages/schema: the list lines without indent under a record heading
 // and the meeting headings of a daily note, each with its line number and its record in the input shape of
 // packages/schema's LineRecord. The kinds, their headings and line forms come from the schema the caller passes.
 import { type Line, parseLine } from './line.ts';
@@ -41,7 +41,7 @@ function withoutTicks(text: string) {
   return outside + text.slice(from);
 }
 
-// The normalized text of a list record by data-model.md §4: its text and source without the tick fields, with runs of
+// The normalized text of a list record: its text and source without the tick fields, with runs of
 // blanks as one blank. `parts` is a record's as `records` reads it, so the marker, checkbox, Tasks plugin fields and
 // block id are already out. A tick in the emoji or the Dataview format keeps it.
 export const normalized = ({ text, source }: Line) =>

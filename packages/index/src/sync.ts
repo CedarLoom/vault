@@ -1,4 +1,4 @@
-// The index of a vault by docs/architecture/data-model.md: a full rebuild, an incremental sync of the notes whose hash
+// The index of a vault by templates/core.md and packages/schema: a full rebuild, an incremental sync of the notes whose hash
 // changed, and the update for a core write event. Each reads the vault and writes only index.sqlite (with its -wal and
 // -shm files) in the config folder. An incremental update gives the rows a rebuild would give.
 import { createHash } from 'node:crypto';
@@ -181,7 +181,7 @@ export function resolver(db: DatabaseSync) {
   return { find, resolve: (target: string) => find(key(target)), kinds: new Map(notes.map((n) => [n.path, n.kind])) };
 }
 
-// The links of docs/architecture/data-model.md §3. A target that matches no note stays as written: a person, org or
+// Vault links by templates/core.md and packages/schema. A target that matches no note stays as written: a person, org or
 // criterion without a note is a name. A block reference, `[[note#^id]]`, points at the id; a claim's `src` at
 // `<note>#<source id>`.
 function links({ resolve, kinds }: ReturnType<typeof resolver>, notes: NoteRow[], rows: ItemRow[]) {
@@ -223,7 +223,7 @@ function links({ resolve, kinds }: ReturnType<typeof resolver>, notes: NoteRow[]
   return out;
 }
 
-// The validity of docs/architecture/data-model.md §5 that a row holds alone: a task or commitment from its created date
+// The validity window that a row holds alone: a task or commitment from its created date
 // to its completion or cancellation, a decision from its date. A decision's end, the date of the first decision that
 // supersedes it, is set by `ends` from the links.
 function validity(row: ItemRow): [string | null, string | null] {

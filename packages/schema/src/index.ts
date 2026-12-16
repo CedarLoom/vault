@@ -1,5 +1,4 @@
-// The shapes of the vault's notes, line records, inline fields and config, by docs/architecture/data-model.md and
-// templates/core.md.
+// The shapes of the vault's notes, line records, inline fields and config, matching templates/core.md.
 import { z } from 'zod';
 
 export const IsoDate = z.iso.date();
@@ -179,8 +178,6 @@ export const Profile = z.enum(['personal', 'shared', 'team']);
 export const Config = z.looseObject({
   vault: path,
   profile: Profile.optional(),
-  thresholds: z.record(z.string(), z.number().nonnegative()).optional(),
-  templates: z.array(z.string()).optional(),
   sessions: z.union([z.literal('off'), z.strictObject({ allow: z.array(path) })]).optional(),
 });
 export type Config = z.infer<typeof Config>;

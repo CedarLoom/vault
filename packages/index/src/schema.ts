@@ -1,4 +1,4 @@
-// The index schema of docs/architecture/data-model.md §7. The index is derived: a rebuild empties every table and
+// The derived SQLite index schema for the vault notes and records of packages/schema. A rebuild empties every table and
 // fills it again from the vault.
 // 3: calendar dates in occurred_on and core-validated note reads.
 // 4: one table fewer, and a version change drops every table the old index holds.

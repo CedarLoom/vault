@@ -38,7 +38,7 @@ afterEach(() => {
 const git = (...args: string[]) => spawnSync('git', ['-C', vault, ...args], { encoding: 'utf8' });
 const run = async (plan: unknown) => {
   const out: string[] = [];
-  for await (const line of applyPlan(home, vault, {}, templates, plan, '2026-12-14', { client: 'test' })) out.push(String(line));
+  for await (const line of applyPlan(home, vault, templates, plan, '2026-12-14', { client: 'test' })) out.push(String(line));
   return out;
 };
 
@@ -92,7 +92,7 @@ test('a run whose move commit fails reports it, and its archived hash row is sto
   const out: string[] = [];
   const plan = { files: [{ file: 'a.txt', source: 'file a.txt 2026-12-14' }] };
   await expect((async () => {
-    for await (const line of applyPlan(home, vault, {}, templates, plan, '2026-12-14', { client: 'test' })) out.push(String(line));
+    for await (const line of applyPlan(home, vault, templates, plan, '2026-12-14', { client: 'test' })) out.push(String(line));
   })()).rejects.toThrow(/not committed/);
   expect(out.slice(0, 2)).toEqual(['archived a.txt to archive/2026-12-14/a.txt', expect.stringMatching(/^Error: 1 inbox file moved but not committed: git commit failed/)]);
   expect(readFileSync(join(home, 'filed-hashes.txt'), 'utf8')).toMatch(/^([0-9a-f]{64})\tinbox\/a\.txt\n\1\tarchive\/2026-12-14\/a\.txt\n$/);
@@ -253,7 +253,7 @@ test('an inbox file that changed after the plan was checked stays in inbox/, and
   writeFileSync(join(vault, 'inbox/b.txt'), 'b');
   const add = [{ note: 'projects/web-shop.md', heading: 'Log', lines: ['- 2026-12-06 A'] }];
   const out: string[] = [];
-  for await (const line of applyPlan(home, vault, {}, templates, {
+  for await (const line of applyPlan(home, vault, templates, {
     files: [{ file: 'a.txt', source: 'file a.txt 2026-12-06', add }, { file: 'b.txt', source: 'file b.txt 2026-12-06', add: [{ ...add[0], lines: ['- 2026-12-06 B'] }] }],
   }, '2026-12-14', { client: 'test' })) {
     out.push(String(line));

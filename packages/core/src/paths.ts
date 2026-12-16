@@ -1,4 +1,4 @@
-// The notes of a vault and their kinds, by docs/architecture/data-model.md §2.
+// The notes of a vault and their kinds, by templates/core.md and packages/schema.
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 

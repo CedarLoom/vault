@@ -38,5 +38,5 @@
 
 ### Health
 
-- Moved: inbox-old 2 (was 0), person-unknown 1 (was 0), orphan 2 (was 0), task-overdue 3 (was 0).
-<!-- health {"counts":{"inbox-processed":0,"inbox-old":2,"conflict-copy":0,"front-matter-broken":0,"front-matter-missing":0,"front-matter-value":0,"duplicate":0,"alias-twice":0,"person-unknown":1,"links":0,"link-unresolved":0,"orphan":2,"project-stale":0,"task-undated":0,"task-overdue":3,"task-twice":0,"note-long":0,"person-quiet":0}} -->
+- Moved: inbox-old 2 (was 0), person-unknown 1 (was 0), task-undated 1 (was 0), task-overdue 3 (was 0).
+<!-- health {"counts":{"inbox-processed":0,"inbox-old":2,"conflict-copy":0,"front-matter-broken":0,"front-matter-missing":0,"front-matter-value":0,"duplicate":0,"alias-twice":0,"person-unknown":1,"project-stale":0,"task-undated":1,"task-overdue":3,"task-twice":0,"note-long":0,"person-quiet":0}} -->

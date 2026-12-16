@@ -13,9 +13,6 @@
     "duplicate": 1,
     "alias-twice": 1,
     "person-unknown": 1,
-    "links": 1,
-    "link-unresolved": 1,
-    "orphan": 5,
     "project-stale": 1,
     "task-undated": 2,
     "task-overdue": 1,
@@ -99,42 +96,6 @@
       "check": "person-unknown",
       "path": "people/Sam Lee.md",
       "detail": "Sam"
-    },
-    {
-      "id": "H-0f54ed1c",
-      "check": "link-unresolved",
-      "path": "daily/2020-01-05.md",
-      "detail": "Sam"
-    },
-    {
-      "id": "H-7cf559ee",
-      "check": "orphan",
-      "path": "people/sam-lee.md",
-      "detail": ""
-    },
-    {
-      "id": "H-302bb3aa",
-      "check": "orphan",
-      "path": "poc/list.md",
-      "detail": ""
-    },
-    {
-      "id": "H-5b490069",
-      "check": "orphan",
-      "path": "poc/rule.md",
-      "detail": ""
-    },
-    {
-      "id": "H-5eeba7b0",
-      "check": "orphan",
-      "path": "research/broken.md",
-      "detail": ""
-    },
-    {
-      "id": "H-6847ded3",
-      "check": "orphan",
-      "path": "research/flow.md",
-      "detail": ""
     },
     {
       "id": "H-5064258b",

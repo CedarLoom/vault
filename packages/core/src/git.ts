@@ -4,8 +4,13 @@
 // batch's notes and leaves the rest of the user's index as it was; the commit of a run's moves holds none. A repository
 // is started by `first`, which `sb init` runs.
 import { type SpawnSyncOptionsWithStringEncoding, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+
+// Default per-call timeout for git calls against a vault repository.
+export const GIT_TIMEOUT_MS = 60_000;
+
+export type Uncommitted = { ok: true; paths: string[] } | { ok: false; reason: string };
 
 // The batch's commit to come: the vault's repository, the paths the commits hold and the ms each git call may run.
 export type Base = { root: string; kept: string[]; timeout: number };
@@ -201,4 +206,49 @@ export function gitStatus(folder: string, nested: boolean): { ok: true } | { ok:
     return { ok: false, reason: 'git: no identity, set user.name and user.email' };
   }
   return { ok: true };
+}
+
+// The vault paths with uncommitted changes (staged, modified, deleted or untracked, excluding .gitignore matches), in
+// NFC, without touching the repository, its index or HEAD. Returns `{ ok: false, reason }` when the vault has no git
+// repository of its own or git cannot run.
+export function uncommitted(vault: string, timeout = GIT_TIMEOUT_MS): Uncommitted {
+  let root: string;
+  try {
+    root = realpathSync(vault);
+  } catch (error) {
+    return { ok: false, reason: (error as Error).message };
+  }
+  if (!existsSync(join(root, '.git'))) return { ok: false, reason: 'not a git repository' };
+  if (process.platform === 'darwin') {
+    const options: SpawnSyncOptionsWithStringEncoding = { env: scrubbed(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+    const path = spawnSync('/bin/sh', ['-c', 'command -v git'], options).stdout.trim();
+    if (path === '/usr/bin/git' && spawnSync('/usr/bin/xcode-select', ['-p'], options).status !== 0) {
+      return { ok: false, reason: 'git not installed, run xcode-select --install' };
+    }
+  }
+  let result;
+  try {
+    result = run(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { timeout });
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    return { ok: false, reason: err.code === 'ENOENT' ? 'git not installed' : err.message };
+  }
+  if (result.status !== 0) return { ok: false, reason: result.stderr.trim() || `git status exited ${result.status}` };
+  const fields = result.stdout.split('\0');
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < fields.length; i++) {
+    const entry = fields[i];
+    if (entry === '') continue;
+    const xy = entry.slice(0, 2);
+    const path = nfc(entry.slice(3));
+    if (!seen.has(path)) {
+      seen.add(path);
+      paths.push(path);
+    }
+    // Porcelain v1 -z emits a second NUL-terminated field (the original path) for renames and copies.
+    if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') i++;
+  }
+  paths.sort();
+  return { ok: true, paths };
 }

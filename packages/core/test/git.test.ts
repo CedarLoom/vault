@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { commitMoves, moveFile, type NoteWrite, writeNotes } from '../src/gateway.ts';
 import {
-  type Addition, append, brain, read, startRepository, supersedeDecision, type VaultEvent,
+  type Addition, append, brain, read, startRepository, supersedeDecision, uncommitted, type VaultEvent,
 } from '../src/index.ts';
 
 // A test sets `fault.renameSync` to stand in for the gateway's, `real` being node's.
@@ -472,4 +472,45 @@ test('git timeout: a commit after the write that runs too long keeps the line, s
   expect(readFileSync(note, 'utf8')).toBe(added((error as Error).message.split(' ')[1]));
   expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
   expect(readdirSync(home)).toEqual([]);
+});
+
+test('uncommitted: reports untracked and changed notes in NFC, skips ignored files, leaves index and HEAD untouched, and handles clean and non-git vaults', () => {
+  // Without a git repository (even when nested inside another repository), reports not checked.
+  const outer = join(dir, 'outer');
+  const nested = join(outer, 'vault');
+  mkdirSync(nested, { recursive: true });
+  git(outer, 'init', '-q');
+  expect(uncommitted(vault)).toEqual({ ok: false, reason: 'not a git repository' });
+  expect(uncommitted(nested)).toEqual({ ok: false, reason: 'not a git repository' });
+
+  // Clean repository reports no uncommitted paths and uses the default 60 s git timeout.
+  const start = repository();
+  spawned.timeouts = [];
+  expect(uncommitted(vault)).toEqual({ ok: true, paths: [] });
+  expect(spawned.timeouts).toEqual([60000]);
+  spawned.timeouts = undefined;
+
+  // Modified tracked note, untracked note (with NFD Unicode name), staged rename and ignored file.
+  writeFileSync(join(vault, '.gitignore'), 'ignored.md\n');
+  git(vault, 'add', '.gitignore');
+  git(vault, 'commit', '-q', '-m', 'add gitignore');
+  writeFileSync(join(vault, 'projects/old.md'), '# Old\n');
+  git(vault, 'add', 'projects/old.md');
+  git(vault, 'commit', '-q', '-m', 'add old');
+
+  writeFileSync(note, `${plain}- edited by hand\n`);
+  writeFileSync(join(vault, 'projects/Cafe\u0301.md'), '# Cafe\n');
+  writeFileSync(join(vault, 'ignored.md'), 'skip me\n');
+  git(vault, 'mv', 'projects/old.md', 'projects/renamed.md');
+
+  const headBefore = git(vault, 'rev-parse', 'HEAD');
+  const statusBefore = git(vault, 'status', '--porcelain');
+  const result = uncommitted(vault);
+  expect(result).toEqual({
+    ok: true,
+    paths: ['projects/Caf\u00e9.md', 'projects/billing.md', 'projects/renamed.md'],
+  });
+  expect(git(vault, 'rev-parse', 'HEAD')).toBe(headBefore);
+  expect(git(vault, 'status', '--porcelain')).toBe(statusBefore);
+  expect(headBefore.trim()).not.toBe(start);
 });

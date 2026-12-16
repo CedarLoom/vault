@@ -7,8 +7,8 @@ const daily = { path: /^daily\/(\d{4}-\d{2}-\d{2})\.md$/, date: true, label: 'a 
 const viewLine = /^- (?!\[.\]).*\(source: .+\)$/;
 
 export const brain = {
-  // The line records by data-model.md §2: the block id prefix of each, the level-2 heading its lines go under and the
-  // form of its lines. A meeting is a `### HH:MM title` heading of a daily note under `## Meetings`.
+  // The line records by packages/schema and templates/core.md: the block id prefix of each, the level-2 heading its
+  // lines go under and the form of its lines. A meeting is a `### HH:MM title` heading of a daily note under `## Meetings`.
   kinds: {
     task: { prefix: 't', heading: 'Tasks', form: 'checkbox' },
     commitment: { prefix: 'c', heading: 'Commitments', form: 'checkbox' },

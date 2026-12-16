@@ -23,3 +23,21 @@ views:
       - status
       - people
       - repos
+  - type: kanban
+    name: Kanban
+    groupBy:
+      property: note.status
+      direction: ASC
+    order:
+      - file.name
+      - people
+  - type: table
+    name: Gone quiet
+    filters:
+      and:
+        - 'status == "active"'
+        - 'file.mtime < now() - "14 days"'
+    order:
+      - file.name
+      - file.mtime
+      - people
