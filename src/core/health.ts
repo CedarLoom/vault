@@ -77,12 +77,16 @@ function fits(type: string, v: unknown) {
 // also over several lines, hold none; an opener never closed is plain text. In front matter only a text value holds
 // links, such as `project: "[[shop]]"`, as Obsidian reads properties; an unquoted [[link]] is a front-matter-value
 // finding instead.
+// A template variable, such as `{{title}}`, `{{date}}` or `{{date:YYYY-MM-DD}}`, that the Templates core plugin fills in
+// when it inserts a template (https://obsidian.md/help/plugins/templates): a target holding one is no link yet.
+const PLACEHOLDER = /\{\{[^{}]*\}\}/;
+
 function linkTargets(n: Note) {
   const targets = new Set<string>();
   const add = (text: string) => {
     for (const m of uncommented(text.replace(/`[^`\n]*`/g, '')).matchAll(/!?\[\[([^\]|#]*)[^\]]*\]\]/g)) {
       const target = (m[1] ?? '').replace(/\\$/, '').trim();
-      if (target !== '') targets.add(target);
+      if (target !== '' && !PLACEHOLDER.test(target)) targets.add(target);
     }
   };
   const texts = (value: unknown): string[] => (typeof value === 'string' ? [value] :

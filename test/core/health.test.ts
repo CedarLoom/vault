@@ -307,6 +307,7 @@ test('link-broken: a wikilink or embed that no file of the vault resolves, by pa
     '%%', '[[block-comment]]', '%%', '<!--', '[[html-block]]', '-->', '',
     '```', '[[fenced]]', '```', '',
     '[[missing]], ![[gone.png]], [[missing|again]] and [[research/nope]]', '',
+    '[[{{date}}]], [[daily/{{date:YYYY-MM-DD}}]] and ![[{{title}} cover.png]] wait for a template', '',
     '<!-- [[unclosed]]',
   ].join('\n'));
   assert.deepEqual(strip(health()).filter(([c]) => c === 'link-broken'), [

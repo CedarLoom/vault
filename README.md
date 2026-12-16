@@ -52,7 +52,7 @@ The vault's `schema.json` declares, as `src/schema` (`VaultSchema`) checks it, e
 
 `cvault check [--json]` checks the configured vault by its `schema.json` and changes nothing. It prints each finding as `<path> <check> <detail>`, then a summary, then `Uncommitted: <n> (<paths>)` when the vault's git tree has uncommitted changes. `--json` prints `{findings, unreadable, notChecked, uncommitted}`. Exit 1 with a finding, 0 without, 2 on a bad call or an error.
 
-`link-broken` names each wikilink or embed target outside fenced and inline code and comments (also over several lines), text values of front matter included, that no file of the vault resolves as Obsidian does: by its path from the vault's top or from the note's folder, else by its file name or the end of its path, with `.md` implied and case ignored ([Obsidian internal links](https://obsidian.md/help/links)).
+`link-broken` names each wikilink or embed target outside fenced and inline code and comments (also over several lines), text values of front matter included, that no file of the vault resolves as Obsidian does: by its path from the vault's top or from the note's folder, else by its file name or the end of its path, with `.md` implied and case ignored ([Obsidian internal links](https://obsidian.md/help/links)). A target holding a template variable such as `{{date}}` ([Templates](https://obsidian.md/help/plugins/templates)) is none.
 
 ## Config and profiles
 
