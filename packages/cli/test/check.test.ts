@@ -51,16 +51,16 @@ function initialized(config = '.config/second-brain') {
   return { vault: join(home, 'second-brain'), plugin, run };
 }
 
-test('cvault check runs every check also after the day\'s run recorded its Health block', () => {
+test('cvault check has no cadence: it runs every check also after the day\'s run wrote its Health block', () => {
   const { vault, plugin, run } = initialized();
   writeFileSync(join(vault, 'projects/billing.md'), '---\nstatus: active\nproject: billing\ndate: 2020-01-01\npeople: []\nsource: chat\n---\n# Billing\n');
   utimesSync(join(vault, 'projects/billing.md'), old, old);
-  // Today's record makes the daily run's own cadence daily, which leaves out the weekly and monthly checks.
-  writeFileSync(join(vault, `daily/${today()}.md`), `# ${today()}\n\n## Review\n\n### Health\n\n- Ok: 3 notes checked, inbox empty, nothing for you.\n<!-- health {"counts":{}} -->\n`);
+  writeFileSync(join(vault, `daily/${today()}.md`), `# ${today()}\n\n## Review\n\n### Health\n\n- Ok: 3 notes checked, inbox empty, nothing for you.\n`);
   const r = run('check', '--dir', plugin);
   expect(r.status).toBe(1);
   expect(r.stdout).toMatch(/^projects\/billing\.md project-stale$/m);
-  expect(r.stdout).not.toMatch(/^Not checked: weekly/m);
+  expect(r.stdout).not.toMatch(/^Not checked/m);
+  expect(Object.keys(JSON.parse(run('check', '--dir', plugin, '--json').stdout).health)).toEqual(['date', 'notes', 'inbox', 'counts', 'unreadable', 'notChecked', 'findings']);
 });
 
 test('cvault check prints a schema finding, a health finding and uncommitted status, and exits 1', () => {
@@ -73,7 +73,7 @@ test('cvault check prints a schema finding, a health finding and uncommitted sta
   expect([r.stdout, r.stderr, r.status]).toEqual([[
     'daily/2026-12-01.md:5 schema task fields.due: Invalid ISO date',
     'inbox/scan.pdf inbox-old 2020-01-01',
-    '3 notes checked (monthly), 1 findings.',
+    '3 notes checked, 1 findings.',
     'Uncommitted: not checked: not a git repository',
     '',
   ].join('\n'), '', 1]);
@@ -84,7 +84,7 @@ test('cvault check on a clean vault made by cvault init exits 0', () => {
   const { plugin, run } = initialized();
   const r = run('check', '--dir', plugin);
   expect([r.stdout, r.stderr, r.status]).toEqual([[
-    '2 notes checked (monthly), 0 findings.',
+    '2 notes checked, 0 findings.',
     'Uncommitted: not checked: not a git repository',
     '',
   ].join('\n'), '', 0]);
@@ -108,7 +108,7 @@ test('cvault check reports uncommitted vault changes in text and JSON, omits the
   // Clean git vault: no Uncommitted: line, exit 0.
   const cleanText = run('check', '--dir', plugin);
   expect([cleanText.stdout, cleanText.stderr, cleanText.status]).toEqual([[
-    '2 notes checked (monthly), 0 findings.',
+    '2 notes checked, 0 findings.',
     '',
   ].join('\n'), '', 0]);
   const cleanJson = run('check', '--dir', plugin, '--json');
@@ -119,7 +119,7 @@ test('cvault check reports uncommitted vault changes in text and JSON, omits the
   writeFileSync(join(vault, 'daily/2026-12-16.md'), '# 2026-12-16\n');
   const dirtyText = run('check', '--dir', plugin);
   expect([dirtyText.stdout, dirtyText.stderr, dirtyText.status]).toEqual([[
-    '3 notes checked (monthly), 0 findings.',
+    '3 notes checked, 0 findings.',
     'Uncommitted: 2 (daily/2026-12-16.md, goals.md)',
     '',
   ].join('\n'), '', 0]);

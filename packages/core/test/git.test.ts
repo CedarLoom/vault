@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { commitMoves, moveFile, type NoteWrite, writeNotes } from '../src/gateway.ts';
 import {
-  type Addition, append, read, startRepository, supersedeDecision, uncommitted, type VaultEvent,
+  type Addition, append, read, startRepository, supersedeDecision, uncommitted,
 } from '../src/index.ts';
 import { brain, withSchema } from './shipped.ts';
 
@@ -75,20 +75,18 @@ function repository() {
   return git(vault, 'rev-parse', 'HEAD').trim();
 }
 async function write(client = 'cli') {
-  const events: VaultEvent[] = [];
-  const [added] = await append(brain, home, read(vault, path), [log], { client, onEvent: (event) => events.push(event) });
-  return { id: added.id, events };
+  const [added] = await append(brain, home, read(vault, path), [log], { client });
+  return { id: added.id };
 }
 
-test('one batch gives one commit naming the client, the op and the id, one item.added, and nothing in the config folder', async () => {
+test('one batch gives one commit naming the client, the op and the id, and nothing in the config folder', async () => {
   const start = repository();
-  const { id, events } = await write();
+  const { id } = await write();
   expect(git(vault, 'rev-parse', 'HEAD^').trim()).toBe(start);
   expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cli: append ${id} to projects/billing.md\n`);
   expect(git(vault, 'show', 'HEAD:projects/billing.md')).toBe(`${plain}- 2026-12-12 Sent the invoices (source: chat) ^${id}\n`);
   expect(readFileSync(note, 'utf8')).toBe(`${plain}- 2026-12-12 Sent the invoices (source: chat) ^${id}\n`);
   expect(git(vault, 'status', '--porcelain')).toBe('');
-  expect(events).toEqual([{ type: 'item.added', id, kind: 'log', note: path, client: 'cli', at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) }]);
   expect(readdirSync(home)).toEqual([]);
 });
 
@@ -211,12 +209,11 @@ test.each<[string, () => void]>([
   change();
   const head = git(vault, 'rev-parse', 'HEAD').trim();
   const index = readFileSync(join(vault, '.git', 'index'));
-  const { id, events } = await write();
+  const { id } = await write();
   expect(readFileSync(note, 'utf8')).toBe(added(id));
   expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(head);
   expect(readFileSync(join(vault, '.git', 'index'))).toEqual(index);
   expect(readdirSync(home)).toEqual([]);
-  expect(events).toHaveLength(1);
 });
 
 test('repository states: no commit during a merge with a conflict, which stays unmerged', async () => {
@@ -306,27 +303,11 @@ test('commit leaves out a note in a nested repository, and neither repository ch
 test('a failed commit keeps the write and names the written ids', async () => {
   const start = repository();
   writeFileSync(join(vault, '.git', 'index.lock'), '');
-  const events: VaultEvent[] = [];
-  const error = await append(brain, home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) })
-    .catch((error: Error) => error);
+  const error = await append(brain, home, read(vault, path), [log], { client: 'cli' }).catch((error: Error) => error);
   expect((error as Error).message).toMatch(/^projects\/billing\.md: l[0-9a-z]{6} were written but not committed: git add failed in .*index\.lock/s);
   const id = (error as Error).message.split(' ')[1];
   expect(readFileSync(note, 'utf8')).toBe(added(id));
   expect(git(vault, 'rev-parse', 'HEAD').trim()).toBe(start);
-  expect(events.map((event) => 'id' in event && event.id)).toEqual([id]);
-});
-
-test('a listener that throws null still gets the written ids and the commit failure to the caller', async () => {
-  repository();
-  writeFileSync(join(vault, '.git', 'index.lock'), '');
-  const error = await append(brain, home, read(vault, path), [log], {
-    client: 'cli',
-    onEvent: () => {
-      throw null;
-    },
-  }).catch((error: Error) => error);
-  expect((error as Error).message).toMatch(
-    /^projects\/billing\.md: l[0-9a-z]{6} were written but not committed: git add failed in .*index\.lock.*; an event handler failed: null$/s);
 });
 
 test('a failed commit of the user\'s edits writes nothing', async () => {
@@ -344,13 +325,12 @@ test('no repository: the write lands, nothing runs git init and a repository abo
   git(dir, 'add', 'vault');
   git(dir, 'commit', '-q', '-m', 'outer');
   const outer = git(dir, 'rev-parse', 'HEAD').trim();
-  const { id, events } = await write();
+  const { id } = await write();
   expect(readFileSync(note, 'utf8')).toBe(`${plain}- 2026-12-12 Sent the invoices (source: chat) ^${id}\n`);
   expect(existsSync(join(vault, '.git'))).toBe(false);
   expect(git(dir, 'rev-parse', 'HEAD').trim()).toBe(outer);
   expect(git(dir, 'diff', '--cached', '--name-only')).toBe('');
   expect(readdirSync(home)).toEqual([]);
-  expect(events).toHaveLength(1);
 });
 
 test('a staged file edited in the second of its staging keeps its unstaged edit', async () => {
@@ -368,22 +348,6 @@ test('a staged file edited in the second of its staging keeps its unstaged edit'
   utimesSync(other, then, then);
   await write();
   expect(git(vault, 'status', '--porcelain', '--', 'other.md')).toBe('MM other.md\n');
-});
-
-test('a listener that changes the additions still gets one event per line with its kind', async () => {
-  repository();
-  const task: Addition = { kind: 'task', text: '- [ ] Send the reminders (source: chat)' };
-  const additions = [log, task];
-  const kinds: string[] = [];
-  const added = await append(brain, home, read(vault, path), additions, {
-    client: 'cli',
-    onEvent: (event) => {
-      kinds.push(event.kind);
-      additions.shift();
-    },
-  });
-  expect(kinds).toEqual(['log', 'task']);
-  expect(added).toHaveLength(2);
 });
 
 test('a failed note write leaves the note, the repository and the config folder as they were', async () => {

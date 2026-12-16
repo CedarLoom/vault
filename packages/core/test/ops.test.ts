@@ -5,7 +5,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import {
-  addAchievement, ConflictError, previewSupersede, read, RuleError, ShapeError, supersedeDecision, type VaultEvent,
+  addAchievement, ConflictError, previewSupersede, read, RuleError, ShapeError, supersedeDecision,
 } from '../src/index.ts';
 import { withSchema } from './shipped.ts';
 
@@ -86,8 +86,7 @@ test('a duplicate of a line of the same normalized text is skipped, and the file
     '- 2026-12-10 Fixed the export [type:: win] [kind:: delivery] (source: chat)', '',
   ].join('\r\n');
   writeFileSync(join(vault, path), text);
-  const events: VaultEvent[] = [];
-  const options = { client: 'test', onEvent: (event: VaultEvent) => events.push(event) };
+  const options = { client: 'test' };
   expect(await addAchievement(home, read(vault, path), { date: '2026-12-09', text: 'Shipped billing page', kind: 'delivery', source: 'mail' }, options))
     .toEqual({
       note: path, skipped: 'duplicate', id: 'a8f2k1', line: 5,
@@ -96,7 +95,6 @@ test('a duplicate of a line of the same normalized text is skipped, and the file
   expect(await addAchievement(home, read(vault, path), { date: '2026-12-10', text: 'Fixed the export', kind: 'delivery', source: 'chat' }, options))
     .toEqual({ note: path, skipped: 'duplicate', line: 6, text: '- 2026-12-10 Fixed the export [type:: win] [kind:: delivery] (source: chat)' });
   expect(note()).toBe(text);
-  expect(events).toEqual([]);
   expect(readdirSync(home)).toEqual([]);
 });
 
@@ -112,17 +110,13 @@ test('a duplicate check passes over another kind\'s twin and another source', as
 });
 
 test('an add refuses a line of a rule by the rule only, also with a twin or a broken shape', async () => {
-  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n### Health\n\nSkip line: diagnosis\n');
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n### Health\n\nSkip: diagnosis\n');
   const text = '# Billing\n\n## Wins\n\n- 2026-12-09 Booked diagnosis call [type:: win] [kind:: delivery] (source: chat)\n';
   writeFileSync(join(vault, path), text);
   const win = { date: '2026-12-09', text: 'Booked diagnosis call', kind: 'delivery', source: 'chat' };
-  const events: VaultEvent[] = [];
-  const twin = await addAchievement(home, read(vault, path), win, {
-    client: 'test', onEvent: (event) => events.push(event),
-  }).catch((error: unknown) => error);
+  const twin = await addAchievement(home, read(vault, path), win, { client: 'test' }).catch((error: unknown) => error);
   expect(twin).toBeInstanceOf(RuleError);
   expect((twin as RuleError).message).toBe('refused by the rule "Health" in rules.md');
-  expect(events.map(({ type }) => type)).toEqual(['rule.blocked']);
   expect(readdirSync(home)).toEqual([]);
   for (const broken of ['Booked diagnosis call ', 'Booked [diagnosis:: x]']) {
     await expect(addAchievement(home, read(vault, path), { ...win, text: broken }, { client: 'test' }))
@@ -141,26 +135,13 @@ test('a duplicate check refuses a note that changed after it was read', async ()
   expect(note()).toBe(`# Billing\n\n## Wins\n\n${win}\nA line of the user.\n`);
 });
 
-test('an add emits one item.added event naming its kind', async () => {
-  mkdirSync(join(vault, 'daily'));
-  const daily = 'daily/2026-12-10.md';
-  writeFileSync(join(vault, daily), '# 2026-12-10\n');
-  const events: VaultEvent[] = [];
-  const options = { client: 'test', onEvent: (event: VaultEvent) => events.push(event) };
-  const a = id((await addAchievement(home, read(vault, daily), { date: '2026-12-10', text: 'Shipped', kind: 'delivery', source: 'chat' }, options)).text);
-  expect(events.map(({ type, id, kind, note, client }) => ({ type, id, kind, note, client }))).toEqual([
-    { type: 'item.added', id: a, kind: 'achievement', note: daily, client: 'test' },
-  ]);
-});
-
 test('a dry run returns the line it would write and writes nothing', async () => {
-  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n### Health\n\nSkip line: diagnosis\n');
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n### Health\n\nSkip: diagnosis\n');
   const text = '# Billing\n\n## Wins\n\n- 2026-12-01 Shipped (source: chat) ^a0b1c2\n';
   writeFileSync(join(vault, path), text);
   const broken = 'projects/broken.md';
   writeFileSync(join(vault, broken), '---\ndate: [\n---\n# Broken\n');
-  const events: VaultEvent[] = [];
-  const options = { client: 'test', dryRun: true, onEvent: (event: VaultEvent) => events.push(event) };
+  const options = { client: 'test', dryRun: true };
   const win = { date: '2026-12-10', text: 'Moved', kind: 'delivery', source: 'chat' };
   expect(await addAchievement(home, read(vault, path), {
     date: '2026-12-09', text: 'Shipped the billing page', kind: 'delivery', seen: ['my manager'], source: 'chat',
@@ -173,7 +154,6 @@ test('a dry run returns the line it would write and writes nothing', async () =>
   // The checks of the write itself: a note whose front matter is broken takes no line, in a dry run too.
   await expect(addAchievement(home, read(vault, broken), win, options)).rejects.toThrow('projects/broken.md: its front matter is broken');
   expect(note()).toBe(text);
-  expect(events).toEqual([]);
   expect(readdirSync(home)).toEqual([]);
 });
 
@@ -211,13 +191,6 @@ test('supersede: the preview shows both lines and writes nothing; the old line\'
   expect(readdirSync(home)).toEqual([]);
 });
 
-test('superseded event: the batch emits exactly one decision.superseded and no item.added', async () => {
-  writeFileSync(join(vault, path), decisions);
-  const events: VaultEvent[] = [];
-  const result = await supersedeDecision(home, vault, 'd000001', next, { client: 'test', onEvent: (event) => events.push(event) });
-  expect(events).toEqual([{ type: 'decision.superseded', id: 'd000001', by: id(result.text), note: path, client: 'test', at: events[0].at }]);
-});
-
 test('supersede preview refuses a line that is no accepted decision of the agent, an unknown or repeated id, and an unreadable note', async () => {
   writeFileSync(join(vault, path), decisions.replace('## Log\n', '## Tasks\n\n- [ ] A task (source: chat) ^d000005\n\n## Log\n'));
   writeFileSync(join(vault, 'projects/shop.md'), '## Decisions\n\n- 2026-12-01 Copy [status:: accepted] (source: chat) ^d000006\n' +
@@ -246,17 +219,14 @@ test('supersede takes a decision without a date, which has no date to keep the n
   expect(note()).toBe(`## Decisions\n\n- Keep the old checkout [status:: superseded] (source: chat) ^d000001\n${nextLine} ^${id(result.text)}\n`);
 });
 
-test('supersede refusals: a new line that breaks a rule at apply writes nothing and emits an event', async () => {
+test('supersede refusals: a new line that breaks a rule at apply writes nothing', async () => {
   writeFileSync(join(vault, path), decisions);
   await previewSupersede(home, vault, 'd000001', { ...next, text: 'Pay the salary early' }, { client: 'test' });
-  writeFileSync(join(vault, 'rules.md'), '## Your rules\n\n### Pay\n\nSkip line: salary\n');
-  const events: VaultEvent[] = [];
-  const onEvent = (event: VaultEvent) => events.push(event);
-  await expect(supersedeDecision(home, vault, 'd000001', { ...next, text: 'Pay the salary early' }, { client: 'test', onEvent }))
-    .rejects.toThrow(RuleError);
+  writeFileSync(join(vault, 'rules.md'), '## Your rules\n\n### Pay\n\nSkip: salary\n');
+  await expect(supersedeDecision(home, vault, 'd000001', { ...next, text: 'Pay the salary early' }, { client: 'test' }))
+    .rejects.toThrow('refused by the rule "Pay" in rules.md');
   expect(note()).toBe(decisions);
   expect(readdirSync(home)).toEqual([]);
-  expect(events.map((event) => event.type === 'rule.blocked' && event.rule)).toEqual(['Pay']);
 });
 
 test('supersede puts the new line under the first ## Decisions and gives each line its number after the write', async () => {

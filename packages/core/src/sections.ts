@@ -1,6 +1,5 @@
-// The section edits of the daily run's writes, on a note's text: lines added under a heading path once, and a project's
-// entry under `## Tasks by project` of Home.md. Each keeps every other line of the note byte for byte.
-import { basename } from 'node:path';
+// The section edits of the daily run's writes, on a note's text: lines added under a heading path once. Each keeps every
+// other line of the note byte for byte.
 
 // The heading level of each row: 0 for other rows, null for fenced code and its fences. A fence closes on the same
 // marker, at least as long, with nothing after it but whitespace. A backtick line whose rest holds a backtick is inline
@@ -103,44 +102,5 @@ export function addLines(name: string, text: string, path: string[], add: string
   const sub = level.findIndex((l, k) => k >= from && l !== null && l > 0);
   const end = back(sub < 0 || sub > to ? to : sub, from);
   put(end, end === from ? ['', ...fresh] : fresh);
-  return `${rows.join('\n')}\n`;
-}
-
-// Home.md's text with the Tasks embed of the project added to its `## Tasks by project` section, before the first
-// project heading whose name sorts after it. The project is its note's path in projects/ without .md, such as billing or,
-// for a folder project, billing/billing. A text without the section or with a heading of the project stays as it is.
-// Throws for a name a link cannot carry, and for an embed that would land inside a code fence that never closes.
-export function homeEntry(text: string, name: string) {
-  const heading = `### [[projects/${name}|${basename(name)}]]`;
-  // A project heading by its wikilink or Markdown link target, with or without projects/ and .md, a folder project's
-  // <name>/<name> as <name>; any other heading by its text.
-  const key = (row: string) => {
-    const body = row.trim().replace(/^###\s+/, '');
-    const [, wiki, angled, plain] = /^\[\[(?:projects\/)?([^|\]#^]*?)(?:\.md)?(?:\]\]|[|#^])|^\[[^\]]*\]\((?:<(?:projects\/)?([^>#]*?)(?:\.md)?[>#]|(?:projects\/)?([^)#\s]*?)(?:\.md)?[)#\s])/.exec(body) ?? [];
-    const path = angled ?? plain;
-    let target = wiki ?? path ?? body;
-    // A Markdown link's path is URL-encoded; a malformed escape leaves the path as written.
-    if (path !== undefined) {
-      try {
-        target = decodeURIComponent(path);
-      } catch {}
-    }
-    return target.normalize('NFC').replace(/^([^/]+)\/\1$/, '$1');
-  };
-  const rows = rowsOf(text);
-  const level = levels(rows);
-  const start = rows.findIndex((r, k) => level[k] === 2 && r.trim() === '## Tasks by project');
-  if (start < 0) return text;
-  const end = level.findIndex((l, k) => k > start && l !== null && l > 0 && l <= 2);
-  const subs = [...rows.keys()].filter((k) => k > start && (end < 0 || k < end) && level[k] === 3);
-  const own = basename(name).normalize('NFC');
-  if (subs.some((k) => key(rows[k] ?? '') === own)) return text;
-  // A heading's key drops .md, so a name ending in it would pose as another project.
-  if (/[[\]#^|]/.test(name) || name.endsWith('.md')) throw new Error(`${name} holds a character a link cannot carry, or ends in .md: rename the note, then add its entry by hand`);
-  // Before the next project, else after the section's last text row.
-  let at = subs.find((k) => key(rows[k] ?? '').localeCompare(own, 'en') > 0) ?? (end < 0 ? rows.length : end);
-  while (!subs.includes(at) && at > 0 && !(rows[at - 1] ?? '').trim()) at--;
-  if (fenced(rows.slice(0, at))) throw new Error('the embed would land inside a code fence that never closes; close it');
-  rows.splice(at, 0, ...((rows[at - 1] ?? '').trim() ? [''] : []), heading, '', `![[projects/${name}#Tasks]]`, ...(at < rows.length && (rows[at] ?? '').trim() ? [''] : []));
   return `${rows.join('\n')}\n`;
 }

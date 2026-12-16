@@ -1,8 +1,7 @@
 // The daily run's commands of `cvault`, on the configured vault:
 //   cvault daily apply <plan.json> --dir <dir>   checks the plan whole, then adds its lines to the notes, each ending with its
-//                                            source and, for a record, a block id, as one commit; adds each new project
-//                                            note's Tasks embed to Home.md; moves each planned file to archive/<date>/;
-//                                            runs the Health step; appends the review to daily/<date>.md. <dir> is the
+//                                            source and, for a record, a block id, as one commit; moves each planned
+//                                            file to archive/<date>/; runs the Health step; appends the review to daily/<date>.md. <dir> is the
 //                                            plugin folder, for its templates.
 //   cvault daily duplicates                      prints each inbox file whose content was filed before, or matches an earlier
 //                                            file of the list, as the JSON ["<file>", "<file it matches>"]; changes nothing

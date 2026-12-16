@@ -23,12 +23,12 @@
   "views": {
     "Review": {
       "notes": { "path": "^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$", "date": true, "label": "a daily note, daily/<YYYY-MM-DD>.md" },
-      "line": "^(|### [^\\s#].*|- .*|<!-- health \\{.*\\} -->)$",
+      "line": "^(|### [^\\s#].*|- .*)$",
       "place": { "at": "end" }
     },
     "Health": {
       "notes": { "path": "^daily/(\\d{4}-\\d{2}-\\d{2})\\.md$", "date": true, "label": "a daily note, daily/<YYYY-MM-DD>.md" },
-      "line": "^(- .*|<!-- health \\{.*\\} -->)$",
+      "line": "^- .*$",
       "place": { "under": ["## Review", "### Health"] }
     },
     "Working with": {

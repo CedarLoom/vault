@@ -1,6 +1,6 @@
 export {
   type Added, type Addition, append, ConflictError, createSchema, LockError, type Options, read, RuleError,
-  type Snapshot, startRepository, type VaultEvent,
+  type Snapshot, startRepository,
 } from './gateway.ts';
 export { GIT_TIMEOUT_MS, gitStatus, type Uncommitted, uncommitted } from './git.ts';
 export { readConfig } from './config.ts';
@@ -9,7 +9,7 @@ export { check, type Finding, type Report, summary } from './health.ts';
 export { forgetPerson, type ForgetPreview, previewForget } from './forget.ts';
 export { localDate, msgText, saveInbox } from './inbox.ts';
 export { type Line, parseLine, serializeLine } from './line.ts';
-export { openVault, prepareVault } from './obsidian.ts';
+export { prepareVault } from './obsidian.ts';
 export { type FrontMatter, type Note, type Section, parse, serialize } from './note.ts';
 export {
   type AchievementInput, addAchievement, type DecisionInput, findItem, type Found, previewSupersede,

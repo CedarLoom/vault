@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { chmodSync, closeSync, cpSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test, vi } from 'vitest';
-import { ensureVault, openVault, prepareVault } from '../src/index.ts';
+import { ensureVault, prepareVault } from '../src/index.ts';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const dirs: string[] = [];
@@ -22,7 +22,7 @@ async function step(work: () => string | Promise<string>) {
   }
 }
 
-// A scratch HOME with a plugin folder holding obsidian/ and an empty bin folder as PATH, so no real app is opened.
+// A scratch HOME with a plugin folder holding obsidian/.
 function setup() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'second-brain-')));
   dirs.push(home);
@@ -30,61 +30,10 @@ function setup() {
   vi.stubEnv('XDG_CONFIG_HOME', '');
   const plugin = join(home, 'plugin');
   cpSync(join(root, 'test/fixtures/product/obsidian'), join(plugin, 'obsidian'), { recursive: true });
-  const bin = join(home, 'bin');
-  mkdirSync(bin);
-  vi.stubEnv('PATH', bin);
-  const command = (name: string, code = 0, body = '') => {
-    writeFileSync(join(bin, name), `#!/bin/sh\necho "$@" >> "${join(home, `${name}.calls`)}"\n${body}\nexit ${code}\n`);
-    chmodSync(join(bin, name), 0o755);
-  };
-  const calls = (name: string) => (existsSync(join(home, `${name}.calls`)) ? readFileSync(join(home, `${name}.calls`), 'utf8') : null);
-  const opened = (name: string, n: number) => {
-    for (let i = 0; i < 100 && (calls(name) ?? '').split('\n').length <= n; i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-    return calls(name)!.split('\n')[n - 1];
-  };
   const vaultAt = (path: string) => ensureVault(path.replace(/^~/, home), 'config.json', true);
   const vault = join(home, 'brain');
-  return { home, vault, plugin, command, calls, opened, vaultAt };
+  return { home, vault, plugin, vaultAt };
 }
-
-test('open uses the vault URI only for a vault Obsidian knows, and leaves Obsidian\'s vault list as it was', async () => {
-  const { vaultAt, home, command, opened } = setup();
-  const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
-  command(opener);
-  const vault = vaultAt('~/my brain');
-  const r = await step(() => openVault(vault));
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(opened(opener, 1), 'obsidian://choose-vault');
-  assert.match(r.stdout, /Open folder as vault and pick .*my brain/);
-
-  const registry = join(home, process.platform === 'darwin' ? 'Library/Application Support/obsidian' : '.config/obsidian', 'obsidian.json');
-  const list = JSON.stringify({ vaults: { a1b2c3d4e5f6a7b8: { path: join(home, 'my brain'), ts: 1, open: true } } });
-  mkdirSync(join(registry, '..'), { recursive: true });
-  writeFileSync(registry, list);
-  const known = await step(() => openVault(vault));
-  assert.equal(known.status, 0, known.stderr);
-  assert.equal(opened(opener, 2), `obsidian://open?path=${encodeURIComponent(join(home, 'my brain'))}`);
-  assert.equal(readFileSync(registry, 'utf8'), list);
-
-  // A vault inside one Obsidian knows would open as that one, so it gets the vault list.
-  writeFileSync(registry, JSON.stringify({ vaults: { a1b2c3d4e5f6a7b8: { path: home } } }));
-  assert.equal((await step(() => openVault(vault))).status, 0);
-  assert.equal(opened(opener, 3), 'obsidian://choose-vault');
-});
-
-test('open names a vault behind a symlink by the path Obsidian knows it by', async () => {
-  const { vaultAt, home, command, opened } = setup();
-  const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
-  command(opener);
-  mkdirSync(join(home, 'real/brain'), { recursive: true });
-  symlinkSync(join(home, 'real/brain'), join(home, 'brain'));
-  const vault = vaultAt('~/brain');
-  const registry = join(home, process.platform === 'darwin' ? 'Library/Application Support/obsidian' : '.config/obsidian', 'obsidian.json');
-  mkdirSync(join(registry, '..'), { recursive: true });
-  writeFileSync(registry, JSON.stringify({ vaults: { a1b2c3d4e5f6a7b8: { path: join(home, 'real/brain') } } }));
-  assert.equal((await step(() => openVault(vault))).status, 0);
-  assert.equal(opened(opener, 1), `obsidian://open?path=${encodeURIComponent(join(home, 'real/brain'))}`);
-});
 
 // Path, modification time and content of every file under the folder, dot files included.
 function snapshot(dir: string, out: Record<string, [number, string]> = {}) {

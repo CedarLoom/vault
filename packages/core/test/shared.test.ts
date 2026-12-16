@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { writeNotes } from '../src/gateway.ts';
 import { redact } from '../src/git.ts';
-import { type Addition, append, ConflictError, read, type VaultEvent } from '../src/index.ts';
+import { type Addition, append, ConflictError, read } from '../src/index.ts';
 import { brain } from './shipped.ts';
 
 // A scratch config folder, vault, bare remote and second clone per test, with a git identity and config of their own.
@@ -63,21 +63,31 @@ function theirs(file: string, text: string) {
   git(other, 'commit', '-q', '-am', `their ${file}`);
   git(other, 'push', '-q');
 }
+// The batch's stderr lines, where a failed pull or push goes.
+function stderr() {
+  const lines: string[] = [];
+  vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  return lines;
+}
 async function write() {
-  const events: VaultEvent[] = [];
-  const [added] = await append(brain, home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) });
-  return { id: added!.id, events };
+  const errors = stderr();
+  const [added] = await append(brain, home, read(vault, path), [log], { client: 'cli' });
+  vi.mocked(process.stderr.write).mockRestore();
+  return { id: added!.id, errors };
 }
 
 test('shared batch pulls and pushes: their commit is merged first, the batch commit reaches the remote; a personal batch stays local', async () => {
   profile('shared');
   theirs('other.md', 'their other\n');
-  const { id, events } = await write();
+  const { id, errors } = await write();
   expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('their other\n');
   expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cli: append ${id} to projects/billing.md`);
   expect(git(remote, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'HEAD'));
   expect(git(remote, 'show', `main:${path}`)).toBe(`${plain}- 2026-12-12 Sent the invoices (source: chat) ^${id}`.trim());
-  expect(events.map((event) => event.type)).toEqual(['item.added']);
+  expect(errors).toEqual([]);
   expect(git(vault, 'status', '--porcelain')).toBe('');
 
   theirs('other.md', 'their second\n');
@@ -110,19 +120,18 @@ test('shared batch stops on a merge conflict: the merge is aborted, the conflict
   expect(git(remote, 'show', `main:${path}`)).toBe(plain.replace('Started', 'Begun').trim());
 });
 
-test('shared batch keeps its commit when the push fails and pushes it with the next batch', async () => {
+test('shared batch: when the push fails the batch keeps its commit and pushes it with the next batch', async () => {
   profile('shared');
   const hook = join(remote, 'hooks/pre-receive');
   writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   const first = await write();
-  expect(first.events).toEqual([
-    expect.objectContaining({ type: 'item.added' }),
-    { type: 'sync.failed', step: 'push', reason: expect.stringMatching(/^git push failed: .*pre-receive hook declined/s), client: 'cli', at: expect.any(String) },
+  expect(first.errors).toEqual([
+    expect.stringMatching(/^cvault: the push of the vault failed, so its commits stay local: git push failed: .*pre-receive hook declined/s),
   ]);
   expect(git(vault, 'rev-list', '--count', 'origin/main..HEAD')).toBe('1');
   rmSync(hook);
   const second = await write();
-  expect(second.events.map((event) => event.type)).toEqual(['item.added']);
+  expect(second.errors).toEqual([]);
   expect(git(remote, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'HEAD'));
   expect(git(remote, 'rev-list', '--count', 'main')).toBe('3');
 });
@@ -130,11 +139,11 @@ test('shared batch keeps its commit when the push fails and pushes it with the n
 test('shared batch with an unreachable remote writes locally and reports the pull and the push without the URL credential', async () => {
   profile('shared');
   git(vault, 'remote', 'set-url', 'origin', 'https://someone:s3cret-token@127.0.0.1:1/vault.git');
-  const { id, events } = await write();
+  const { id, errors } = await write();
   expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cli: append ${id} to projects/billing.md`);
-  expect(events.map((event) => event.type === 'sync.failed' && event.step)).toEqual([false, 'pull', 'push']);
-  expect(JSON.stringify(events)).not.toContain('s3cret-token');
-  expect(JSON.stringify(events)).toContain('127.0.0.1:1');
+  expect(errors.map((line) => line.match(/^cvault: the (\w+) of the vault failed/)?.[1])).toEqual(['pull', 'push']);
+  expect(errors.join('')).not.toContain('s3cret-token');
+  expect(errors.join('')).toContain('127.0.0.1:1');
 });
 
 test('shared batch stops on a merge that would overwrite an ignored note: the note keeps its text and the batch writes nothing', async () => {
@@ -213,8 +222,8 @@ test('shared batch pushes the branch the remote does not have yet, as after a cl
   git(dir, 'init', '-q', '--bare', '-b', 'main', empty);
   git(vault, 'remote', 'set-url', 'origin', empty);
   git(vault, 'update-ref', '-d', 'refs/remotes/origin/main');
-  const { events } = await write();
-  expect(events.map((event) => event.type)).toEqual(['item.added']);
+  const { errors } = await write();
+  expect(errors).toEqual([]);
   expect(git(empty, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'HEAD'));
 });
 
@@ -243,10 +252,9 @@ test('shared batch whose commit fails pushes nothing, not even the user\'s edits
   chmodSync(join(bin, 'git'), 0o755);
   vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
   writeFileSync(join(vault, path), `${plain}- mine\n`);
-  const events: VaultEvent[] = [];
-  await expect(append(brain, home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) }))
-    .rejects.toThrow(/were written but not committed/);
-  expect(events.map((event) => event.type)).toEqual(['item.added']);
+  const errors = stderr();
+  await expect(append(brain, home, read(vault, path), [log], { client: 'cli' })).rejects.toThrow(/were written but not committed/);
+  expect(errors).toEqual([]);
   expect(git(remote, 'rev-parse', 'main')).toBe(start);
 });
 

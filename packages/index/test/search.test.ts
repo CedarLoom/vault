@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { withSchema } from '../../core/test/shipped.ts';
-import { type Filters, rebuild, search } from '../src/index.ts';
+import { type Filters, search, sync } from '../src/index.ts';
 
 const golden = fileURLToPath(new URL('../../../test/golden/second-brain/ask/vault', import.meta.url));
 
@@ -17,7 +17,7 @@ beforeAll(() => {
   ask = mkdtempSync(join(tmpdir(), 'index-search-vault-'));
   cpSync(golden, ask, { recursive: true });
   withSchema(ask);
-  rebuild(ask, home);
+  sync(ask, home);
 });
 afterAll(() => [home, ask].forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
@@ -76,7 +76,7 @@ test('search bounds accept unpadded due and completion dates and compare the cal
       '- [ ] Order boxes [due:: 2026-11-1] ^november\n' +
       '- [ ] Order boxes [due:: 2026-9-31] ^invalid\n\n' +
       '## Log\n\n-  2026-09-10 Order boxes ^delivery\n');
-    rebuild(vault, config);
+    sync(vault, config);
     const hits = search(config, 'order boxes', { since: '2026-09-01', until: '2026-10-02' });
     expect(Object.fromEntries(hits.map(({ id, occurred_on }) => [id, occurred_on]))).toEqual({
       september: '2026-09-01', october: '2026-10-02', delivery: '2026-09-10',
@@ -101,7 +101,7 @@ test('a word with a decomposed diacritic finds the composed one, and without it 
   try {
     mkdirSync(join(vault, 'projects'));
     writeFileSync(join(vault, 'projects', 'a.md'), '# A\n\n## Tasks\n\n- [ ] Call Müller back (source: chat) ^t1\n');
-    rebuild(vault, config);
+    sync(vault, config);
     expect(['Müller', 'Müller', 'muller'].map((query) => search(config, query).map((hit) => hit.id)))
       .toEqual([['t1'], ['t1'], ['t1']]);
   } finally {

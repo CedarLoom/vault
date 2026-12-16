@@ -106,18 +106,6 @@ test('move outside archive refused: a move takes an inbox file to archive/<date>
   expect(existsSync(at('inbox/web/b.txt'))).toBe(true);
 });
 
-test('home entry: Home.md gains only the project\'s heading and embed, in name order, once', async () => {
-  const text = '# Home\n\nMy text.\n\n## Tasks by project\n\n### [[projects/zeta|zeta]]\n\n![[projects/zeta#Tasks]]\n\n## Later\n\n- keep\n';
-  writeFileSync(at('Home.md'), text);
-  const home1 = { note: 'Home.md', kind: 'home', project: 'billing' } as const;
-  await writeNotes(brain, home, vault, 'plan', [home1], options);
-  await writeNotes(brain, home, vault, 'plan', [home1], options);
-  expect(readFileSync(at('Home.md'), 'utf8')).toBe(text.replace('### [[projects/zeta|zeta]]', '### [[projects/billing|billing]]\n\n![[projects/billing#Tasks]]\n\n### [[projects/zeta|zeta]]'));
-  // A name no link can carry stays out, and the batch says why.
-  const r = await writeNotes(brain, home, vault, 'plan', [{ note: 'Home.md', kind: 'home', project: 'a#b' }], options);
-  expect(r.skipped).toEqual([expect.stringMatching(/^no Tasks embed of projects\/a#b\.md in Home\.md: a#b holds a character/)]);
-});
-
 test('a plan of several notes is one commit with every block id in its subject, and record lines are not added twice', async () => {
   writeFileSync(at('projects/billing.md'), '# billing\n\n## Tasks\n\n- [ ] Old (source: chat)\n');
   writeFileSync(at('.gitignore'), '');
@@ -150,7 +138,6 @@ test('screen drops the line: a line or meeting that breaks a rule stays out, the
   writeFileSync(at('rules.md'), clients);
   writeFileSync(at('projects/billing.md'), '# billing\n');
   writeFileSync(at('people/Sam.md'), '# Sam\n');
-  const events: unknown[] = [];
   const writes: Parameters<typeof writeNotes>[3] = [
     { note: 'projects/billing.md', kind: 'append', additions: [
       { kind: 'task', text: '- [ ] Send it (source: mail)' }, { kind: 'task', text: '- [ ] Call acmecorp (source: mail)' },
@@ -166,7 +153,7 @@ test('screen drops the line: a line or meeting that breaks a rule stays out, the
   expect(dry.added.map(({ note }) => note)).toEqual(['projects/billing.md', 'daily/2026-12-14.md']);
   expect(tree()).toEqual(before);
   expect(readdirSync(home)).toEqual([]);
-  const r = await writeNotes(brain, home, vault, 'plan', writes, { ...options, drop: true, onEvent: (event) => events.push(event) });
+  const r = await writeNotes(brain, home, vault, 'plan', writes, { ...options, drop: true });
   const ids = r.added.map(({ id }) => id);
   expect(readFileSync(at('projects/billing.md'), 'utf8')).toBe(`# billing\n\n## Tasks\n\n- [ ] Send it (source: mail) ^${ids[0]}\n`);
   expect(readFileSync(at('daily/2026-12-14.md'), 'utf8')).toBe(`# 2026-12-14\n\n## Meetings\n\n### 10:00 Sync ^${ids[1]}\n\n- Fine (source: mail)\n`);
@@ -181,9 +168,7 @@ test('screen drops the line: a line or meeting that breaks a rule stays out, the
   ]);
   expect(dry.skipped).toEqual(r.skipped);
   expect(readdirSync(home)).toEqual([]);
-  expect(events.filter((event) => (event as { type: string }).type === 'rule.blocked').map((event) => (event as { rule: string }).rule))
-    .toEqual(['Clients', 'secret: GitHub token']);
-  const said = JSON.stringify([r.skipped, events]);
+  const said = JSON.stringify(r.skipped);
   for (const text of ['Call acmecorp', token, 'acmecorp sync', 'Ask acmecorp', 'Sam at acmecorp']) expect(said).not.toContain(text);
 });
 
@@ -216,5 +201,16 @@ test('screen drops a new note: a note the batch creates whose first line breaks 
   ], { ...options, drop: true });
   expect(existsSync(at('projects/acmecorp.md'))).toBe(false);
   expect(readFileSync(at('projects/web.md'), 'utf8')).toBe(`# web\n\n## Log\n\n- 2026-12-14 Shipped (source: mail) ^${r.added[0].id}\n`);
+  expect(r.skipped).toEqual(['a new note was left out by the rule "Clients"']);
+});
+
+test('screen drops a new note by its path: a note the batch creates whose path alone breaks a rule is not created', async () => {
+  writeFileSync(at('rules.md'), clients);
+  const r = await writeNotes(brain, home, vault, 'plan', [
+    { note: 'projects/acmecorp.md', fresh: '# Customer\n', kind: 'append', additions: [{ kind: 'log', text: '- 2026-12-14 Kickoff (source: mail)' }] },
+    { note: 'projects/web.md', fresh: '# web\n', kind: 'append', additions: [{ kind: 'log', text: '- 2026-12-14 Shipped (source: mail)' }] },
+  ], { ...options, drop: true });
+  expect(existsSync(at('projects/acmecorp.md'))).toBe(false);
+  expect(existsSync(at('projects/web.md'))).toBe(true);
   expect(r.skipped).toEqual(['a new note was left out by the rule "Clients"']);
 });

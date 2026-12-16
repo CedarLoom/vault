@@ -98,9 +98,8 @@ export function checkCommand(args: string[]): number {
     const findings = notePaths(vault).filter((path) => path !== 'goals.md' && path !== 'rules.md').flatMap((path) => validate(schema, vault, path));
     // Sorted by note in code unit order, then by line; a stable sort keeps the order of one line's findings.
     findings.sort((a, b) => (a.note < b.note ? -1 : a.note > b.note ? 1 : a.line - b.line));
-    // Every check, whatever the cadence: an on-demand report lists what the daily run counted on any day.
     const report = health(vault, join(values.dir, 'templates'), {
-      all: true, noPersonal: keepsNoPersonalData(schema, config.profile ?? 'personal'), profile: config.profile,
+      noPersonal: keepsNoPersonalData(schema, config.profile ?? 'personal'), profile: config.profile,
     });
     const dirty = uncommitted(vault);
     found = findings.length > 0 || report.findings.length > 0;

@@ -20,19 +20,19 @@ import { coreFields } from './templates.ts';
 import { DUE, isDate, uncomment } from './values.ts';
 
 const THRESHOLDS = { inboxDays: 7, staleProjectDays: 90, staleNoteDays: 90, undatedTaskDays: 90, overdueTaskDays: 30, quietPersonDays: 180, noteLines: 1000 };
-const DAILY = ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate', 'alias-twice', 'person-unknown'];
-const WEEKLY = ['project-stale', 'task-undated', 'task-overdue', 'task-twice', 'note-long'];
-const MONTHLY = ['person-quiet'];
+const CHECKS = [
+  'inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate',
+  'alias-twice', 'person-unknown', 'project-stale', 'task-undated', 'task-overdue', 'task-twice', 'note-long', 'person-quiet',
+];
 // The checks of a vault that keeps no personal data, in place of the person checks.
 const PERSONAL = ['person-note', 'contact-detail'];
 const PERSON = ['person-unknown', 'person-quiet'];
-// The checks of a team vault only, whatever the cadence.
+// The checks of a team vault only.
 const TEAM = ['note-stale', 'decision-owner'];
 // The folders whose notes go stale in a team vault when no commit changes them.
 const KNOWLEDGE = new Set(['projects', 'orgs', 'research']);
 // The files the daily run reads in inbox/ and its folders; other dot files (.DS_Store) are not the user's.
 export const INGEST = /\.(eml|msg|txt|md|json)$/i;
-const RECORD = /^<!-- health (\{.*\}) -->\s*$/;
 // The marker a sync tool puts before the extension of a conflict copy: Syncthing's `.sync-conflict-<date>-<time>-<device>`,
 // and ` (<user>'s conflicted copy <date>)` of Dropbox and Nextcloud and ` (Conflicted copy <device> <time>)` of Obsidian
 // Sync, whose device name may hold one pair of parentheses, each with a counter such as ` (1)` after it. Without it, the
@@ -40,11 +40,10 @@ const RECORD = /^<!-- health (\{.*\}) -->\s*$/;
 export const CONFLICT = /(\.sync-conflict-[^./]*| \((?:[^()/]|\([^()/]*\))*conflicted copy(?:[^()/]|\([^()/]*\))*\)(?: \(\d+\))?)(?=\.[^./]*$|$)/i;
 
 // A finding; `fix: 'auto'` marks a processed inbox file, which healthStep moves to the archive.
-export type Finding = { id: string; check: string; path: string; detail: string; fix?: 'auto'; heading?: string | null };
+export type Finding = { id: string; check: string; path: string; detail: string; fix?: 'auto' };
 export type Report = {
-  date: string; cadence: 'daily' | 'weekly' | 'monthly'; notes: number; inbox: number; counts: Record<string, number>;
-  unreadable: string[]; notChecked: string[]; previous: Record<string, number>;
-  streaks: { check: string; headings: string[] }[]; findings: Finding[];
+  date: string; notes: number; inbox: number; counts: Record<string, number>; unreadable: string[]; notChecked: string[];
+  findings: Finding[];
 };
 type Note = { path: string; folder: string; name: string; text: string; rows: string[]; fm: Front | { ok: false } | null; mtime: number };
 
@@ -143,13 +142,8 @@ function walk(vault: string, notChecked: string[]) {
   return { files, notes };
 }
 
-// The rows of a daily note that sit under `### Health` of a `## Review`, outside fenced code: only these hold the
-// records of the runs, so a filed line elsewhere cannot pose as one.
-export function healthRows(rows: string[]) {
-  const health = inHealth(rows);
-  return rows.filter((_, k) => health[k]);
-}
-// Per row, whether it is one of healthRows.
+// Per row of a note, whether it sits under `### Health` of a `## Review`, outside fenced code: the Health block names
+// inbox files as they are, so its rows are no source of a filed line.
 function inHealth(rows: string[]) {
   const level = levels(rows);
   let review = false;
@@ -163,27 +157,6 @@ function inHealth(rows: string[]) {
     return lv === 0 && health;
   });
 }
-// A daily note whose Health block the runs read.
-const dailyNote = (n: Note) => n.folder === 'daily' && n.path.split('/').length === 2 && isDate(n.name);
-
-// The daily notes' records of earlier runs, in date order.
-function history(notes: Note[], date: string) {
-  const records: { date: string; counts: Record<string, number> }[] = [];
-  for (const n of notes.filter((x) => dailyNote(x) && x.name <= date)) {
-    for (const r of healthRows(n.rows).map((x) => x.replace(/\r$/, ''))) {
-      const rec = r.match(RECORD)?.[1];
-      if (rec !== undefined) {
-        // A record the user edited out of shape counts as no record.
-        try {
-          const { counts } = JSON.parse(rec);
-          if (counts && typeof counts === 'object' && Object.values(counts).every(Number.isFinite)) records.push({ date: n.name, counts });
-        } catch {}
-      }
-    }
-  }
-  return records;
-}
-
 // An inbox file is processed when a note already ends a line with its source, as the daily run writes it:
 // `file <name> <date it last changed>`, where <name> is its path in inbox/, or its file name while no other inbox file
 // has that name and date. Mails and session pointers have other sources and are never processed here. The file must
@@ -208,14 +181,14 @@ function processed(notes: { mtime: number; text: string }[], name: string, st: S
 }
 
 // The check of the vault by the plugin's templates folder `templates`. Options:
-// date (YYYY-MM-DD, today by default), all (run every check, whatever the cadence), filed (the inbox paths this run
+// date (YYYY-MM-DD, today by default), filed (the inbox paths this run
 // filed and archived, whose names a source line may mean), noPersonal (the rule of a vault that keeps no personal
 // data, keepsNoPersonalData), which reports each person note and contact detail in place of the person checks, and
 // profile (the vault's, which adds the team checks).
 export function check(
   vault: string, templates: string,
   {
-    date = localDate(), all = false, filed = [] as string[], noPersonal = undefined as ReturnType<typeof keepsNoPersonalData>,
+    date = localDate(), filed = [] as string[], noPersonal = undefined as ReturnType<typeof keepsNoPersonalData>,
     profile = 'personal' as Config['profile'],
   } = {},
 ): Report {
@@ -224,13 +197,8 @@ export function check(
   const unreadable: string[] = [];
   const notChecked: string[] = [];
   const { files, notes } = walk(vault, unreadable);
-  const records = history(notes, date);
-  const monday = minus(date, (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7);
-  const cadence = all ? 'monthly' : !records.some((r) => r.date >= `${date.slice(0, 8)}01`) ? 'monthly' : !records.some((r) => r.date >= monday) ? 'weekly' : 'daily';
-  const run = [...DAILY, ...(cadence === 'daily' ? [] : WEEKLY), ...(cadence === 'monthly' ? MONTHLY : []), ...(profile === 'team' ? TEAM : [])]
+  const run = [...CHECKS, ...(profile === 'team' ? TEAM : [])]
     .filter((c) => !noPersonal || !PERSON.includes(c)).concat(noPersonal ? PERSONAL : []);
-  if (cadence === 'daily') notChecked.push('weekly checks (on the first run of the week)');
-  if (cadence !== 'monthly') notChecked.push('monthly checks (on the first run of the month)');
   const findings: Finding[] = [];
   const find = (check: string, path: string, detail: string, more: Partial<Finding> = {}) => findings.push({ id: findingId(check, path, detail), check, path, detail, ...more });
   const counts: Record<string, number> = Object.fromEntries(run.map((c) => [c, 0]));
@@ -362,52 +330,46 @@ export function check(
     const own = keysOf(n)?.date;
     return isDate(own) && own <= date ? own : localDate(n.mtime);
   };
-  if (cadence !== 'daily') {
-    // Active projects with no dated line for staleProjectDays, in the project note or another note of its folder.
-    for (const n of notes.filter((x) => projectNote(x) && !merged(x) && keysOf(x)?.status === 'active')) {
-      const own = n.path.split('/').length > 2 ? notes.filter((x) => x.path.startsWith(n.path.slice(0, n.path.lastIndexOf('/') + 1))) : [n];
-      const dates = own.flatMap((x) => x.rows).filter((r) => /^\s*[-*+] /.test(r)).flatMap((r) => r.match(/\d{4}-\d{2}-\d{2}/g) ?? []).filter((d) => isDate(d) && d <= date);
-      const last = dates.sort().at(-1) ?? since(n);
-      if (last < minus(date, t.staleProjectDays)) find('project-stale', n.path, '');
-    }
-
-    // Open tasks: undated, overdue, twice. A ref names the item in a tracker or wiki: two lines with one ref are one task
-    // whatever their text, and two lines with other refs are two tasks; a line without a ref matches by its text.
-    const byRef = new Map<string, string>(), byText = new Map<string, string>(), unrefd = new Map<string, string>();
-    for (const n of notes) {
-      const level = levels(n.rows);
-      let heading: string | null = null;
-      for (const [k, r] of n.rows.entries()) {
-        if (level[k] === null) continue;
-        if (level[k] === 2) heading = r.replace(/^#+\s+/, '').trim();
-        const m = level[k] === 0 ? r.match(/^\s*[-*+] \[[ /]\] (.*)/)?.[1] : undefined;
-        if (m === undefined) continue;
-        // A block id ends the line after its source, so it goes first.
-        const body = m.replace(/\s+\^[0-9a-z]{7}\s*$/, '');
-        const src = body.match(/\(source: ([^()]*)\)\s*$/)?.[1];
-        const own = body.replace(/\s*\(source: [^()]*\)\s*$/, '');
-        const when = own.match(DUE);
-        const due = when && (when[1] ?? when[2]);
-        const text = own.replace(DUE, '').replace(/\[[\w-]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g, '').replace(/\s+/g, ' ').trim();
-        const more = { heading };
-        if (due && due < minus(date, t.overdueTaskDays)) find('task-overdue', n.path, text, more);
-        const begun = src?.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? (n.folder === 'daily' && isDate(n.name) ? n.name : null);
-        if (!due && begun && begun < minus(date, t.undatedTaskDays)) find('task-undated', n.path, text, more);
-        const id = own.match(/\[ref::\s*([^\]]*?)\s*\]/)?.[1];
-        // A bare id matches in any case; a URL keeps its path and query case, which name other pages.
-        const ref = id && (URL.canParse(id) && id.includes('://') ? new URL(id).href : id.toLowerCase());
-        const lower = text.toLowerCase();
-        const first = ref ? byRef.get(ref) : byText.get(lower);
-        const twice = first ?? (ref ? unrefd.get(lower) : undefined);
-        if (twice) find('task-twice', twice, `${text}${first && ref ? ` (ref ${id})` : ''} ${n.path}`, more);
-        if (ref && !byRef.has(ref)) byRef.set(ref, n.path);
-        if (!byText.has(lower)) byText.set(lower, n.path);
-        if (!ref && !unrefd.has(lower)) unrefd.set(lower, n.path);
-      }
-    }
-
-    for (const n of notes.filter((x) => x.rows.length > t.noteLines)) find('note-long', n.path, '');
+  // Active projects with no dated line for staleProjectDays, in the project note or another note of its folder.
+  for (const n of notes.filter((x) => projectNote(x) && !merged(x) && keysOf(x)?.status === 'active')) {
+    const own = n.path.split('/').length > 2 ? notes.filter((x) => x.path.startsWith(n.path.slice(0, n.path.lastIndexOf('/') + 1))) : [n];
+    const dates = own.flatMap((x) => x.rows).filter((r) => /^\s*[-*+] /.test(r)).flatMap((r) => r.match(/\d{4}-\d{2}-\d{2}/g) ?? []).filter((d) => isDate(d) && d <= date);
+    const last = dates.sort().at(-1) ?? since(n);
+    if (last < minus(date, t.staleProjectDays)) find('project-stale', n.path, '');
   }
+
+  // Open tasks: undated, overdue, twice. A ref names the item in a tracker or wiki: two lines with one ref are one task
+  // whatever their text, and two lines with other refs are two tasks; a line without a ref matches by its text.
+  const byRef = new Map<string, string>(), byText = new Map<string, string>(), unrefd = new Map<string, string>();
+  for (const n of notes) {
+    const level = levels(n.rows);
+    for (const [k, r] of n.rows.entries()) {
+      const m = level[k] === 0 ? r.match(/^\s*[-*+] \[[ /]\] (.*)/)?.[1] : undefined;
+      if (m === undefined) continue;
+      // A block id ends the line after its source, so it goes first.
+      const body = m.replace(/\s+\^[0-9a-z]{7}\s*$/, '');
+      const src = body.match(/\(source: ([^()]*)\)\s*$/)?.[1];
+      const own = body.replace(/\s*\(source: [^()]*\)\s*$/, '');
+      const when = own.match(DUE);
+      const due = when && (when[1] ?? when[2]);
+      const text = own.replace(DUE, '').replace(/\[[\w-]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g, '').replace(/\s+/g, ' ').trim();
+      if (due && due < minus(date, t.overdueTaskDays)) find('task-overdue', n.path, text);
+      const begun = src?.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? (n.folder === 'daily' && isDate(n.name) ? n.name : null);
+      if (!due && begun && begun < minus(date, t.undatedTaskDays)) find('task-undated', n.path, text);
+      const id = own.match(/\[ref::\s*([^\]]*?)\s*\]/)?.[1];
+      // A bare id matches in any case; a URL keeps its path and query case, which name other pages.
+      const ref = id && (URL.canParse(id) && id.includes('://') ? new URL(id).href : id.toLowerCase());
+      const lower = text.toLowerCase();
+      const first = ref ? byRef.get(ref) : byText.get(lower);
+      const twice = first ?? (ref ? unrefd.get(lower) : undefined);
+      if (twice) find('task-twice', twice, `${text}${first && ref ? ` (ref ${id})` : ''} ${n.path}`);
+      if (ref && !byRef.has(ref)) byRef.set(ref, n.path);
+      if (!byText.has(lower)) byText.set(lower, n.path);
+      if (!ref && !unrefd.has(lower)) unrefd.set(lower, n.path);
+    }
+  }
+
+  for (const n of notes.filter((x) => x.rows.length > t.noteLines)) find('note-long', n.path, '');
 
   // In a vault that keeps no personal data, each note of its person folder, and each line with a likely contact detail,
   // named by its kind and line number, never its text.
@@ -421,7 +383,7 @@ export function check(
     }
   }
 
-  if (cadence === 'monthly' && !noPersonal) {
+  if (!noPersonal) {
     for (const n of notes.filter((x) => x.folder === 'people' && !merged(x))) {
       let inLog = false;
       const dates: string[] = [];
@@ -462,7 +424,7 @@ export function check(
     const dirty = uncommitted(vault);
     const failed = !last.ok ? last.reason : !dirty.ok ? dirty.reason : undefined;
     if (failed !== undefined) {
-      // A check that did not run has no count, as the checks of another cadence.
+      // A check that did not run has no count.
       notChecked.push(`note-stale (${failed})`);
       delete counts['note-stale'];
     } else if (last.ok && dirty.ok) {
@@ -479,27 +441,16 @@ export function check(
   // conflict copy, which the user merges.
   const copy = (f: Finding) => [f.path, f.check === 'duplicate' ? f.detail : ''].some((p) => p && CONFLICT.test(basename(p)));
   for (const f of findings.filter((x) => /[\0-\x1f\x7f]/.test(`${x.path}${x.detail}`) || copy(x))) delete f.fix;
-  for (const f of findings) if (f.check !== 'links') counts[f.check] = (counts[f.check] ?? 0) + 1;
-
-  // A check of lines under a heading (the task checks) that found something on this run and the three runs before it
-  // that ran it, with the headings holding its lines.
-  const streaks = Object.keys(counts).filter((c) => (counts[c] ?? 0) > 0 && records.filter((r) => r.counts[c] !== undefined).slice(-3).filter((r) => (r.counts[c] ?? 0) > 0).length === 3)
-    .map((c) => ({
-      check: c,
-      headings: [...new Set(findings.filter((f) => f.check === c && f.heading).map((f) => f.heading as string))],
-    }))
-    .filter((s) => s.headings.length);
+  for (const f of findings) counts[f.check] = (counts[f.check] ?? 0) + 1;
 
   return {
-    date, cadence, notes: notes.length, inbox: inbox.size, counts, unreadable: unreadable.map((s) => s.replace(/[\0-\x1f\x7f]/g, '?')),
-    notChecked: notChecked.map((s) => s.replace(/[\0-\x1f\x7f]/g, '?')),
-    previous: Object.assign({}, ...records.map((r) => r.counts)), streaks, findings,
+    date, notes: notes.length, inbox: inbox.size, counts, unreadable: unreadable.map((s) => s.replace(/[\0-\x1f\x7f]/g, '?')),
+    notChecked: notChecked.map((s) => s.replace(/[\0-\x1f\x7f]/g, '?')), findings,
   };
 }
 
 // The one-line summary of a check.
-export const summary = (r: Report) =>
-  `${r.notes} notes checked (${r.cadence}), ${r.findings.length} findings.`;
+export const summary = (r: Report) => `${r.notes} notes checked, ${r.findings.length} findings.`;
 
 const q = JSON.stringify;
 
@@ -514,13 +465,11 @@ export async function healthStep(
   const r = check(vault, templates, { date, filed, noPersonal: keepsNoPersonalData(schema, profileOf(home)) });
   const done: string[] = [];
   const failed: string[] = [];
-  const counts = { ...r.counts };
   let moves = 0;
   for (const f of r.findings.filter((x) => x.fix === 'auto')) {
     try {
       done.push(`- Done ${f.id}: moved ${q(f.path)} to ${q(await moveFile(schema, home, vault, { from: f.path, date }, options))}`);
       moves++;
-      counts[f.check] = (counts[f.check] ?? 0) - 1;
     } catch (error) {
       failed.push(`${f.id} (${(error as Error).message})`);
     }
@@ -531,25 +480,17 @@ export async function healthStep(
   } catch (error) {
     uncommitted = error as Error;
   }
-  const was = (c: string) => r.previous[c] ?? 0;
-  const moved = Object.entries(counts).filter(([c, n]) => n !== was(c)).map(([c, n]) => `${c} ${n} (was ${was(c)})`);
   const copies = r.findings.filter((f) => f.check === 'conflict-copy');
   const left = r.inbox - moves;
   const open = r.findings.length - moves;
-  const end = `<!-- health ${JSON.stringify({ counts })} -->`;
-  if (!done.length && !failed.length && !moved.length && !copies.length && !r.streaks.length && !r.unreadable.length) {
-    const found = open ? `${open} finding${open === 1 ? '' : 's'} (cvault check lists them)` : 'nothing for you';
-    return { lines: [`- Ok: ${r.notes.toLocaleString('en-US')} notes checked, ${left ? `inbox ${left} files` : 'inbox empty'}, ${found}.`, end], done, uncommitted };
-  }
+  const found = open ? `${open} finding${open === 1 ? '' : 's'} (cvault check lists them)` : 'nothing for you';
   const lines = [
-    ...(moved.length ? [`- Moved: ${moved.join(', ')}.`] : []),
+    `- Ok: ${r.notes.toLocaleString('en-US')} notes checked, ${left ? `inbox ${left} files` : 'inbox empty'}, ${found}.`,
     ...done,
     ...failed.map((f) => `- Not fixed: ${f}.`),
     // A control character in a name would split the line, and a split row could pose as a record.
     ...copies.map((f) => `- Conflict copy: ${f.path}, a second version of ${f.detail}; merge them by hand.`.replace(/[\0-\x1f\x7f]/g, '?')),
-    ...r.streaks.map((s) => `- ${s.check} found something on 4 runs in a row${s.headings.length ? `; its lines sit under ${s.headings.map((h) => `## ${h} (core)`).join(', ')}` : ''}.`),
     ...(r.unreadable.length || r.notChecked.length ? [`- Not checked: ${[...r.unreadable, ...r.notChecked].join('; ')}.`] : []),
-    end,
   ];
   return { lines, done, uncommitted };
 }

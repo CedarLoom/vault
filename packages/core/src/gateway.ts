@@ -1,11 +1,10 @@
 // The write gateway: appends agent lines to a vault note under the vault lock, refuses a note that changed after the
 // caller read it, and gives each new line a block id. Every other line of the note stays byte for byte. It also
 // supersedes one decision line in place and adds its successor (supersede). Each batch commits to the vault's git
-// repository, whose log is the record of the batches; an append emits one event per line, a supersede one. A batch
-// whose new text breaks a rule of the screen (screen.ts) writes nothing: its refusal gets a `rule.blocked` event that
-// names the rule, never the text or the note. startRepository starts the vault's git repository under the vault lock.
-// writeNotes writes several notes in one batch and one commit: record lines, meetings, new notes, the views of the
-// schema and the Home.md entry of a new project. moveFile moves one inbox file to the archive under the lock and with no
+// repository, whose log is the record of the batches. A batch whose new text breaks a rule of the screen (screen.ts)
+// writes nothing: its refusal names the rule, never the text or the note. startRepository starts the vault's git repository under the vault lock.
+// writeNotes writes several notes in one batch and one commit: record lines, meetings, new notes and the views of the
+// schema. moveFile moves one inbox file to the archive under the lock and with no
 // commit, as raw material stays out of git; commitMoves records a run's moves in one empty commit that names no file.
 // The record kinds, views and the guard of a batch come from the schema the caller passes (schema.ts). createSchema
 // writes the vault's schema.json when it is missing.
@@ -24,26 +23,18 @@ import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { checkSchema, keepsNoPersonalData, meetingOf, parseSchema, type Schema } from './schema.ts';
 import { breaking, masked, rules } from './screen.ts';
-import { addLines, fenced, homeEntry, rowsOf, sectionRows, unheld } from './sections.ts';
+import { addLines, fenced, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
 
 // A new line without its block id: a list line with its `(source: ...)`, or for a meeting its `### HH:MM title` line.
 export type Addition = { kind: string; text: string };
 // A line as written: its block id without the caret, its 1-based line number in the note and its text with the id.
 export type Added = { id: string; line: number; text: string };
-// Vault write events: one for each line a batch adds, emitted after the batch's commit, or one for a batch
-// the screen refuses.
-export type VaultEvent =
-  | { type: 'item.added'; id: string; kind: string; note: string; client: string; at: string }
-  | { type: `${string}.superseded`; id: string; by: string; note: string; client: string; at: string }
-  | { type: 'person.forgotten'; at: string }
-  | { type: 'rule.blocked'; rule: string; client: string; at: string }
-  | { type: 'sync.failed'; step: 'pull' | 'push'; reason: string; client: string; at: string };
-// The writer of a batch, such as `cli` or `hermes-home`: named in the commit and the events.
+// The writer of a batch, such as `cli` or `hermes-home`: named in the commit.
 // `dryRun` runs every check of the batch and returns its lines without writing anything. `gitTimeout` is how long, in
 // ms, each git call under the vault lock may run before it is stopped and fails.
 export type Options = {
-  client: string; wait?: number; gitTimeout?: number; onEvent?: (event: VaultEvent) => void; dryRun?: boolean;
+  client: string; wait?: number; gitTimeout?: number; dryRun?: boolean;
 };
 // The kinds of batch: lines added under their headings, a decision line superseded by a new one, a view written, an
 // inbox file moved, a person forgotten, or a batch of several notes: a daily plan or the notes of a starter.
@@ -61,8 +52,8 @@ export class ConflictError extends Error {
 export class LockError extends Error {
   override name = 'LockError';
 }
-// A batch the screen refused. `rule` is the rule's heading in `rules.md` or `secret: <kind>`; the message names it
-// and, when it failed, the refusal's event, never the text.
+// A batch the screen refused. `rule` is the rule's heading in `rules.md` or `secret: <kind>`; the message names it,
+// never the text.
 export class RuleError extends Error {
   override name = 'RuleError';
   readonly rule: string;
@@ -425,28 +416,6 @@ const subject = (batch: Batch) => batch.op === 'append' ? `${batch.client}: appe
   batch.op === 'forget' ? `${batch.client}: forget a person` :
   `${batch.client}: ${batch.op} `;
 
-// Emits a `rule.blocked` event for each rule that blocked a batch or some of its lines, and returns the failures of
-// the event handlers. Nothing else records the block, as the batch wrote nothing.
-function blocked(rules: string[], client: string, onEvent: Options['onEvent']) {
-  const at = new Date().toISOString();
-  const failures = [];
-  for (const rule of rules) {
-    try {
-      onEvent?.({ type: 'rule.blocked', rule, client, at });
-    } catch (error) {
-      failures.push(`an event handler failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  return failures;
-}
-
-// Reports a batch the screen refused (blocked) and throws its RuleError. A failure of the event joins the error's
-// message.
-function refuse({ rule, reason }: { rule: string; reason: string }, client: string, onEvent: Options['onEvent']): never {
-  const failures = blocked([rule], client, onEvent);
-  throw new RuleError(rule, failures.length === 0 ? reason : `${reason}, but ${failures.join('; ')}`);
-}
-
 // The note as read now, which must still be the snapshot. Throws ConflictError when the note changed after the
 // snapshot was read, and for a write an error for a read-only note.
 function current(file: string, snapshot: Snapshot, write: boolean) {
@@ -507,26 +476,27 @@ function fence(schema: Schema, root: string, notes: string[], noPersonal: Return
 // it in (git.ts). In a vault whose config names the shared profile, or the team one on a review branch (git.ts review,
 // which refuses the remote's default branch before git writes anything), the branch's upstream is merged after git's checks,
 // and the notes read again, before the writes, and the branch pushed after the commit (git.ts pull, push): a merge
-// conflict, or a line the merged rules.md refuses, throws ConflictError and writes nothing; a failed fetch or push gives a `sync.failed` event, and the batch
-// stands. A note the caller read before a merge changed it conflicts. After the lock, `onEvent` gets the events
-// `eventsOf` gives, and the `sync.failed` ones; its error propagates, inside the error
-// below when there is one. Throws RuleError, and writes nothing to the vault, when a line breaks a rule of the screen
-// (refuse), such as a contact detail in a vault that keeps no personal data; ConflictError, and writes nothing, when a note changed after it was read or, for a create, exists;
+// conflict, or a line the merged rules.md refuses, throws ConflictError and writes nothing; a failed fetch or push goes
+// to stderr, and the batch stands. A note the caller read before a merge changed it conflicts. Throws RuleError, and
+// writes nothing to the vault, when a line breaks a rule of the screen, such as a contact detail in a vault that keeps no personal data; ConflictError, and writes nothing, when a note changed after it was read or, for a create, exists;
 // LockError when the lock stays held for `wait` ms; an error, and writes nothing, when the schema is not valid
 // (checkSchema), its guard throws or one of `targets`, the batch's notes, lands in a refused folder or, in a vault
 // whose schema keeps no personal data in its profile, in the folder of person notes (fence), before the screen or under
 // the lock; an error that names the note when its commit
-// failed, after its events. A dry run runs the checks of the lines and the notes without the lock and returns the
-// steps' lines. It checks no write access (lock, a read-only note) and writes no note, folder, commit or event; a batch
-// the screen refuses throws its RuleError without them. With `drop`, a line the screen finds is left out instead:
-// `drop` takes the found texts with their rules, removes their lines and says how many it removed and whether any write
-// is left; the texts are read and screened again until the screen finds none. Each rule that left a line out gets a
-// `rule.blocked` event (blocked), not in a dry run; a batch with no write left writes nothing. A found text whose line
-// `drop` cannot remove refuses the batch.
+// failed. A dry run runs the checks of the lines and the notes without the lock and returns the steps' lines. It checks
+// no write access (lock, a read-only note) and writes no note, folder or commit. With `drop`, a line the screen finds is
+// left out instead: `drop` takes the found texts with their rules, removes their lines and says how many it removed and
+// whether any write is left; the texts are read and screened again until the screen finds none; a batch with no write
+// left writes nothing. A found text whose line `drop` cannot remove refuses the batch.
+// A shared or team vault's pull or push that failed: the batch stands, its commits stay local and the next batch's push
+// takes them along.
+const unsynced = (step: 'pull' | 'push', reason: string) =>
+  process.stderr.write(`cvault: the ${step} of the vault failed, so its commits stay local: ${reason}\n`);
+
 async function batch(
   schema: Schema, home: string, vault: string, note: string, targets: string[], op: Op, texts: (root: string) => string[],
-  { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS, onEvent, dryRun }: Options,
-  validate: () => void, steps: (write: boolean, root: string) => Step[], eventsOf: (added: Added[], at: string) => VaultEvent[],
+  { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS, dryRun }: Options,
+  validate: () => void, steps: (write: boolean, root: string) => Step[],
   drop?: (found: Map<string, string>, root: string) => { removed: number; left: boolean },
 ) {
   checkSchema(schema);
@@ -535,7 +505,6 @@ async function batch(
   const noPersonal = keepsNoPersonalData(schema, profile);
   fence(schema, root, targets, noPersonal, op);
   // Before the validation, whose errors quote the text.
-  const left = new Set<string>();
   let found;
   for (;;) {
     const all = breaking(rules(root), texts(root), noPersonal?.profile);
@@ -543,24 +512,13 @@ async function batch(
     if (found && drop) {
       const { removed, left: more } = drop(new Map([...all].map(([text, { rule }]) => [text, rule])), root);
       if (removed > 0) {
-        for (const { rule } of all.values()) left.add(rule);
         if (more) continue;
-        found = undefined;
-        if (!dryRun) {
-          const failures = blocked([...left], client, onEvent);
-          if (failures.length > 0) throw new Error(`${note} stayed as it was: ${failures.join('; ')}`);
-        }
         return [];
       }
     }
     break;
   }
-  if (found && dryRun) throw new RuleError(found.rule, found.reason);
-  if (found) return refuse(found, client, onEvent);
-  if (left.size > 0 && !dryRun) {
-    const failures = blocked([...left], client, onEvent);
-    if (failures.length > 0) throw new Error(`${note} stayed as it was: ${failures.join('; ')}`);
-  }
+  if (found) throw new RuleError(found.rule, found.reason);
   validate();
   if (dryRun) return steps(false, root).flatMap((step) => step.added);
   const shared = profile === 'shared';
@@ -581,16 +539,14 @@ async function batch(
     }
     // Before the write, so an error of git writes nothing.
     let prepared = list.some((step) => step.keep) ? undefined : prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
-    const at = new Date().toISOString();
     const synced = (shared || branch !== undefined) && prepared !== undefined;
-    const unsynced: VaultEvent[] = [];
     // A review branch without an upstream has nothing to merge: its first push makes it.
     if (synced && prepared && (shared || branch?.upstream)) {
       const { merged, failed, conflicts } = pull(prepared);
       if (conflicts) {
         throw new ConflictError(`${note}: merging the upstream branch conflicts in ${conflicts.join(', ')}; the merge was aborted and the batch wrote nothing: merge it by hand and run again`);
       }
-      if (failed !== undefined) unsynced.push({ type: 'sync.failed', step: 'pull', reason: failed, client, at });
+      if (failed !== undefined) unsynced('pull', failed);
       // The merge may have changed the notes, folders, rules and ignore rules: the fence, the screen, the steps and the
       // commit's paths read them again, and a note read before the batch conflicts.
       if (merged) {
@@ -634,24 +590,13 @@ async function batch(
     // A batch whose commit failed pushes nothing: its writes are not in the branch.
     if (synced && prepared && failures.every(({ what }) => what !== 'not committed')) {
       const failed = push(prepared, branch);
-      if (failed !== undefined) unsynced.push({ type: 'sync.failed', step: 'push', reason: failed, client, at });
+      if (failed !== undefined) unsynced('push', failed);
     }
-    const added = landed.flatMap((step) => step.added);
-    result = { added, landed, events: [...eventsOf(added, at), ...unsynced], failures };
+    result = { added: landed.flatMap((step) => step.added), landed, failures };
   } finally {
     release();
   }
-  const { added, landed, events, failures } = result;
-  try {
-    for (const event of events) onEvent?.(event);
-  } catch (error) {
-    if (failures.length === 0) throw error;
-    // A listener can throw any value; the message below needs an Error.
-    failures.push({
-      error: error instanceof Error ? error : new Error(String(error), { cause: error }),
-      what: 'an event handler failed',
-    });
-  }
+  const { added, landed, failures } = result;
   if (failures[0] !== undefined) {
     const what = failures.map(({ error, what }) => `${what}: ${error.message}`).join('; ');
     const done = op === 'append' ? `${added.map((entry) => entry.id).join(' ')} were written` :
@@ -668,13 +613,12 @@ const checkClient = (client: string) => {
 };
 
 // Appends the lines to the note of the snapshot, each under its kind's heading with a new block id, and returns them.
-// `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock. One
-// `item.added` event per line follows the batch. Throws RuleError, and writes nothing to the vault, when a line breaks
-// a rule of the screen; an error, and writes nothing, for a note the lines cannot go into. The rest is the batch's
-// (batch).
+// `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock. Throws RuleError, and writes nothing to
+// the vault, when a line breaks a rule of the screen; an error, and writes nothing, for a note the lines cannot go into.
+// The rest is the batch's (batch).
 export async function append(schema: Schema, home: string, snapshot: Snapshot, additions: Addition[], options: Options) {
   checkClient(options.client);
-  // Copies: a later change to the caller's objects, such as by a listener, changes neither the lines nor the events.
+  // Copies: a later change to the caller's objects changes none of the lines.
   const given = additions.map(({ kind, text }): Addition => ({ kind, text }));
   const note = snapshot.path;
   if (given.length === 0) return [];
@@ -689,8 +633,7 @@ export async function append(schema: Schema, home: string, snapshot: Snapshot, a
       const { text, added } = insert(schema, now.text, note, given);
       const path = relative(root, file).split(sep).join('/');
       return [{ path, text, added, put: () => replace(file, note, text, now.stat) }];
-    },
-    (added, at) => added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: given[i]?.kind ?? '', note, client: options.client, at })));
+    });
 }
 
 // The lines of a text that the screen reads, and its check: one line of well-formed text each.
@@ -747,8 +690,7 @@ export type Supersede = {
 // Replaces the line `line` of the snapshot's note, which must be `before` and hold ` ^<id>`, by `after`, and adds the
 // new line under the note's first heading of its kind, such as `## Decisions`, with a new block id: every other byte of
 // the note stays. It returns the old line, then the new one, each with its line number after the write. Under the lock,
-// `check` runs before git's checks, so what is written is what was checked. One `<kind>.superseded` event, such as
-// `decision.superseded`, follows the batch. The screen reads the old line after the edit and the new line. The rest is the batch's (batch); a dry run runs
+// `check` runs before git's checks, so what is written is what was checked. The screen reads the old line after the edit and the new line. The rest is the batch's (batch); a dry run runs
 // `check` and writes nothing.
 export async function supersede(
   schema: Schema, home: string, snapshot: Snapshot, change: Supersede, options: Options,
@@ -786,11 +728,6 @@ export async function supersede(
       return [{
         path, text: final, added: [old, next], put: () => replace(file, note, final, now.stat),
       }];
-    },
-    (pair, at) => {
-      const next = pair[1];
-      if (next === undefined) throw new Error(`${note}: supersede returned no replacement line`);
-      return [{ type: `${kind}.superseded`, id, by: next.id, note, client: options.client, at }];
     });
   const [old, next] = added;
   if (old === undefined || next === undefined) throw new Error(`${note}: supersede returned fewer than two lines`);
@@ -803,8 +740,8 @@ function remove(file: string, path: string, read: Stat) {
   unlinkSync(file);
 }
 
-// Forgets a person: deletes the person note of the snapshot, in one batch and one commit whose subject and
-// `person.forgotten` event name no person or path. A note that changed after its snapshot refuses the forget
+// Forgets a person: deletes the person note of the snapshot, in one batch and one commit whose subject names no person or
+// path. A note that changed after its snapshot refuses the forget
 // (ConflictError) and writes nothing. The rest is the batch's (batch).
 export async function forget(schema: Schema, home: string, vault: string, snapshot: Snapshot, options: Options) {
   checkClient(options.client);
@@ -815,8 +752,7 @@ export async function forget(schema: Schema, home: string, vault: string, snapsh
       const now = current(file, snapshot, write);
       const path = relative(root, file).split(sep).join('/');
       return [{ path, text: '', added: [], put: () => remove(file, snapshot.path, now.stat) }];
-    },
-    (_, at) => [{ type: 'person.forgotten', at }]);
+    });
 }
 
 // One write of a batch of several notes (writeNotes). `fresh` is the text a missing note starts as.
@@ -828,14 +764,11 @@ export async function forget(schema: Schema, home: string, vault: string, snapsh
 // - view: lines of a view of the schema, without block ids (viewText). `screen`, when given, names the lines of
 //   the view the screen reads, such as the daily review's lines from the plan, and leaves out those it copies from
 //   notes the screen passed or names from rules.md; each must be one of its lines.
-// - home: the Tasks embed of a project in Home.md (sections.ts); a missing Home.md stays missing, and one that cannot
-//   take it stays as it is, and the batch reports why.
 export type NoteWrite = { note: string; fresh?: string } & (
   | { kind: 'append'; additions: Addition[] }
   | { kind: 'meeting'; heading: string; lines: string[] }
   | { kind: 'create'; text: string }
   | { kind: 'view'; view: string; lines: string[]; screen?: string[] }
-  | { kind: 'home'; project: string }
 );
 // The guard of a batch: `check`, under the lock, throws for a change that is no longer the one computed before it.
 export type Guard = { check: () => void };
@@ -868,7 +801,6 @@ export function textsOf(write: NoteWrite) {
     case 'meeting': return [write.heading, ...write.lines];
     case 'create': return textLines(write.text);
     case 'view': return write.lines;
-    case 'home': return [];
   }
 }
 
@@ -920,16 +852,14 @@ function checkWrite(schema: Schema, write: NoteWrite) {
       }
       return;
     }
-    case 'home':
-      if (note !== 'Home.md' || !/^[^/]+(\/[^/]+)?$/.test(write.project)) throw new Error(`a Home.md entry names a project note: ${write.project}`);
   }
 }
 
 // Writes the notes of `writes` in one batch of op `op`: one lock and one commit (batch). The writes of one note apply
 // in their order to the note as read under the lock; a note that ends as it was gets no write. A view batch writes one
 // note. The screen reads each write's new lines. With `drop`, the daily run's batches leave out a line the screen finds
-// instead of refusing (drop below). Returns the added lines with their notes, the notes it changed, and why a Home.md
-// entry or a line stayed out. The rest is the batch's.
+// instead of refusing (drop below). Returns the added lines with their notes, the notes it changed, and why a line or a
+// new note stayed out. The rest is the batch's.
 export async function writeNotes(
   schema: Schema, home: string, vault: string, op: 'view' | Multi, given: NoteWrite[], options: Options & { drop?: boolean },
 ) {
@@ -938,7 +868,7 @@ export async function writeNotes(
   // lines a drop left out.
   const writes: NoteWrite[] = structuredClone(given);
   let notes = [...new Set(writes.map((write) => write.note))];
-  if (notes.length === 0) return { added: [], changed: [], skipped: [] };
+  if (notes.length === 0) return { added: [], changed: [], skipped: [] as string[] };
   // In a vault that keeps no personal data, a view line the core built, which the screen does not read, such as a Health
   // line that names an inbox file, gets each contact detail masked.
   if (keepsNoPersonalData(schema, profileOf(home))) {
@@ -949,8 +879,6 @@ export async function writeNotes(
   if (!isMulti(op) && (notes.length > 1 || writes.some((write) => write.kind !== op))) throw new Error(`a ${op} batch makes ${op} writes to one note`);
   for (const note of notes) noteParts(vault, note);
   const dropped: string[] = [];
-  const kindOf = new Map<string, string>();
-  const skipped: string[] = [];
   const changed: string[] = [];
   const out: (Added & { note: string })[] = [];
   const place = (root: string, note: string) => {
@@ -962,15 +890,16 @@ export async function writeNotes(
     notes = [...new Set(writes.map((write) => write.note))];
     const screened: string[] = [];
     for (const note of notes) {
-      // A note this batch creates takes its first line from the caller, such as `# <name>`: the screen reads it.
+      // A note this batch creates takes its first line from the caller, such as `# <name>`, and its path names it in the
+      // vault and the commit: the screen reads both.
       const fresh = writes.find((write) => write.note === note && write.fresh !== undefined)?.fresh?.replace(/\n$/, '');
-      if (fresh !== undefined && !place(root, note).exists) screened.push(fresh);
+      if (!place(root, note).exists) screened.push(note, ...(fresh === undefined ? [] : [fresh]));
       for (const write of writes) {
         if (write.note !== note) continue;
         // A view's screen names the lines the agent supplied: only they are screened; the others, copies of vault lines
         // and lines the core builds such as the Health block's, go in as given.
         if (write.kind === 'view' && write.screen !== undefined) screened.push(...write.screen);
-        else screened.push(...textsOf(write), ...(write.kind === 'home' ? [write.project] : []));
+        else screened.push(...textsOf(write));
       }
     }
     return screened;
@@ -978,30 +907,18 @@ export async function writeNotes(
   const steps = (write: boolean, root: string) => {
     const list: Step[] = [];
     out.length = 0;
-    skipped.length = 0;
     changed.length = 0;
     for (const note of notes) {
       const mine = writes.filter((entry) => entry.note === note);
-      // Home.md is a view of the project notes: one that cannot be read or written leaves out its entries, and the
-      // batch goes on; a missing one stays missing.
-      const homeOnly = mine.every((entry) => entry.kind === 'home');
       const { file, exists } = place(root, note);
-      let now;
-      try {
-        now = exists ? load(locate(root, note), note) : undefined;
-        if (now && write) {
-          try {
-            accessSync(file, constants.W_OK);
-          } catch {
-            throw new Error(`${note} is read-only`);
-          }
+      const now = exists ? load(locate(root, note), note) : undefined;
+      if (now && write) {
+        try {
+          accessSync(file, constants.W_OK);
+        } catch {
+          throw new Error(`${note} is read-only`);
         }
-      } catch (error) {
-        if (!homeOnly) throw error;
-        skipped.push(...mine.map((entry) => `no Tasks embed of projects/${entry.kind === 'home' ? entry.project : ''}.md in ${note}: ${(error as Error).message}`));
-        continue;
       }
-      if (!now && homeOnly) continue;
       const first = mine[0];
       if (first === undefined) continue;
       let text = now?.text ?? (first.kind === 'create' ? first.text : mine.find((entry) => entry.fresh !== undefined)?.fresh);
@@ -1019,7 +936,6 @@ export async function writeNotes(
             const inserted = result.added[0];
             if (inserted !== undefined) {
               ids.push(inserted.id);
-              kindOf.set(inserted.id, item.kind);
             }
           }
         } else if (entry.kind === 'meeting') {
@@ -1032,18 +948,11 @@ export async function writeNotes(
             const inserted = result.added[0];
             if (inserted !== undefined) {
               ids.push(inserted.id);
-              kindOf.set(inserted.id, kind);
             }
           }
           text = addLines(note, text, [`## ${heading}`, entry.heading], entry.lines);
-        } else if (entry.kind === 'view') {
-          text = viewText(schema, note, text, entry.view, entry.lines);
         } else {
-          try {
-            text = homeEntry(text, entry.project);
-          } catch (error) {
-            skipped.push(`no Tasks embed of projects/${entry.project}.md in ${note}: ${(error as Error).message}`);
-          }
+          text = viewText(schema, note, text, entry.view, entry.lines);
         }
       }
       if (text === now?.text) continue;
@@ -1071,13 +980,12 @@ export async function writeNotes(
     const hit = (...texts: (string | undefined)[]) => texts.map((text) => (text === undefined ? undefined : found.get(text))).find(Boolean);
     const gone = new Set<number>();
     for (const note of new Set(writes.map((write) => write.note))) {
-      // A new note whose first line, or Home.md entry, goes takes all its writes and its entry along, and its one message
-      // names no note: its path may hold the term.
+      // A new note whose first line goes takes all its writes along, and its one message names no note: its path may hold
+      // the term.
       const fresh = writes.find((write) => write.note === note && write.fresh !== undefined)?.fresh?.replace(/\n$/, '');
-      const entry = (write: NoteWrite) => write.kind === 'home' && `projects/${write.project}.md` === note;
-      const rule = place(root, note).exists ? undefined : hit(fresh, ...writes.filter(entry).map((write) => write.kind === 'home' ? write.project : undefined));
+      const rule = place(root, note).exists ? undefined : hit(fresh, note);
       if (rule) {
-        writes.forEach((write, i) => (write.note === note || entry(write)) && gone.add(i));
+        writes.forEach((write, i) => write.note === note && gone.add(i));
         dropped.push(`a new note was left out by the rule ${JSON.stringify(rule)}`);
         removed++;
       }
@@ -1119,17 +1027,8 @@ export async function writeNotes(
         case 'create':
           // Whole: a fix note without its heading would block a rerun of the plan.
           if (left(hit(...textsOf(write)))) gone.add(i);
-          return;
-        case 'home':
-          if (left(hit(write.project))) gone.add(i);
       }
     });
-    // A Home.md entry of a project note the batch no longer creates goes too, without a message.
-    const kept = writes.filter((_, i) => !gone.has(i));
-    for (const [i, write] of writes.entries()) {
-      if (write.kind === 'home' && !gone.has(i) && !kept.some((other) => other.note === `projects/${write.project}.md`) &&
-        !place(root, `projects/${write.project}.md`).exists) gone.add(i);
-    }
     const rest = writes.filter((_, i) => !gone.has(i));
     writes.length = 0;
     writes.push(...rest);
@@ -1137,10 +1036,8 @@ export async function writeNotes(
   };
   const label = notes.length === 1 && notes[0] !== undefined ? notes[0] : `the ${op}`;
   await batch(schema, home, vault, label, [...notes], op, texts, options, () => writes.forEach((write) => checkWrite(schema, write)), steps,
-    (added, at) => added.map(({ id }): VaultEvent => ({
-      type: 'item.added', id, kind: kindOf.get(id) ?? '', note: out.find((entry) => entry.id === id)?.note ?? '', client: options.client, at,
-    })), options.drop ? drop : undefined);
-  return { added: [...out], changed: [...changed], skipped: [...skipped, ...dropped] };
+    options.drop ? drop : undefined);
+  return { added: [...out], changed: [...changed], skipped: [...dropped] };
 }
 
 // A name in one folder: no separator, not . or ..
@@ -1242,7 +1139,7 @@ export async function moveFile(schema: Schema, home: string, vault: string, move
     };
     options.guard?.check();
     return [{ path: dest, text: '', added: [], put, keep: true }];
-  }, () => []);
+  });
   return dest;
 }
 

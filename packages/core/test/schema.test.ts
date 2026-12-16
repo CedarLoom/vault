@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { supersede, type VaultEvent, writeNotes } from '../src/gateway.ts';
+import { supersede, writeNotes } from '../src/gateway.ts';
 import { append, checkSchema, parse, read, records, type Schema } from '../src/index.ts';
 
 // A scratch config folder and vault per test, the vault a git repository, and a git identity and config of their own:
@@ -133,16 +133,14 @@ test('a schema check refuses a view it could not place, and records checks the s
 
 test('a schema meeting kind not named meeting lands as a meeting does and records reads it', async () => {
   const calls = schema({ call: { prefix: 'c', heading: 'Calls', meeting } });
-  const events: VaultEvent[] = [];
   const path = 'journal/2026-12-14.md';
   const { added } = await writeNotes(calls, home, vault, 'plan', [{
     note: path, fresh: '# 2026-12-14\n', kind: 'meeting', heading: '### 09:30 Standup', lines: ['- Agreed (source: chat)'],
-  }], { ...options, onEvent: (event) => events.push(event) });
+  }], options);
   const [{ id }] = added;
   expect(id).toMatch(/^c[0-9a-z]{6}$/);
   const text = note(path);
   expect(text).toBe(`# 2026-12-14\n\n## Calls\n\n### 09:30 Standup ^${id}\n\n- Agreed (source: chat)\n`);
-  expect(events.map((event) => event.type === 'item.added' && event.kind)).toEqual(['call']);
   expect(records(calls, parse(text), path)).toEqual([{
     kind: 'call', heading: 'Calls', line: 5, record: { kind: 'call', id, date: '2026-12-14', time: '09:30', title: 'Standup' },
   }]);
@@ -201,9 +199,7 @@ test('a supersede of a schema kind checks its prefix and adds the new line under
   const change = { kind: 'rule', id: 'r1a2b3c', line: 2, before, after, text: '- New rule (source: chat)', check: () => {} };
   await expect(supersede(rules, home, read(vault, 'projects/a.md'), { ...change, id: 'd1a2b3c' }, options))
     .rejects.toThrow('a supersede takes a rule\'s block id, such as r1a2b3c: d1a2b3c');
-  const events: { type: string }[] = [];
-  const [old, next] = await supersede(rules, home, read(vault, 'projects/a.md'), change, { ...options, onEvent: (event) => { events.push(event); } });
-  expect(events.map((event) => event.type)).toEqual(['rule.superseded']);
+  const [old, next] = await supersede(rules, home, read(vault, 'projects/a.md'), change, options);
   expect(next.id).toMatch(/^r[0-9a-z]{6}$/);
   expect(old).toEqual({ id: 'r1a2b3c', line: 2, text: after.trimEnd() });
   expect(note('projects/a.md')).toBe(`## Rules\n${after}- New rule (source: chat) ^${next.id}\n`);

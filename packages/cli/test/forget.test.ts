@@ -41,7 +41,6 @@ test('forget preview then yes: the preview prints as JSON and writes nothing; --
       'git history keeps the note as last committed',
       'daily-plan.json in the config folder until the next daily run',
       'index.sqlite in the config folder until its next sync, and its freed pages until SQLite reuses them',
-      'dashboard.html in the config folder, left by an earlier version, until the user deletes it',
     ],
   };
 

@@ -9,10 +9,9 @@
 //                                        rerun without --profile keeps
 //   cvault ensure [--schema <file>]          creates what is missing of the configured vault, its schema.json from the
 //                                        file included, and prints its path
-//   cvault starter --dir <plugin folder> [add <id> [<from>=<to>...]]
+//   cvault starter --dir <plugin folder> [add <id>]
 //                                        lists the starters of the plugin folder's starters/, one per line with its notes,
-//                                        or creates the missing notes of one in the vault, a note or folder renamed by
-//                                        each <from>=<to>
+//                                        or creates the missing notes of one in the vault
 // Each prints its result. Exit 0, 2 on a bad call or an error.
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -133,12 +132,12 @@ const ensure = command('ensure', 'usage: cvault ensure [--schema <file>]', async
   return vault;
 });
 
-const starter = command('starter', 'usage: cvault starter --dir <plugin folder> [add <id> [<from>=<to>...]]', async (args) => {
-  const [flag, dir, action, id, ...names] = args;
-  if (flag !== '--dir' || dir === undefined || (action !== undefined && (action !== 'add' || id === undefined))) return undefined;
+const starter = command('starter', 'usage: cvault starter --dir <plugin folder> [add <id>]', async (args) => {
+  const [flag, dir, action, id, ...rest] = args;
+  if (flag !== '--dir' || dir === undefined || rest.length > 0 || (action !== undefined && (action !== 'add' || id === undefined))) return undefined;
   if (action === undefined) return starters(dir).map((entry) => `${entry.id}\t${entry.notes.join(', ')}`).join('\n');
   if (id === undefined) return undefined;
-  return await createStarter(configHome(), ensureVault(configured().vault, configFile()), dir, id, names, writer);
+  return await createStarter(configHome(), ensureVault(configured().vault, configFile()), dir, id, writer);
 });
 
 export const setupCommands: [string, Command][] = [['ensure', ensure], ['init', init], ['starter', starter]];
