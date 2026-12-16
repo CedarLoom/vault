@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/CedarLoom/vault/compare/v0.2.0...v0.3.0) (2026-12-16)
+
+
+### Features
+
+* **cli:** decision supersede takes --owner ([#18](https://github.com/CedarLoom/vault/issues/18)) ([4f4a3e0](https://github.com/CedarLoom/vault/commit/4f4a3e0f9c337de3303a16fca5cdf27ba57e7b08))
+
 ## [0.2.0](https://github.com/CedarLoom/vault/compare/v0.1.0...v0.2.0) (2026-12-16)
 
 
