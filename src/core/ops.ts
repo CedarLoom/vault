@@ -5,13 +5,14 @@ import { realpathSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { IsoDate } from '../schema/index.ts';
 import {
-  type Added, append, ConflictError, type Options, outsideVault, read, type Snapshot, supersede,
+  type Added, append, ConflictError, type Options, outsideVault, read, type Snapshot, supersede, writeNotes,
 } from './gateway.ts';
+import { emptyValue, frontMatterIssues } from './health.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
 import { article, type Item, normalized, recordIssues, records } from './records.ts';
-import { keepsNoPersonalData, loadSchema, type Schema } from './schema.ts';
+import { keepsNoPersonalData, loadSchema, noteKindOf, type Schema } from './schema.ts';
 import { rules, screen } from './screen.ts';
 
 // A new decision, accepted on `date`.
@@ -147,6 +148,30 @@ export async function addAchievement(home: string, snapshot: Snapshot, input: Ac
   ];
   const schema = loadSchema(snapshot.vault);
   return add(schema, home, snapshot, 'achievement', shape(schema, 'achievement', date, text, source, fields), options);
+}
+
+// `note add`: creates the note at `path`, a vault-relative `.md` path of a note kind of the vault's schema, with `text`
+// as given, in one batch named `note` (writeNotes). Its front matter needs a non-empty `source` and passes the kind's
+// required properties, values and the property types. Throws ShapeError, and writes nothing, for a path of no note kind
+// or front matter that breaks these; the rest is the note batch's, which refuses a path that exists or goes through a
+// symbolic link, and a text the screen refuses.
+export async function addNote(home: string, vault: string, path: string, text: string, options: Options) {
+  outsideVault(home, vault);
+  const schema = loadSchema(vault);
+  const kind = noteKindOf(schema, path);
+  if (kind === undefined) throw new ShapeError(`${path} matches no note kind of the vault's schema.json: ${Object.keys(schema.notes).join(', ')}`);
+  const front = parse(text).front;
+  if (front === undefined || !('data' in front)) {
+    throw new ShapeError(`${article(kind.name)} note starts with front matter that holds its source${front ? `: ${front.error}` : ''}`);
+  }
+  const issues = frontMatterIssues(schema, kind, front);
+  if (!Object.hasOwn(front.data, 'source') || emptyValue(front.data.source)) issues.unshift({ check: 'front-matter-missing', detail: 'source' });
+  if (issues.length > 0) {
+    throw new ShapeError(`the front matter of ${article(kind.name)} note breaks its kind: ${issues.map(({ check, detail }) =>
+      `${check === 'front-matter-missing' ? 'missing' : 'wrong value'} ${detail}`).join('; ')}`);
+  }
+  await writeNotes(schema, home, vault, 'note', [{ note: path, kind: 'create', text }], options);
+  return { note: path, kind: kind.name, ...(options.dryRun && { dryRun: true as const }) };
 }
 
 // A line record found by its block id: the note as read, the record and the line as the note holds it.
