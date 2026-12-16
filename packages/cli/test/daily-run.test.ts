@@ -371,6 +371,14 @@ test('daily run skips a line: a filed line that holds a likely secret stays out,
   assert.ok(!existsSync(at('inbox/a.txt')));
 });
 
+test('a Skip: term in the path of a note the run creates, such as daily, refuses no write: the review is written', () => {
+  const { at, apply } = scratch();
+  writeFileSync(at('rules.md'), '# Rules\n\n## Your rules\n\n### Routine\nSkip: daily\n');
+  const run = apply({ files: [] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(readFileSync(at(`daily/${today()}.md`), 'utf8'), /^## Review$/m);
+});
+
 test('daily run skips a file: a Skip: term in a line of a .msg moves it to inbox/skipped/ whole and files the rest', () => {
   const { vault, at, apply, readNote } = scratch();
   writeFileSync(at('rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n');

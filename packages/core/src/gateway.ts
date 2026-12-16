@@ -886,14 +886,16 @@ export async function writeNotes(
     const file = join(folder, ...missing, name);
     return { file, exists: missing.length === 0 && lstatSync(file, { throwIfNoEntry: false }) !== undefined };
   };
+  // A new note of a plan by its path below its top folder, without .md, such as clientx/clientx.
+  const named = (note: string) => (op === 'plan' ? note.slice(note.indexOf('/') + 1).replace(/\.md$/, '') : undefined);
   const texts = (root: string) => {
     notes = [...new Set(writes.map((write) => write.note))];
     const screened: string[] = [];
     for (const note of notes) {
-      // A note this batch creates takes its first line from the caller, such as `# <name>`, and its path names it in the
-      // vault and the commit: the screen reads both.
+      // A note this batch creates takes its first line from the caller, such as `# <name>`, and a plan names it by its
+      // path below its folder (named): the screen reads both.
       const fresh = writes.find((write) => write.note === note && write.fresh !== undefined)?.fresh?.replace(/\n$/, '');
-      if (!place(root, note).exists) screened.push(note, ...(fresh === undefined ? [] : [fresh]));
+      if (!place(root, note).exists) screened.push(...[fresh, named(note)].filter((text) => text !== undefined));
       for (const write of writes) {
         if (write.note !== note) continue;
         // A view's screen names the lines the agent supplied: only they are screened; the others, copies of vault lines
@@ -983,7 +985,7 @@ export async function writeNotes(
       // A new note whose first line goes takes all its writes along, and its one message names no note: its path may hold
       // the term.
       const fresh = writes.find((write) => write.note === note && write.fresh !== undefined)?.fresh?.replace(/\n$/, '');
-      const rule = place(root, note).exists ? undefined : hit(fresh, note);
+      const rule = place(root, note).exists ? undefined : hit(fresh, named(note));
       if (rule) {
         writes.forEach((write, i) => write.note === note && gone.add(i));
         dropped.push(`a new note was left out by the rule ${JSON.stringify(rule)}`);

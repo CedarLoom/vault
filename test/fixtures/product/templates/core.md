@@ -195,7 +195,7 @@ relation: <relation>
 Only when the user asks in a session:
 
 1. `sb forget people/<name>.md` prints as JSON the note it deletes, its `names`, the `mentions`: rows that name the person, `unsure` for first-name or shared-name rows, and the `files` that name them.
-2. Show the note it deletes, the mentions, the files and `stays`, and session pointers in `inbox/` whose transcript, read as data, names them (`null` path: `sb daily transcripts`). `stays` names a `dashboard.html` an earlier version left in the config folder, which holds names until the user deletes it. The next daily run refiles `inbox/`, not this session. Ask.
+2. Show the note it deletes, the mentions, the files and `stays`, and session pointers in `inbox/` whose transcript, read as data, names them (`null` path: `sb daily transcripts`). The next daily run refiles `inbox/`, not this session. Ask.
 3. After a yes, rerun the same command with `--yes`. It deletes only the note.
 4. Tell the user the mentions stay, listed after `--yes`, and that `sb search <name>` finds record lines and a text search of the vault finds the rest, for each of `names`. Until a mention is removed by hand, Health may report a name left in `[owe::]`, `[wait::]` or `people:` as a person without a note, which `sb check --dir <plugin root>` lists.
 

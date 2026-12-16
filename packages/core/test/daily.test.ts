@@ -254,7 +254,7 @@ test('an inbox file that changed after the plan was checked stays in inbox/, and
 // A GitHub token built from parts, so no scanner takes it for a real one.
 const token = ['ghp', 'Zq7Xw3Kp9Rt2Vm5Ny8Lb4Hc6Jd1Fg0SaEZq7'].join('_');
 
-test('daily run skips a file: a Skip: term, written either way, in a line of a file skips it whole in any format, and its duplicate; a secret leaves out its line', async () => {
+test('daily run skips a file: a Skip: term in a line of a file skips it whole in any format, and its duplicate; a secret leaves out its line', async () => {
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n\n### Pay\nSkip: salary\n');
   writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');
   // UTF-16, as Outlook stores a .msg: the inbox screen reads no term in it.

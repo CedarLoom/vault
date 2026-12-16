@@ -369,7 +369,7 @@ export async function* applyPlan(home: string, vault: string, templates: string,
   }
   if (fenced(rowsOf(day))) throw new Error(`${name} ends inside a code fence that never closes; close it and run again`);
   const exists = (note: string) => lstatSync(join(vault, note), { throwIfNoEntry: false })?.isFile() ?? false;
-  // A Skip: term, written either way (rules.ts), marks a whole message: a file whose planned lines, or the first line
+  // A Skip: term marks a whole message: a file whose planned lines, or the first line
   // of a note it creates, hold one goes to inbox/skipped/ whole in every format, and so does a duplicate of it. The
   // batch's drop leaves out a likely secret, and a term in a conflict line or a note path. The plan goes on without them, and without a conflict on a note only they write.
   const marked = new Map<Entry, string>();
