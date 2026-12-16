@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { writeNotes } from '../src/gateway.ts';
+import { redact } from '../src/git.ts';
 import { type Addition, append, ConflictError, read, type VaultEvent } from '../src/index.ts';
 import { brain } from './shipped.ts';
 
@@ -134,4 +135,49 @@ test('shared batch with an unreachable remote writes locally and reports the pul
   expect(events.map((event) => event.type === 'sync.failed' && event.step)).toEqual([false, 'pull', 'push']);
   expect(JSON.stringify(events)).not.toContain('s3cret-token');
   expect(JSON.stringify(events)).toContain('127.0.0.1:1');
+});
+
+test('shared batch stops on a merge that would overwrite an ignored note: the note keeps its text and the batch writes nothing', async () => {
+  profile('shared');
+  writeFileSync(join(vault, '.git/info/exclude'), 'private.md\n');
+  writeFileSync(join(vault, 'private.md'), 'mine\n');
+  writeFileSync(join(other, 'private.md'), 'theirs\n');
+  git(other, 'add', 'private.md');
+  theirs('other.md', 'their other\n');
+  await expect(write()).rejects.toThrow(/^git merge failed in .*private\.md/s);
+  expect(readFileSync(join(vault, 'private.md'), 'utf8')).toBe('mine\n');
+  expect(readFileSync(join(vault, path), 'utf8')).toBe(plain);
+  expect(existsSync(join(vault, '.git/MERGE_HEAD'))).toBe(false);
+});
+
+test('shared batch stops on a merge that runs past the timeout: the merge is aborted and the batch writes nothing', async () => {
+  profile('shared');
+  theirs(path, plain.replace('Started', 'Begun'));
+  writeFileSync(join(vault, path), plain.replace('Started', 'Opened'));
+  // A git whose merge leaves its conflict in progress, then hangs.
+  const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor a; do [ "$a" = merge ] && [ "$*" != "\${*%@\\{upstream\\}}" ] && { ${real} "$@"; exec sleep 5; }; done\nexec ${real} "$@"\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+  await expect(append(brain, home, read(vault, path), [log], { client: 'cli', gitTimeout: 2000 })).rejects.toThrow(/git merge timed out after 2 s/);
+  expect(existsSync(join(vault, '.git/MERGE_HEAD'))).toBe(false);
+  expect(readFileSync(join(vault, path), 'utf8')).toBe(plain.replace('Started', 'Opened'));
+});
+
+test('shared batch checks the merged folders again: a person folder their commit made a link takes no write', async () => {
+  profile('shared');
+  mkdirSync(join(other, 'elsewhere'));
+  writeFileSync(join(other, 'elsewhere/x.md'), 'x\n');
+  symlinkSync('elsewhere', join(other, 'people'));
+  git(other, 'add', 'elsewhere', 'people');
+  theirs('other.md', 'their other\n');
+  await expect(write()).rejects.toThrow('the people folder people/ of the vault is a symbolic link: make it a folder');
+  expect(readFileSync(join(vault, path), 'utf8')).toBe(plain);
+});
+
+test('shared batch reports a git error without the credential of a remote URL', () => {
+  expect(redact("fatal: unable to access 'https://someone:s3cret@example.com/v.git/': refused; ssh://git@host/x"))
+    .toBe("fatal: unable to access 'https://example.com/v.git/': refused; ssh://host/x");
 });

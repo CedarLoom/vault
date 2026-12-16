@@ -175,7 +175,7 @@ function upstream(root: string, timeout: number) {
 }
 
 // A git error as a report names it: a credential in a remote URL, as in https://user:token@host, left out.
-const redact = (text: string) => text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1');
+export const redact = (text: string) => text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1');
 const noUpstream = 'the branch has no upstream: set one with git push -u <remote> <branch>';
 
 // Why a call of git over the network failed, or undefined when it ran: its exit or its timeout.
@@ -190,21 +190,33 @@ function remote(root: string, args: string[], timeout: number) {
 
 // Fetches the upstream of the batch's branch and merges it into the branch, with no editor, hook or signature, after
 // prepare committed the user's edits. Returns `failed` when the branch has no upstream or the fetch failed, and
-// merges nothing then: the batch goes on locally. A merge that conflicts is aborted and returns the conflicting paths;
-// one that fails otherwise, such as over a user's uncommitted file it would overwrite, is aborted and throws. `merged`
-// says whether HEAD moved.
+// merges nothing then: the batch goes on locally. The merge overwrites no file of the user's, ignored ones included. A
+// merge that conflicts is aborted and returns the conflicting paths; one that fails otherwise, such as over a user's
+// uncommitted or ignored file it would overwrite, or runs past the timeout, is aborted and throws. `merged` says
+// whether HEAD moved.
 export function pull({ root, timeout }: Base): { merged: boolean; failed?: string; conflicts?: string[] } {
   const up = upstream(root, timeout);
   if (!up) return { merged: false, failed: noUpstream };
   const failed = remote(root, ['fetch', '--quiet', '--no-recurse-submodules', up.remote], timeout);
   if (failed !== undefined) return { merged: false, failed };
   const before = git(root, ['rev-parse', 'HEAD'], timeout);
-  const merge = run(root, [
-    '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', 'merge', '--no-edit', '--no-stat', '-q', '@{upstream}',
-  ], { timeout });
+  const abort = () => {
+    if (existsSync(resolve(root, git(root, ['rev-parse', '--git-path', 'MERGE_HEAD'], timeout)))) git(root, ['merge', '--abort'], timeout);
+  };
+  let merge;
+  try {
+    merge = run(root, [
+      '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', 'merge', '--no-edit', '--no-stat', '--no-overwrite-ignore', '-q',
+      '@{upstream}',
+    ], { timeout });
+  } catch (error) {
+    // A merge stopped by its timeout must not stay in progress: every later batch would go uncommitted.
+    abort();
+    throw error;
+  }
   if (merge.status === 0) return { merged: git(root, ['rev-parse', 'HEAD'], timeout) !== before };
   const conflicts = entries(git(root, ['diff', '--name-only', '--diff-filter=U', '-z'], timeout)).map(nfc);
-  if (existsSync(resolve(root, git(root, ['rev-parse', '--git-path', 'MERGE_HEAD'], timeout)))) git(root, ['merge', '--abort'], timeout);
+  abort();
   if (conflicts.length > 0) return { merged: false, conflicts };
   throw new Error(`git merge failed in ${root}: ${merge.stderr.trim()}`);
 }

@@ -574,8 +574,12 @@ async function batch(
         throw new ConflictError(`${note}: merging the upstream branch conflicts in ${conflicts.join(', ')}; the merge was aborted and the batch wrote nothing: merge it by hand and run again`);
       }
       if (failed !== undefined) unsynced.push({ type: 'sync.failed', step: 'pull', reason: failed, client, at });
-      // The merge may have changed the notes: the steps read them again, and a note read before the batch conflicts.
-      if (merged) list = steps(true, locked);
+      // The merge may have changed the notes and folders: the fence and the steps read them again, and a note read
+      // before the batch conflicts.
+      if (merged) {
+        fence(schema, locked, targets);
+        list = steps(true, locked);
+      }
     }
     let done = 0;
     let stopped: unknown;
