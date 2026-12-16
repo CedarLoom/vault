@@ -135,6 +135,8 @@ function logged() {
   schema.views.log = {
     notes: { path: '^log\\.md$', label: 'the log, log.md' }, line: '^(## \\[\\d{4}-\\d{2}-\\d{2}\\] .+|- .+)$', place: { at: 'heading' },
   };
+  schema.views.board = { notes: { path: '^board\\.md$', label: 'the board' }, line: '^- .+$', place: { at: 'end' } };
+  writeFileSync(join(dir, 'vault', 'board.md'), '# Board\n');
   writeFileSync(file, JSON.stringify(schema));
   writeFileSync(join(dir, 'vault', 'log.md'), '# Log\n');
   for (const args of [['add', '.'], ['commit', '-q', '-m', 'log view']]) git(dir, args);
@@ -173,6 +175,18 @@ test('cvault note append writes records with block ids and view lines under name
   expect(JSON.parse(more.stdout)).toEqual({ added: [], changed: ['log.md'] });
   expect(readFileSync(join(dir, 'vault', 'log.md'), 'utf8')).toBe(
     '# Log\n\n## [2026-12-16] ingest | Shop\n\n- filed one decision\n- one more\n\n## [2026-12-17] lint | Weekly\n\n- no finding\n');
+
+  // A view line that starts like a held one is new; a note named through a folder link is the note it lands on, once.
+  symlinkSync(join(dir, 'vault', 'projects'), join(dir, 'vault', 'proj'));
+  const twice = run(dir, ['note', 'append', '--from', '-'], plan([
+    { note: 'log.md', heading: '[2026-12-17] lint | Weekly', lines: ['- no'] },
+    { note: 'proj/shop.md', heading: 'Decisions', lines: ['- 2026-12-17 Keep the cart [status:: accepted] (source: chat)'] },
+    { note: 'projects/shop.md', heading: 'Decisions', lines: ['- 2026-12-17 Keep the cart [status:: accepted] (source: chat)'] },
+  ]));
+  expect([twice.stderr, twice.status]).toEqual(['', 0]);
+  expect(twice.stdout).toMatch(/^added projects\/shop\.md:6 \^d[0-9a-z]+\nchanged log\.md\n$/);
+  expect(readFileSync(join(dir, 'vault', 'log.md'), 'utf8')).toMatch(/- no finding\n- no\n$/);
+  expect(git(dir, ['log', '-1', '--format=%s'])).toMatch(/^cvault: lines d[0-9a-z]+ in (log\.md, projects\/shop\.md|projects\/shop\.md, log\.md)\n$/);
 });
 
 test('cvault note append refuses a plan that breaks a rule and writes nothing', () => {
@@ -188,7 +202,11 @@ test('cvault note append refuses a plan that breaks a rule and writes nothing', 
     ['no source', [{ note: 'projects/shop.md', heading: 'Decisions', lines: ['- 2026-12-16 Use X [status:: accepted]'] }], 1, /source/],
     ['view heading', [{ note: 'log.md', heading: 'Shop', lines: ['- x'] }], 1, /writes\[0\]\.heading is not of the form of the view log/],
     ['view line', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['plain'] }], 1, /lines\[0\] is not of the form/],
-    ['core view', [{ note: 'daily/2026-12-16.md', heading: 'Review', lines: ['- x'] }], 1, /missing|record kind|core writes/],
+    ['core view', [{ note: 'board.md', heading: 'Board', lines: ['- x'] }], 1, /writes\[0\]\.note: the core writes the view board of board\.md itself/],
+    ['heading blank', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ', lines: ['- x'] }], 1, /heading is not of the form/],
+    ['heading id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ^l1a2b3c', lines: ['- x'] }], 1, /heading is not of the form/],
+    ['view line id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- x ^abc123'] }], 1, /lines\[0\] is not of the form/],
+    ['view line heading', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['## [2026-12-16] next'] }], 1, /lines\[0\] is not of the form/],
     ['rule', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- #payroll numbers'] }], 1, /payroll|rule/i],
     ['multi-line', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- a\n- b'] }], 1, /one non-empty line/],
     ['unknown key', [{ note: 'log.md', heading: 'x', lines: ['- x'], extra: 1 }], 1, /writes\[0\] is \{/],

@@ -70,9 +70,10 @@ export function sectionRows(text: string, path: string[]): string[] | undefined 
 
 // Adds the lines at the end of the own text of the section the heading path names, such as ['## Meetings', '### 09:30
 // Sync'], adding each missing heading at the end of its parent. A heading matches with or without a block id. A line
-// the section holds is not added again. Lines that would land inside a code fence that never closes are refused: no
+// the section holds is not added again: by holds, or with `exact` only as a whole row, so a new line that starts like
+// a held one is still added. Lines that would land inside a code fence that never closes are refused: no
 // reader would see them as rows. `name` names the note in an error.
-export function addLines(name: string, text: string, path: string[], add: string[]) {
+export function addLines(name: string, text: string, path: string[], add: string[], exact = false) {
   const rows = rowsOf(text);
   const level = levels(rows);
   // Inserts the block at the row, with a blank row before a heading that follows it.
@@ -97,7 +98,8 @@ export function addLines(name: string, text: string, path: string[], add: string
     from = start + 1;
     to = end < 0 ? rows.length : end;
   }
-  const fresh = unheld(rows.filter((_, k) => k >= from && k < to && level[k] === 0), add);
+  const own = rows.filter((_, k) => k >= from && k < to && level[k] === 0);
+  const fresh = exact ? add.filter((line, i) => !own.includes(line) && add.indexOf(line) === i) : unheld(own, add);
   if (!fresh.length) return text;
   const sub = level.findIndex((l, k) => k >= from && l !== null && l > 0);
   const end = back(sub < 0 || sub > to ? to : sub, from);

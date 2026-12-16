@@ -24,7 +24,7 @@ import { parse } from './note.ts';
 import { records } from './records.ts';
 import { checkSchema, keepsNoPersonalData, meetingOf, parseSchema, type Schema } from './schema.ts';
 import { breaking, masked, rules } from './screen.ts';
-import { addLines, fenced, rowsOf, sectionRows, unheld } from './sections.ts';
+import { addLines, bare, fenced, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
 
 // A new line without its block id: a list line with its `(source: ...)`, or for a meeting its `### HH:MM title` line.
@@ -694,7 +694,7 @@ function putNew(folder: string, missing: string[], file: string, bytes: string, 
 
 // A line a section may hold: no heading of level 1 or 2, which would end the section; no fence, which could
 // run past it; no setext underline or thematic break, which would turn the line above into a heading or end a list.
-const breaksSection = (line: string) =>
+export const breaksSection = (line: string) =>
   /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line) || /^ {0,3}(`{3,}|~{3,})/.test(line) || /^ {0,3}([-=*_])(?:[ \t]*\1)*[ \t]*$/.test(line);
 
 // A supersede of one line of the record kind `kind`, such as a decision: its block id, 1-based line number and text
@@ -796,7 +796,7 @@ export type Guard = { check: () => void };
 // under its heading path, once each, within `max` lines unless the user grew it, and `empty` only to start it.
 function viewText(schema: Schema, note: string, text: string, view: string, lines: string[], heading?: string) {
   const { place } = viewSpec(schema, view);
-  if ('at' in place && place.at === 'heading') return addLines(note, text, [heading as string], lines);
+  if ('at' in place && place.at === 'heading') return addLines(note, text, [heading as string], lines, true);
   if ('at' in place) {
     if (fenced(rowsOf(text))) throw new Error(`${note} ends inside a code fence that never closes; close it and run again`);
     return `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}\n## ${view}\n\n${lines.join('\n')}\n`;
@@ -872,8 +872,13 @@ function checkWrite(schema: Schema, write: NoteWrite) {
         throw new Error(named ? `a write of the view ${write.view} names its ## heading` : `the core places the view ${write.view}: a write names no heading`);
       }
       const heading = write.heading;
-      if (heading !== undefined && (!/^## [^\s#]/.test(heading) || /[\r\n]/.test(heading) || !heading.isWellFormed() || !form.test(heading))) {
-        throw new Error(`the heading of the view ${write.view} is a ## heading of its form: ${JSON.stringify(heading)}`);
+      if (heading !== undefined && (!/^## [^\s#]/.test(heading) || bare(heading) !== heading || /[\r\n]/.test(heading) ||
+        !heading.isWellFormed() || !form.test(heading))) {
+        throw new Error(`the heading of the view ${write.view} is a ## heading of its form, without a block id or trailing blank: ${JSON.stringify(heading)}`);
+      }
+      // A line under a named heading is no record: a block id on it could repeat a record's.
+      if (heading !== undefined && write.lines.some((line) => bare(line) !== line.trim())) {
+        throw new Error(`a line of the view ${write.view} carries no block id`);
       }
       for (const line of write.screen ?? []) {
         if (!write.lines.includes(line)) throw new Error(`a line the screen reads is no line of the view ${write.view}: ${JSON.stringify(line)}`);

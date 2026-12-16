@@ -5,11 +5,12 @@ import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { IsoDate } from '../schema/index.ts';
 import {
-  type Added, append, ConflictError, locateNew, type NoteWrite, type Options, outsideVault, read, type Snapshot, supersede, textsOf, writeNotes,
+  type Added, append, breaksSection, ConflictError, locateNew, type NoteWrite, type Options, outsideVault, read, type Snapshot, supersede, textsOf, writeNotes,
 } from './gateway.ts';
 import { emptyValue, frontMatterIssues } from './health.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
+import { bare as bareRow } from './sections.ts';
 import { notePaths } from './paths.ts';
 import { article, type Item, normalized, recordIssues, records, unfenced } from './records.ts';
 import { keepsNoPersonalData, loadSchema, noteKindOf, type Schema } from './schema.ts';
@@ -207,8 +208,8 @@ const PLAN_MAX = 4000;
 // `note append`: adds the lines of `plan`, { "writes": [{ "note": ..., "heading": ..., "lines": [...] }] }, in one batch named `lines` (writeNotes), one commit. A write goes into a note
 // by its vault-relative path as it lands through the folders on disk:
 // - a note a view of the schema placed `at: heading` matches, such as a wiki's index.md or log.md: its lines go under
-//   `## <heading>`, added at the note's end when missing, and the heading and each line have the view's line form; a
-//   missing view note is created;
+//   `## <heading>`, added at the note's end when missing; the heading and each line have the view's line form and no
+//   block id, and a line already in the section as a whole row is skipped; the note must exist, as a starter seeds it;
 // - else an existing note of a note kind: `heading` is the heading of a record kind, and each line is one record of a
 //   kind under it, with its `(source: ...)`, without a block id; the batch gives each a new block id.
 // A line the section holds is skipped, so a rerun adds nothing. A dry run of the batch runs first, so the screen and the
@@ -219,7 +220,7 @@ export async function appendLines(home: string, vault: string, plan: unknown, op
   const root = outsideVault(home, vault);
   const schema = loadSchema(vault);
   const oneLine = (value: unknown, at: string) => {
-    if (typeof value !== 'string' || value.trim() === '' || /[\r\n]/.test(value) || value.length > PLAN_MAX) {
+    if (typeof value !== 'string' || value.trim() === '' || /[\r\n]/.test(value) || value.length > PLAN_MAX || !value.isWellFormed()) {
       throw new ShapeError(`${at} must be one non-empty line of at most ${PLAN_MAX} characters`);
     }
     return value;
@@ -237,18 +238,23 @@ export async function appendLines(home: string, vault: string, plan: unknown, op
       !Array.isArray(w.lines) || w.lines.length === 0) {
       throw new ShapeError(`${at} is { "note": ..., "heading": ..., "lines": [...] } with at least one line`);
     }
-    const note = oneLine(w.note, `${at}.note`);
+    oneLine(w.note, `${at}.note`);
     const heading = oneLine(w.heading, `${at}.heading`);
     const lines = w.lines.map((line: unknown, j) => oneLine(line, `${at}.lines[${j}]`));
-    const { folder, missing, name } = locateNew(root, note);
-    const landed = relative(root, join(folder, ...missing, name)).split(sep).join('/');
+    const { folder, missing, name } = locateNew(root, w.note as string);
+    // The path as it lands on disk: two spellings of one note, such as two cases, are one note of the batch.
+    const note = relative(root, join(folder, ...missing, name)).split(sep).join('/');
+    const landed = note;
     const exists = missing.length === 0 && existsSync(join(folder, name));
     const views = Object.entries(schema.views).filter(([, spec]) => spec.notes.path.test(landed));
     const named = views.find(([, spec]) => 'at' in spec.place && spec.place.at === 'heading');
     if (named !== undefined) {
       const [view, { line: form }] = named;
-      const bad = [`## ${heading}`, ...lines].findIndex((line) => !form.test(line));
-      if (bad >= 0) throw new ShapeError(`${bad === 0 ? `${at}.heading` : `${at}.lines[${bad - 1}]`} is not of the form of the view ${view}`);
+      const bad = [`## ${heading}`, ...lines].findIndex((line, k) => !form.test(line) || bareRow(line) !== line ||
+        (k === 0 ? !/^## [^\s#]/.test(line) : breaksSection(line)));
+      if (bad >= 0) {
+        throw new ShapeError(`${bad === 0 ? `${at}.heading` : `${at}.lines[${bad - 1}]`} is not of the form of the view ${view}, or holds a block id or a trailing blank`);
+      }
       if (!exists) throw new ShapeError(`${at}.note is missing: a starter or the user creates it: ${note}`);
       return { note, kind: 'view', view, heading: `## ${heading}`, lines };
     }
