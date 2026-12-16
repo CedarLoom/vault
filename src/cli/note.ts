@@ -1,9 +1,10 @@
 // `cvault note add <path> --from <file|-> [--json]`: creates one new note in the configured vault through addNote of
 // src/core, which checks its kind and front matter, screens it and commits it in one batch named `note`. `<path>` is
 // the note's vault-relative `.md` path; `--from` names the file of its text, `-` for stdin, which must be UTF-8. It
-// prints `created <path>`; with --json the core's result as JSON: `note` and `kind`. Exit 0 when the note was written,
-// 1 when the core refuses its kind, text, an existing note or a rule, 2 on a bad call, a path the gateway refuses
-// (outside the vault, through a link or into a refused folder) or another error.
+// prints `created <path>`; with --json the core's result as JSON: `note`, `kind` and `ids`, the block ids the core gave
+// the note's records. Exit 0 when the note was written, 1 when the core refuses its kind, text, an existing note or a
+// rule, 2 on a bad call, a path the gateway refuses (outside the vault, through a link or into a refused folder) or
+// another error.
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { addNote, ConflictError, RuleError, ShapeError } from '../core/index.ts';

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,12 +52,22 @@ test('cvault note add writes the note as given in one commit, from a file or std
   expect(git(dir, ['log', '-1', '--format=%s', '--name-only'])).toBe('cvault: note in research/agents.md\n\nresearch/agents.md\n');
 
   const piped = run(dir, ['note', 'add', 'research/ai/models.md', '--from', '-', '--json'], text);
-  expect([piped.stdout, piped.stderr, piped.status]).toEqual([`${JSON.stringify({ note: 'research/ai/models.md', kind: 'research' })}\n`, '', 0]);
+  expect([piped.stdout, piped.stderr, piped.status]).toEqual([`${JSON.stringify({ note: 'research/ai/models.md', kind: 'research', ids: [] })}\n`, '', 0]);
   expect(readFileSync(join(dir, 'vault', 'research', 'ai', 'models.md'), 'utf8')).toBe(text);
-  // A byte order mark stays, and a record with its source goes in as given.
+  // A byte order mark stays, and a record with its source gets a block id from the core, which the commit names.
   const marked = `\uFEFF${text}\n## Decisions\n\n- 2026-12-16 Use X [status:: accepted] (source: chat)\n`;
-  expect(run(dir, ['note', 'add', 'research/marked.md', '--from', '-'], marked).stderr).toBe('');
-  expect(readFileSync(join(dir, 'vault', 'research', 'marked.md'), 'utf8')).toBe(marked);
+  const decided = run(dir, ['note', 'add', 'research/marked.md', '--from', '-', '--json'], marked);
+  expect(decided.stderr).toBe('');
+  const [id] = JSON.parse(decided.stdout).ids;
+  expect(id).toMatch(/^d[0-9a-z]{6}$/);
+  expect(readFileSync(join(dir, 'vault', 'research', 'marked.md'), 'utf8')).toBe(marked.replace('(source: chat)\n', `(source: chat) ^${id}\n`));
+  expect(git(dir, ['log', '-1', '--format=%s'])).toBe(`cvault: note ${id} in research/marked.md\n`);
+  // A meeting heading gets its block id; its outcome lines, with their source, get none.
+  const day = '---\nsource: chat\n---\n# 2026-12-16\n\n## Meetings\n\n### 09:30 Sync\n\n- Ship it (source: chat)\n';
+  const met = run(dir, ['note', 'add', 'daily/2026-12-16.md', '--from', '-', '--json'], day);
+  const [meeting] = JSON.parse(met.stdout).ids;
+  expect([meeting, met.stderr]).toEqual([expect.stringMatching(/^m[0-9a-z]{6}$/), '']);
+  expect(readFileSync(join(dir, 'vault', 'daily', '2026-12-16.md'), 'utf8')).toBe(day.replace('### 09:30 Sync\n', `### 09:30 Sync ^${meeting}\n`));
   expect(git(dir, ['status', '--porcelain'])).toBe('');
 });
 
@@ -88,10 +98,26 @@ test('cvault note add refuses: an existing note, a link, a path outside, a refus
   refuse('research/x.md', `${text}\nPaid from #payroll.\n`, 1, /No payroll/);
   refuse('research/x.md', `${text}\n## Decisions\n\n- 2026-12-16 Use X [status:: accepted] (source: chat) ^d1a2b3c\n`, 1, /line 11 of the note breaks its kind decision: it holds a block id/);
   refuse('research/x.md', `${text}\n## Decisions\n\n- 2026-12-16 Use X [status:: accepted]\n`, 1, /line 11 of the note breaks its kind decision: it holds no \(source: \.\.\.\)\n$/);
+  refuse('daily/2026-12-16.md', '---\nsource: chat\n---\n# 2026-12-16\n\n## Meetings\n\n### 09:30 Sync\n\n- Ship it\n', 1, /line 10 of the note, an outcome of a meeting, needs its \(source: \.\.\.\) and no block id\n$/);
   const bad = run(dir, ['note', 'add', 'research/x.md', '--from', '-'], Buffer.from([0x2d, 0x2d, 0x2d, 0xff, 0x0a]));
   expect([bad.stderr, bad.status]).toEqual(['cvault note add: stdin is not valid UTF-8\n', 2]);
   expect(run(dir, ['note', 'add', 'research/x.md']).status).toBe(2);
   expect(tree(dir)).toEqual(before);
   expect(git(dir, ['rev-parse', 'HEAD'])).toBe(head);
   expect(readFileSync(join(dir, 'vault', 'research', 'agents.md'), 'utf8')).toBe('# Mine\n');
+});
+
+test('cvault note add refuses a new folder whose name a folder of another case holds, where the file system tells cases apart', () => {
+  const dir = home();
+  mkdirSync(join(dir, 'vault', 'research', 'Topics'));
+  const ignoresCase = existsSync(join(dir, 'vault', 'research', 'topics'));
+  const result = run(dir, ['note', 'add', 'research/topics/y.md', '--from', '-'], text);
+  if (ignoresCase) {
+    // The folder is found by its name on disk, so the note lands in Topics/ and no twin is made.
+    expect([result.stderr, result.status]).toEqual(['', 0]);
+    expect(readdirSync(join(dir, 'vault', 'research', 'Topics'))).toEqual(['y.md']);
+  } else {
+    expect([result.stderr, result.status]).toEqual(['cvault note add: research/topics/y.md: its folder topics exists in another case: write the note into the folder as it is named\n', 1]);
+    expect(readdirSync(join(dir, 'vault', 'research'))).toEqual(['Topics']);
+  }
 });

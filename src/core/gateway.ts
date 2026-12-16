@@ -21,6 +21,7 @@ import { profileOf } from './config.ts';
 import { commit, first, GIT_TIMEOUT_MS, prepare, pull, push, review } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
+import { records } from './records.ts';
 import { checkSchema, keepsNoPersonalData, meetingOf, parseSchema, type Schema } from './schema.ts';
 import { breaking, masked, rules } from './screen.ts';
 import { addLines, fenced, rowsOf, sectionRows, unheld } from './sections.ts';
@@ -323,6 +324,21 @@ function newId(prefix: string, ids: Set<string>) {
   } while (ids.has(id));
   ids.add(id);
   return id;
+}
+
+// The text of a new note with a new block id at the end of each of its records (records.ts), as an added line gets one.
+function withIds(schema: Schema, path: string, text: string) {
+  const rows = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const ids = noteIds(text);
+  const given: string[] = [];
+  for (const item of records(schema, parse(text), path)) {
+    const row = rows[item.line - 1] ?? '';
+    const end = /\r?\n$/.exec(row)?.[0] ?? '';
+    const id = newId(kindSpec(schema, item.kind).prefix, ids);
+    rows[item.line - 1] = `${row.slice(0, row.length - end.length).replace(/[ \t]+$/, '')} ^${id}${end}`;
+    given.push(id);
+  }
+  return { text: rows.join(''), ids: given };
 }
 
 // The note's text with the additions under their headings, and each added line with its id and line number.
@@ -858,8 +874,9 @@ function checkWrite(schema: Schema, write: NoteWrite) {
 // Writes the notes of `writes` in one batch of op `op`: one lock and one commit (batch). The writes of one note apply
 // in their order to the note as read under the lock; a note that ends as it was gets no write. A view batch writes one
 // note. A note batch creates one new note: it refuses a path whose name its folder holds in any case or Unicode
-// normalization, so a vault synced to a file system that ignores case gets no twin, and a path through a symbolic link,
-// under the lock (in a dry run, without it). Known limit: another program that swaps a folder for a link between that
+// normalization, or a folder on its way that is missing but has such a twin, so a vault synced to a file system that
+// ignores case gets no twin, and a path through a symbolic link, under the lock (in a dry run, without it). It gives
+// each record of the note a new block id. Known limit: another program that swaps a folder for a link between that
 // check and the write is followed, as for the new notes of a plan or starter. The screen reads each write's new lines. With `drop`, the daily run's batches leave out a line the screen finds
 // instead of refusing (drop below). Returns the added lines with their notes, the notes it changed, and why a line or a
 // new note stayed out. The rest is the batch's.
@@ -922,8 +939,11 @@ export async function writeNotes(
         throughLink(root, note);
         const { folder, missing, name } = locateNew(root, note);
         const fold = (each: string) => each.normalize('NFC').toLowerCase();
-        if (missing.length === 0 && readdirSync(folder).some((each) => fold(each) === fold(name))) {
-          throw new ConflictError(`${note} exists, in this or another case: a new note never replaces one`);
+        // The first part that is missing, a folder or the note itself, must have no twin in its folder on disk.
+        const next = missing[0] ?? name;
+        if (readdirSync(folder).some((each) => fold(each) === fold(next))) {
+          throw new ConflictError(missing.length === 0 ? `${note} exists, in this or another case: a new note never replaces one` :
+            `${note}: its folder ${next} exists in another case: write the note into the folder as it is named`);
         }
       }
       const { file, exists } = place(root, note);
@@ -940,6 +960,11 @@ export async function writeNotes(
       let text = now?.text ?? (first.kind === 'create' ? first.text : mine.find((entry) => entry.fresh !== undefined)?.fresh);
       if (text === undefined) throw new Error(`${note} is missing`);
       const ids: string[] = [];
+      if (op === 'note') {
+        const given = withIds(schema, note, text);
+        text = given.text;
+        ids.push(...given.ids);
+      }
       for (const entry of mine) {
         if (entry.kind === 'create') {
           if (now && !now.text.startsWith(entry.text)) throw new ConflictError(`${note} exists with other text`);

@@ -154,8 +154,9 @@ export async function addAchievement(home: string, snapshot: Snapshot, input: Ac
 // as it lands through the folders on disk, with `text` as given, in one batch named `note` (writeNotes). A dry run of
 // the batch runs first, so the screen and the path checks refuse before an error here can quote the text. Its front
 // matter needs a non-empty `source` and passes the kind's required properties, values and the property types; each of
-// its records keeps its kind, holds its `(source: ...)` and carries no block id, which only the core gives. Throws ShapeError, and writes nothing, for a
-// path of no note kind or a text that breaks these; the rest is the note batch's, which refuses a path that exists or
+// its records keeps its kind, holds its `(source: ...)` and carries no block id, and so does each outcome line of a
+// meeting. The batch gives each record a new block id. Returns the note's path, its kind and the ids given. Throws
+// ShapeError, and writes nothing, for a path of no note kind or a text that breaks these; the rest is the note batch's, which refuses a path that exists or
 // goes through a symbolic link, and a text the screen refuses.
 export async function addNote(home: string, vault: string, path: string, text: string, options: Options) {
   const root = outsideVault(home, vault);
@@ -179,14 +180,24 @@ export async function addNote(home: string, vault: string, path: string, text: s
     throw new ShapeError(`the front matter of ${article(kind.name)} note breaks its kind: ${issues.map(({ check, detail }) =>
       `${check === 'front-matter-missing' ? 'missing' : 'wrong value'} ${detail}`).join('; ')}`);
   }
+  const rows = text.split(/\r?\n/);
   for (const item of records(schema, note, path)) {
     const why = item.error !== undefined ? [item.error] : recordIssues(schema, item);
     if (item.record.id !== undefined) why.push('it holds a block id, which the core gives a record it writes');
     if (item.parts !== undefined && item.parts.author !== 'agent') why.push('it holds no (source: ...)');
     if (why.length > 0) throw new ShapeError(`line ${item.line} of the note breaks its kind ${item.kind}: ${why.join('; ')}`);
+    // A meeting's outcome lines, up to the next heading, as a meeting write takes them: each with its source, no id.
+    if (item.parts !== undefined) continue;
+    for (let at = item.line; at < rows.length && !/^#{1,6}(\s|$)/.test(rows[at] ?? ''); at++) {
+      const parts = (rows[at] ?? '').startsWith('- ') ? parseLine(rows[at] ?? '') : undefined;
+      if (parts && (parts.author !== 'agent' || parts.id !== undefined)) {
+        throw new ShapeError(`line ${at + 1} of the note, an outcome of a ${item.kind}, needs its (source: ...) and no block id`);
+      }
+    }
   }
-  if (!options.dryRun) await writeNotes(schema, home, vault, 'note', write, options);
-  return { note: path, kind: kind.name, ...(options.dryRun && { dryRun: true as const }) };
+  if (options.dryRun) return { note: path, kind: kind.name, ids: [], dryRun: true as const };
+  const { added } = await writeNotes(schema, home, vault, 'note', write, options);
+  return { note: path, kind: kind.name, ids: added.map((entry) => entry.id) };
 }
 
 // A line record found by its block id: the note as read, the record and the line as the note holds it.

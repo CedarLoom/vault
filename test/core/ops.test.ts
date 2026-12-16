@@ -258,7 +258,7 @@ test('supersede checks the id again under the vault lock: a note that took the i
 test('addNote note add dry run: checks the note and returns its kind, and writes nothing', async () => {
   const text = '---\nsource: chat\n---\n# Agents\n';
   expect(await addNote(home, vault, 'research/agents.md', text, { client: 'cli', dryRun: true })).toEqual({
-    note: 'research/agents.md', kind: 'research', dryRun: true,
+    note: 'research/agents.md', kind: 'research', ids: [], dryRun: true,
   });
   expect(readdirSync(vault)).toEqual(['projects', 'schema.json']);
   await expect(addNote(home, vault, 'research/agents.md', '# Agents\n', { client: 'cli', dryRun: true })).rejects.toThrow(ShapeError);
