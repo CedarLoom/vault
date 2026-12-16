@@ -1,8 +1,8 @@
 // The vault's inbox/: items the user hands over (saveInbox), the files the screen and the daily run read, and the file
 // moves and copies they make. Nothing here overwrites or deletes a vault file: a taken name gets -1, -2 and so on.
 import {
-  closeSync, constants, copyFileSync, existsSync, fchmodSync, fstatSync, futimesSync, linkSync, lstatSync, mkdirSync,
-  mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, type Stats, statSync, unlinkSync, utimesSync,
+  closeSync, constants, copyFileSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync,
+  mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { basename, extname, join, relative, sep } from 'node:path';
@@ -55,17 +55,11 @@ export function moveInto(src: string, dir: string, name = basename(src)) {
   }
 }
 
-// Writes the data to a file that must be new, with the mode and times of `like` when given; a write that fails halfway
-// leaves no short file.
-function writeNew(dest: string, data: string | Buffer, like?: Stats) {
-  const fd = openSync(dest, 'wx', like ? like.mode & 0o777 : 0o666);
+// Writes the data to a file that must be new; a write that fails halfway leaves no short file.
+function writeNew(dest: string, data: string | Buffer) {
+  const fd = openSync(dest, 'wx', 0o666);
   try {
     writeFileSync(fd, data);
-    // The open's mode passes the umask, so the copy never opens wider; fchmod then sets the original's mode exactly.
-    if (like) {
-      fchmodSync(fd, like.mode & 0o777);
-      futimesSync(fd, like.atime, like.mtime);
-    }
   } catch (error) {
     unlinkSync(dest);
     throw error;
