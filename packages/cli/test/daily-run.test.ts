@@ -376,6 +376,21 @@ test('a Skip: term in the path of a note the run creates, such as daily, refuses
   assert.match(readFileSync(at(`daily/${today()}.md`), 'utf8'), /^## Review$/m);
 });
 
+test('daily run skips a file: a Skip: term in the path of a note it creates moves it to inbox/skipped/ whole, with no conflict on that note', () => {
+  const { vault, at, apply } = scratch();
+  writeFileSync(at('rules.md'), '# Rules\n\n## Your rules\n\n### Clients\nSkip: clientx\n');
+  writeFileSync(at('inbox/c.txt'), 'c');
+  const r = apply({
+    files: [{ file: 'c.txt', source: 'file c.txt 2026-12-06', fixes: [{ slug: 'clientx-login', error: 'Error: login fails', lines: ['- Reset the token'] }] }],
+    conflicts: [{ note: 'research/fix-clientx-login.md', rule: 'Clients' }],
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^skipped c\.txt by the rule "Clients"$/m);
+  assert.deepEqual(readdirSync(join(vault, 'inbox/skipped')), ['c.txt']);
+  assert.equal(existsSync(at('research/fix-clientx-login.md')), false);
+  assert.doesNotMatch(readFileSync(at(`daily/${today()}.md`), 'utf8'), /fix-clientx-login/);
+});
+
 test('daily run skips a file: a Skip: term in a line of a .msg moves it to inbox/skipped/ whole and files the rest', () => {
   const { vault, at, apply, readNote } = scratch();
   writeFileSync(at('rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Clients\nSkip: acmecorp\n');

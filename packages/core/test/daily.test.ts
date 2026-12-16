@@ -182,7 +182,7 @@ test('a conflict names a note of the vault or of the plan: a made-up note is ref
   expect(snapshot()).toEqual(before);
 });
 
-test('screen drops the line: a note the plan creates whose name breaks a rule is not created, and the message names no note', async () => {
+test('a Skip: term in the path of a note the plan creates skips the whole file: nothing of it is filed, and the output names no note', async () => {
   // The rule matches only the folder project's path.
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Employer rules\n\n## Your rules\n\n### Folder\nSkip: clientx/\n');
   writeFileSync(join(vault, 'projects/web-shop.md'), '# web-shop\n');
@@ -193,11 +193,12 @@ test('screen drops the line: a note the plan creates whose name breaks a rule is
       { note: 'projects/web-shop.md', heading: 'Log', lines: ['- 2026-12-06 Shipped'] },
     ] }],
   });
-  expect(out.filter((line) => line.startsWith('Error: '))).toEqual(['Error: a new note was left out by the rule "Folder"']);
+  expect(out.filter((line) => line.startsWith('Error: '))).toEqual([]);
+  expect(out).toContain('skipped a.txt by the rule "Folder"');
   expect(out.join('\n')).not.toMatch(/clientx/i);
   expect(existsSync(join(vault, 'projects/clientx'))).toBe(false);
-  expect(readFileSync(join(vault, 'projects/web-shop.md'), 'utf8')).toMatch(/^# web-shop\n\n## Log\n\n- 2026-12-06 Shipped \(source: file a\.txt 2026-12-06\) \^l[0-9a-z]{6}\n$/);
-  expect(existsSync(join(vault, 'inbox/a.txt'))).toBe(false);
+  expect(readFileSync(join(vault, 'projects/web-shop.md'), 'utf8')).toBe('# web-shop\n');
+  expect(existsSync(join(vault, 'inbox/skipped/a.txt'))).toBe(true);
 });
 
 test('a plan line over 4000 characters is refused before any write; one of 4000 is taken', async () => {

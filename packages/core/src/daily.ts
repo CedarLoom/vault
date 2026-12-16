@@ -371,13 +371,16 @@ export async function* applyPlan(home: string, vault: string, raw: unknown, date
   }
   if (fenced(rowsOf(day))) throw new Error(`${name} ends inside a code fence that never closes; close it and run again`);
   const exists = (note: string) => lstatSync(join(vault, note), { throwIfNoEntry: false })?.isFile() ?? false;
-  // A Skip: term marks a whole message: a file whose planned lines, or the first line
-  // of a note it creates, hold one goes to inbox/skipped/ whole in every format, and so does a duplicate of it. The
-  // batch's drop leaves out a likely secret, and a term in a conflict line or a note path. The plan goes on without them, and without a conflict on a note only they write.
+  // A Skip: term marks a whole message: a file whose planned lines, or the first line or the path below its folder of a
+  // note it creates, hold one goes to inbox/skipped/ whole in every format, and so does a duplicate of it, as the
+  // gateway's screen of the plan batch reads the same texts. The batch's drop leaves out a likely secret and a term in a
+  // conflict line. The plan goes on without them, and without a conflict on a note that does not exist after the batch.
   const marked = new Map<Entry, string>();
   const ruleSet = readRules(vault);
   for (const f of checked.files.filter((x) => !x.duplicate)) {
-    const texts = f.writes.flatMap((w) => [...textsOf(w), ...(w.fresh !== undefined && !exists(w.note) ? [w.fresh.replace(/\n$/, '')] : [])]);
+    const texts = f.writes.flatMap((w) => exists(w.note) ? textsOf(w) : [
+      ...textsOf(w), ...(w.fresh === undefined ? [] : [w.fresh.replace(/\n$/, '')]), w.note.slice(w.note.indexOf('/') + 1).replace(/\.md$/, ''),
+    ]);
     const rule = ruleSet.find((r) => r.terms.some((term) => texts.some((text) => holds(text, term))));
     if (rule) marked.set(f, rule.heading);
   }
@@ -386,13 +389,9 @@ export async function* applyPlan(home: string, vault: string, raw: unknown, date
     if (twin) marked.set(f, twin[1]);
   }
   const files = checked.files.filter((f) => !marked.has(f));
-  const kept = (note: string) => exists(note) || files.some((f) => f.writes.some((w) => w.note === note));
-  const plan: Plan = {
-    files, conflicts: checked.conflicts.filter(([note]) => kept(note)),
-  };
-  const writes = plan.files.flatMap((f) => f.writes);
   // A line the screen finds is left out and reported, and the run goes on.
-  const { changed, skipped } = await writeNotes(schema, home, vault, 'plan', writes, { ...options, drop: true });
+  const { changed, skipped } = await writeNotes(schema, home, vault, 'plan', files.flatMap((f) => f.writes), { ...options, drop: true });
+  const plan: Plan = { files, conflicts: checked.conflicts.filter(([note]) => exists(note)) };
   for (const f of plan.files) for (const note of new Set(f.writes.map((w) => w.note))) if (changed.includes(note)) yield `added ${f.file} to ${note}`;
   for (const message of skipped) yield new Error(message);
   const archived: string[] = [];
