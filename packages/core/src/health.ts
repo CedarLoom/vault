@@ -211,7 +211,9 @@ export function check(vault: string, schema: Schema, { date = localDate(), filed
     }
     const { data, raw, links } = n.fm;
     const kind = kindOf.get(n);
-    for (const name of kind?.required ?? []) if (!Object.hasOwn(data, name)) find('front-matter-missing', n.path, name);
+    // An empty value, as Obsidian shows a property with none, is missing too.
+    const empty = (v: unknown) => v == null || v === '' || (Array.isArray(v) && v.length === 0);
+    for (const name of kind?.required ?? []) if (!Object.hasOwn(data, name) || empty(data[name])) find('front-matter-missing', n.path, name);
     for (const [name, value] of Object.entries(data)) {
       const type = Object.hasOwn(schema.properties, name) ? schema.properties[name] : undefined;
       const allowed = kind && Object.hasOwn(kind.values, name) ? kind.values[name] : undefined;

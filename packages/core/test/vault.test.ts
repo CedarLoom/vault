@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -160,6 +160,16 @@ test('createStarter checks every path before the first write: a fixed or dot fol
     rmSync(join(vault, 'areas'));
   }
   await expect(add('nope')).rejects.toThrow(`no starter "nope" in ${join(plugin, 'starters')}`);
+  // A starter note on the home note of the plugin's obsidian/ is refused.
+  const other = mkdtempSync(join(tmpdir(), 'plugin-'));
+  try {
+    cpSync(plugin, other, { recursive: true });
+    writeFileSync(join(other, 'starters/work/home.md'), '# Home\n');
+    await expect(createStarter(config, vault, other, 'work', { client: 'cvault' }))
+      .rejects.toThrow('home.md lands on home.md, a root file of the schema or of obsidian/, or another note of the starter');
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
   writeFileSync(join(vault, 'reference'), 'a file\n');
   await expect(add()).rejects.toThrow('reference/Reference.md: reference is not a folder');
   expect(readdirSync(vault).sort()).toEqual(['.obsidian', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'reference', 'research', 'rules.md', 'schema.json']);

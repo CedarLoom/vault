@@ -125,6 +125,18 @@ test('duplicates and a value off the list are found, and a Log line counts befor
   ]);
 });
 
+test('a required property with no value or an empty one is missing; a key outside it may be empty', () => {
+  const { vault, write } = scratch();
+  const project = { ...brain.notes.project!, required: ['status', 'repos'] };
+  const schema = { ...brain, notes: { ...brain.notes, project } };
+  write('projects/a.md', '---\nstatus:\nrepos: []\nsource:\n---\n# a\n');
+  write('projects/b.md', '---\nstatus: active\nrepos: [shop]\n---\n# b\n');
+  assert.deepEqual(check(vault, schema).findings.filter((f) => f.path.startsWith('projects/')).map((f) => [f.check, f.path, f.detail]), [
+    ['front-matter-missing', 'projects/a.md', 'status'],
+    ['front-matter-missing', 'projects/a.md', 'repos'],
+  ]);
+});
+
 test('an unquoted [[link]] in front matter is a finding, link text inside a string is none, and the quoted form names the person', () => {
   const { write, health } = scratch();
   write('projects/demo.md', [
@@ -146,11 +158,12 @@ test('an unquoted [[link]] in front matter is a finding, link text inside a stri
     "  - '[[Al]]'",
     '# a comment with [[Sam]]',
     'status: [[active]]',
+    'grid: [[1, 2], [3, 4]]',
     '---',
   ].join('\n'));
   // A quoted link in people counts, so Riya, with no person note, is unknown.
   write('daily/2020-01-06.md', '---\ndate: 2020-01-06\npeople: ["[[Riya]]"]\nproject: demo\nsource: chat\n---\n');
-  // A block YAML cannot read, or a list as a key, is broken front matter.
+  // A block YAML cannot read is broken front matter; a list as a key names no property and is left alone.
   write('projects/pair.md', '---\npair: [[Anna Lee]], [[Bob]]\n---\n');
   write('projects/key.md', '---\n[[k]]: [[x]]\n---\n');
   const r = health();
@@ -166,10 +179,8 @@ test('an unquoted [[link]] in front matter is a finding, link text inside a stri
     { id: 'H-0c0dfe40', check: 'front-matter-value', path: 'projects/demo.md', detail: 'status: [[active]]' },
     { id: 'H-fd842830', check: 'person-unknown', path: 'daily/2020-01-06.md', detail: 'Riya' },
   ]);
-  assert.deepEqual(strip(r).filter(([c]) => c === 'front-matter-broken'), [
-    ['front-matter-broken', 'projects/key.md', ''],
-    ['front-matter-broken', 'projects/pair.md', ''],
-  ]);
+  assert.deepEqual(strip(r).filter(([c]) => c === 'front-matter-broken'), [['front-matter-broken', 'projects/pair.md', '']]);
+  assert.deepEqual(strip(r).filter(([, p]) => p === 'projects/key.md'), []);
 });
 
 test('each sync conflict copy is named with its note on every run, gets no fix, and nothing changes', () => {

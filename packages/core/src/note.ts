@@ -48,15 +48,17 @@ function frontMatter(lines: string[]): FrontMatter | undefined {
   const raw: Record<string, string> = Object.create(null);
   const links: string[] = [];
   for (const pair of isMap(doc.contents) ? doc.contents.items : []) {
-    // A property is named by text; a list or map as a key, such as `[[k]]: x`, names none.
-    if (!isScalar(pair.key)) return { lines: block, error: 'a key is not a name' };
+    // A list or map as a key, such as `[[k]]: x`, names no property: its value is not read for raw or links.
+    if (!isScalar(pair.key)) continue;
     const key = String(pair.key.value);
     const range = (pair.value as { range?: [number, number, number] } | null)?.range;
     raw[key] = range ? source.slice(range[0], range[1]).replace(/\s*\n\s*/g, ' ').trim() : '';
     let linked = false;
     visit(pair.value as Parameters<typeof visit>[0], {
+      // `[[name]]` unquoted: a flow list whose whole text is two brackets round text without brackets. A nested list
+      // such as `[[1, 2], [3, 4]]` is none.
       Seq(_, node) {
-        if (node.flow && node.range && source.startsWith('[[', node.range[0])) linked = true;
+        if (node.flow && node.range && /^\[\[[^[\]]+\]\]$/.test(source.slice(node.range[0], node.range[1]))) linked = true;
       },
     });
     if (linked) links.push(key);

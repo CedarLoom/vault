@@ -52,6 +52,12 @@ test('schema.json version 1 is refused, naming version', () => {
   expect(() => parseSchema(schemaText({ version: 1 }), 'schema.json')).toThrow('schema.json: version: Invalid input: expected 2');
 });
 
+test('schema.json folders: a folder with a leading dot, such as .git, or a slash is refused', () => {
+  for (const name of ['.git', '.obsidian', 'a/b']) {
+    expect(() => parseSchema(schemaText({ folders: { [name]: {} } }), 'schema.json'), name).toThrow(/^schema\.json: folders\./);
+  }
+});
+
 test('schema.json files path: a root file with .., a slash or a leading dot is refused; a plain name loads', () => {
   for (const name of ['..', 'notes/index.md', '.hidden.md', 'a\\b.md']) {
     expect(() => parseSchema(schemaText({ files: { [name]: '# x\n' } }), 'schema.json'), name).toThrow(/^schema\.json: files\./);

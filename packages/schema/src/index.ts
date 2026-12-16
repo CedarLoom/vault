@@ -45,7 +45,7 @@ const regex = z.string();
 export const VaultSchema = z.strictObject({
   type: z.string(),
   version: z.literal(2),
-  folders: z.record(z.string().regex(/^(?!\.\.?$)[^/\\\0-\x1f\x7f]+$/), z.strictObject({
+  folders: z.record(z.string().regex(/^(?!\.)[^/\\\0-\x1f\x7f]+$/, 'a top-level folder: no slash, no leading dot'), z.strictObject({
     refuse: z.boolean().optional(), forgettable: z.boolean().optional(), noSymlink: z.boolean().optional(),
   })).default({}),
   files: z.record(rootFile, z.string()).default({}),

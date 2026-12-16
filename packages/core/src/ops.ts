@@ -10,7 +10,7 @@ import {
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
-import { type Item, normalized, recordIssues, records } from './records.ts';
+import { article, type Item, normalized, recordIssues, records } from './records.ts';
 import { keepsNoPersonalData, loadSchema, type Schema } from './schema.ts';
 import { rules, screen } from './screen.ts';
 
@@ -41,7 +41,6 @@ type Fields = [string, string | string[] | undefined][];
 type ListKind = 'decision' | 'achievement';
 // A block id or goal id, which the line writes with its caret and reads back without.
 const blockRef = (key: string, value: string) => key === 'supersedes' || (key === 'goal' && /^g-[0-9a-z-]+$/.test(value));
-const article = (kind: string) => `${kind === 'achievement' ? 'an' : 'a'} ${kind}`;
 
 // Throws when the record as read back breaks its kind in the vault's schema. The error can quote the name of a field
 // the text holds, so it comes after the screen.

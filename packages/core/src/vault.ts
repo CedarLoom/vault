@@ -129,7 +129,7 @@ export function starters(dir: string) {
 // of the write gateway (writeNotes), and returns one line per note, created or kept, with its path as it lands on disk.
 // `home` is the config folder. Every path is checked before the batch: a note goes into no raw folder (inbox/,
 // archive/), no folder the schema creates or refuses and no dot folder, also through a symbolic link, lies inside the vault, has
-// folders only on its way, and lands where no root file of the schema does.
+// folders only on its way, and lands where no root file of the schema or of the plugin folder's obsidian/ does.
 export async function createStarter(home: string, vault: string, dir: string, id: string, options: Options) {
   const starter = starters(dir).find((entry) => entry.id === id);
   if (starter === undefined) throw new Error(`no starter "${id}" in ${join(dir, 'starters')}`);
@@ -138,7 +138,9 @@ export async function createStarter(home: string, vault: string, dir: string, id
   const schema = loadSchema(vault);
   // A starter note in a folder of the schema would become a note of its kind, such as a project note.
   const fixed = ['inbox', 'archive', ...schema.folders, ...schema.refused].map((name) => name.toLowerCase());
-  const taken = new Set(Object.keys(schema.files).map((name) => name.toLowerCase()));
+  // The root files of the schema and of the plugin folder's obsidian/, which cvault obsidian prepare adds, are taken.
+  const obsidian = existsSync(join(dir, 'obsidian')) ? readdirSync(join(dir, 'obsidian')) : [];
+  const taken = new Set([...Object.keys(schema.files), ...obsidian].map((name) => name.toLowerCase()));
   const plan = starter.notes.map((path) => {
     const parts = path.split('/');
     const refused = new Error(`not a note path inside the vault and outside its raw, schema and refused folders: ${path}`);
@@ -149,7 +151,7 @@ export async function createStarter(home: string, vault: string, dir: string, id
     const real = relative(root, join(folder, ...missing, name)).split(sep);
     if (fixed.includes((real[0] ?? '').toLowerCase()) || real.some((part) => part.startsWith('.'))) throw refused;
     const landed = real.join('/');
-    if (taken.has(landed.toLowerCase())) throw new Error(`${path} lands on ${landed}, a root file of the schema or another note of the starter`);
+    if (taken.has(landed.toLowerCase())) throw new Error(`${path} lands on ${landed}, a root file of the schema or of obsidian/, or another note of the starter`);
     taken.add(landed.toLowerCase());
     const exists = missing.length === 0 && lstatSync(join(folder, name), { throwIfNoEntry: false }) !== undefined;
     return { landed, exists, text: readFileSync(join(dir, 'starters', id, path), 'utf8') };

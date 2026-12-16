@@ -183,6 +183,9 @@ export function records(schema: Schema, note: Note, path: string): Item[] {
   return items;
 }
 
+// A kind's name with its article, as `an achievement` or `a task`.
+export const article = (kind: string) => `${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}`;
+
 // What breaks the record's kind in the schema, one text each: its block id without the kind's prefix, a date that is
 // no calendar date, a list line without text, a field the kind does not declare or whose value breaks its type, and a
 // required field the line lacks. A meeting is checked by its kind's read form alone.
@@ -191,17 +194,17 @@ export function recordIssues(schema: Schema, { kind, record }: Pick<Item, 'kind'
   if (spec === undefined) return [`the schema has no kind ${kind}`];
   const issues: string[] = [];
   if (record.id !== undefined && !new RegExp(`^${spec.prefix}[0-9a-z]+$`).test(record.id)) {
-    issues.push(`the block id ^${record.id} does not start with the prefix ${spec.prefix} of a ${kind}`);
+    issues.push(`the block id ^${record.id} does not start with the prefix ${spec.prefix} of ${article(kind)}`);
   }
   if (record.date !== undefined && !isDate(record.date)) issues.push(`the date ${record.date} is no calendar date`);
   if (spec.form === undefined) return issues;
-  if (spec.form !== 'fields' && !record.text) issues.push(`a ${kind} line has no text`);
+  if (spec.form !== 'fields' && !record.text) issues.push(`${article(kind)} line has no text`);
   if (record.source === '') issues.push('the source is empty');
   const fields = record.fields ?? {};
   for (const [key, value] of Object.entries(fields)) {
     const type = Object.hasOwn(spec.fields, key) ? spec.fields[key] : undefined;
     const values = [value].flat();
-    if (type === undefined) issues.push(`the field ${key} is none of the fields of a ${kind}`);
+    if (type === undefined) issues.push(`the field ${key} is none of the fields of ${article(kind)}`);
     else if (type !== 'list' && values.length > 1) issues.push(`the field ${key} stands more than once`);
     else if (values.some((one) => one === '')) issues.push(`the field ${key} is empty`);
     else if (type === 'date' && !values.every((one) => isDate(one))) issues.push(`the field ${key} is no date YYYY-MM-DD: ${values.join(', ')}`);
@@ -212,7 +215,7 @@ export function recordIssues(schema: Schema, { kind, record }: Pick<Item, 'kind'
   for (const need of spec.required) {
     const any = [need].flat();
     if (!any.some((key) => Object.hasOwn(fields, key))) {
-      issues.push(any.length === 1 ? `a ${kind} needs the field ${any[0]}` : `a ${kind} needs one of the fields ${any.join(', ')}`);
+      issues.push(any.length === 1 ? `${article(kind)} needs the field ${any[0]}` : `${article(kind)} needs one of the fields ${any.join(', ')}`);
     }
   }
   return issues;
