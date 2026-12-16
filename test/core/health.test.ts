@@ -182,8 +182,7 @@ test('an unquoted [[link]] in front matter is a finding, link text inside a stri
     { id: 'H-fd842830', check: 'person-unknown', path: 'daily/2020-01-06.md', detail: 'Riya' },
   ]);
   assert.deepEqual(strip(r).filter(([c]) => c === 'front-matter-broken'), [['front-matter-broken', 'projects/pair.md', '']]);
-  // Only its links, which name no note, are findings.
-  assert.deepEqual(strip(r).filter(([, p]) => p === 'projects/key.md'), [['link-broken', 'projects/key.md', 'k'], ['link-broken', 'projects/key.md', 'x']]);
+  assert.deepEqual(strip(r).filter(([, p]) => p === 'projects/key.md'), []);
 });
 
 test('each sync conflict copy is named with its note on every run, gets no fix, and nothing changes', () => {
@@ -304,6 +303,7 @@ test('link-broken: a wikilink or embed that no file of the vault resolves, by pa
     '---', 'related: "[[present]]"', '---', '# a', '',
     '[[present]], [[present#Heading|shown]], [[PRESENT]], [[research/present.md]], [[#Heading]] and ![[image.png]]',
     '[[sub/deep]], [[deep#^b1c2d3]] and `[[inline]]`', '',
+    '| cell | [[present\\|shown]] |', '%% [[commented]] %% <!-- [[hidden]] -->', '',
     '```', '[[fenced]]', '```', '',
     '[[missing]], ![[gone.png]], [[missing|again]] and [[research/nope]]', '',
   ].join('\n'));

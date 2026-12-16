@@ -101,8 +101,9 @@ export function findIndexedItem(vault: string, id: string) {
 function readNote(schema: Schema, snapshot: Snapshot): Read {
   const { path, text } = snapshot;
   const note = parse(text);
-  // Front matter that never closes takes the whole note, which then has no body.
-  const body = text.slice((note.front?.lines ?? []).join('').length);
+  // Front matter that never closes takes the whole note: its text is then all body, as no properties are read.
+  const front = (note.front?.lines ?? []).join('');
+  const body = front.length === text.length ? text : text.slice(front.length);
   return { note: { path, mtime: mtime(snapshot), hash: sha('sha256', text) }, body, items: records(schema, note, path) };
 }
 

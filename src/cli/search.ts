@@ -46,9 +46,12 @@ export function search(args: string[]): number {
   const values = parsed?.values;
   if (parsed === undefined || values === undefined || query === undefined ||
     [values.since, values.until].some((date) => date !== undefined && !IsoDate.safeParse(date).success) ||
-    !/^[1-9]\d{0,3}$/.test(values.limit ?? '') ||
-    (values.notes && [values.kind, values.state, values.since, values.until].some((value) => value !== undefined))) {
+    !/^[1-9]\d{0,3}$/.test(values.limit ?? '')) {
     console.error(`${usage}\ndates as YYYY-MM-DD, a limit from 1 to 9999`);
+    return 2;
+  }
+  if (values.notes && [values.kind, values.state, values.since, values.until].some((value) => value !== undefined)) {
+    console.error(`${usage}\n--notes takes no --kind, --state, --since or --until`);
     return 2;
   }
   let vault, schema;

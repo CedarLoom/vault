@@ -8,7 +8,7 @@ import { basename, join, posix } from 'node:path';
 import { commitMoves, moveFile, type Options } from './gateway.ts';
 import { lastCommitted, uncommitted } from './git.ts';
 import { keepsNoPersonalData, noteKindOf, type Schema } from './schema.ts';
-import { contacts } from './screen.ts';
+import { contacts, masked } from './screen.ts';
 import { inboxFiles, localDate } from './inbox.ts';
 import { type FrontMatter, parse } from './note.ts';
 import { recordIssues, records, unfenced } from './records.ts';
@@ -69,16 +69,23 @@ function fits(type: string, v: unknown) {
 
 // The link targets of a note's rows outside fenced and inline code, as Obsidian reads `[[target]]`, `[[target|shown]]`,
 // `[[target#heading]]`, `[[target#^block]]` and `![[file]]` (https://obsidian.md/help/links): each without its heading,
-// block or display part. A link to a heading of the same note, `[[#heading]]`, has none. Front matter counts, as a
-// property such as `project: "[[shop]]"` links too.
-function linkTargets(rows: string[]) {
+// block or display part, and without the backslash that escapes `|` in a table cell. A link to a heading of the same
+// note, `[[#heading]]`, has none. Comments, `%%...%%` and `<!--...-->` on one line, hold none. In front matter only a
+// text value holds links, such as `project: "[[shop]]"`, as Obsidian reads properties; an unquoted [[link]] is a
+// front-matter-value finding instead.
+function linkTargets(n: Note) {
   const targets = new Set<string>();
-  for (const row of unfenced(rows)) {
-    for (const m of (row ?? '').replace(/`[^`]*`/g, '').matchAll(/!?\[\[([^\]|#]*)[^\]]*\]\]/g)) {
-      const target = (m[1] ?? '').trim();
+  const add = (text: string) => {
+    const bare = text.replace(/`[^`]*`/g, '').replace(/%%.*?%%/g, '').replace(/<!--.*?-->/g, '');
+    for (const m of bare.matchAll(/!?\[\[([^\]|#]*)[^\]]*\]\]/g)) {
+      const target = (m[1] ?? '').replace(/\\$/, '').trim();
       if (target !== '') targets.add(target);
     }
-  }
+  };
+  const texts = (value: unknown): string[] => (typeof value === 'string' ? [value] :
+    Array.isArray(value) ? value.flatMap(texts) : value !== null && typeof value === 'object' ? Object.values(value).flatMap(texts) : []);
+  texts(keysOf(n)).forEach(add);
+  for (const row of unfenced(n.rows.slice(n.fm?.lines.length ?? 0))) if (row !== undefined) add(row);
   return [...targets];
 }
 
@@ -339,7 +346,11 @@ export function check(vault: string, schema: Schema, { date = localDate(), filed
   // shortcut: a link to a symbolic link or a dot file counts as broken, as walk() lists neither; list them when a user
   // links to one.
   const byName = new Map<string, string[]>();
-  for (const path of files) byName.set(fold(basename(path)), [...(byName.get(fold(basename(path))) ?? []), path]);
+  for (const path of files) {
+    const name = fold(basename(path));
+    byName.set(name, byName.get(name) ?? []);
+    byName.get(name)?.push(path);
+  }
   const known = new Map(files.map((path) => [fold(path), path]));
   const resolve = (from: string, target: string) => {
     for (const each of [target, `${target}.md`].map((x) => posix.normalize(x))) {
@@ -352,9 +363,10 @@ export function check(vault: string, schema: Schema, { date = localDate(), filed
   };
   const inbound = new Set<string>();
   for (const n of notes) {
-    for (const target of linkTargets(n.rows)) {
+    for (const target of linkTargets(n)) {
       const found = resolve(n.path, target);
-      if (found === undefined) find('link-broken', n.path, target);
+      // A vault that keeps no personal data gets a contact detail in a target masked, as its Health lines do.
+      if (found === undefined) find('link-broken', n.path, noPersonal ? masked(target) : target);
       else if (found !== n.path && !merged(n)) inbound.add(found);
     }
   }

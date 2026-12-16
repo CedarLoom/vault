@@ -109,6 +109,7 @@ test('search notes: --notes finds note bodies by bm25 with a snippet, as text or
   // Front matter is no body: its words find nothing.
   const none = run(dir, ['search', 'zebrafish', '--notes']);
   expect([none.stdout, none.stderr, none.status]).toEqual(['', 'cvault search: no note matches\n', 1]);
-  expect(run(dir, ['search', 'moon', '--notes', '--kind', 'task']).status).toBe(2);
+  const filtered = run(dir, ['search', 'moon', '--notes', '--kind', 'task']);
+  expect([filtered.status, filtered.stderr.split('\n').at(-2)]).toEqual([2, '--notes takes no --kind, --state, --since or --until']);
   expect(run(dir, ['search', 'moon', '--notes', '--since', '2026-01-01']).status).toBe(2);
 });

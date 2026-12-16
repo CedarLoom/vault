@@ -317,6 +317,7 @@ test('schema.json change: a sync after the vault\'s schema.json changed rebuilds
 test('notes_fts holds each note body without front matter, outside inbox/ and archive/, and follows each change', () => {
   const source = vault({
     'research/agents.md': '---\nsource: "[[secretword]]"\n---\n# Agents\n\nCafé notes on agents.\n',
+    'research/open.md': '---\n# Open\n',
     'projects/shop.md': '# Shop\n',
     'inbox/raw.md': '# Raw agents\n',
     'archive/2026-12-01/old.md': '# Old agents\n',
@@ -327,6 +328,7 @@ test('notes_fts holds each note body without front matter, outside inbox/ and ar
   expect(bodies()).toEqual([
     { path: 'projects/shop.md', body: '# Shop\n' },
     { path: 'research/agents.md', body: '# Agents\n\nCafé notes on agents.\n' },
+    { path: 'research/open.md', body: '---\n# Open\n' },
   ]);
   // The tokenizer folds case and diacritics; front matter is not indexed.
   const match = (query: string) => rows(read(home), 'SELECT path FROM notes_fts WHERE notes_fts MATCH ? ORDER BY path', query);
@@ -335,7 +337,7 @@ test('notes_fts holds each note body without front matter, outside inbox/ and ar
   writeFileSync(join(source, 'research/agents.md'), '# Agents\n\nNow about tools.\n');
   rmSync(join(source, 'projects/shop.md'));
   sync(source, home);
-  expect(bodies()).toEqual([{ path: 'research/agents.md', body: '# Agents\n\nNow about tools.\n' }]);
+  expect(bodies()).toEqual([{ path: 'research/agents.md', body: '# Agents\n\nNow about tools.\n' }, { path: 'research/open.md', body: '---\n# Open\n' }]);
   const fresh = folder();
   sync(source, fresh);
   expect(dump(read(home))).toEqual(dump(read(fresh)));
