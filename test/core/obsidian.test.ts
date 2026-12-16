@@ -146,8 +146,19 @@ test('obsidian prepare never overwrites a file, and refuses a link, a raw folder
   await refused('obsidian/Linked.base is a symbolic link: obsidian/ may hold only files and folders');
   rmSync(join(plugin, 'obsidian', 'Linked.base'));
   source('inbox/x.md', '# X\n');
-  await refused('obsidian/inbox/x.md would land in inbox/, a raw or refused folder: nothing was copied');
+  await refused('obsidian/inbox/x.md would land in inbox/, a raw folder or a folder of the schema: nothing was copied');
   rmSync(join(plugin, 'obsidian', 'inbox'), { recursive: true });
+  source('Projects/X.md', '# X\n');
+  await refused('obsidian/Projects/X.md would land in Projects/, a raw folder or a folder of the schema: nothing was copied');
+  rmSync(join(plugin, 'obsidian', 'Projects'), { recursive: true });
+  const settings = join(plugin, 'obsidian', '.obsidian');
+  const moved = join(home, 'settings');
+  cpSync(settings, moved, { recursive: true });
+  rmSync(settings, { recursive: true });
+  symlinkSync(moved, settings);
+  await refused('obsidian/.obsidian is a symbolic link: obsidian/ may hold only files and folders');
+  rmSync(settings);
+  cpSync(moved, settings, { recursive: true });
   if (process.getuid?.() !== 0) {
     source('Locked.base', 'views:\n');
     chmodSync(join(plugin, 'obsidian', 'Locked.base'), 0o000);

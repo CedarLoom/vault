@@ -19,14 +19,15 @@ function readJson(path: string) {
 }
 
 // The entries under `<dir>/obsidian/` that are no folder, subfolders included, as paths relative to it with `/`, in code
-// unit order; none when it is no folder. A dot entry is left out, such as .DS_Store or .git, but the .obsidian/ folder
-// at its top, Obsidian's config folder (https://obsidian.md/help/configuration-folder).
+// unit order; none when it is no folder. A dot entry is left out, such as .DS_Store or .git, but .obsidian at its top,
+// Obsidian's config folder (https://obsidian.md/help/configuration-folder).
 export function obsidianFiles(dir: string) {
   const top = join(dir, 'obsidian');
   const files: string[] = [];
   const walk = (rel: string) => {
     for (const entry of readdirSync(rel === '' ? top : join(top, rel), { withFileTypes: true })) {
-      if (entry.name.startsWith('.') && !(rel === '' && entry.name === '.obsidian' && entry.isDirectory())) continue;
+      // A top .obsidian that is no folder, such as a link, is listed, so the copy refuses it.
+      if (entry.name.startsWith('.') && !(rel === '' && entry.name === '.obsidian')) continue;
       const path = rel === '' ? entry.name : `${rel}/${entry.name}`;
       if (entry.isDirectory()) walk(path);
       else files.push(path);
@@ -36,8 +37,7 @@ export function obsidianFiles(dir: string) {
   return files.sort();
 }
 
-// The bytes of a regular file with one link, opened without following a link, so a link swapped in after the listing is
-// refused too.
+// The bytes of a regular file, opened without following a link, so a link swapped in after the listing is refused too.
 function readRegular(path: string, shown: string) {
   let fd;
   try {
@@ -57,7 +57,7 @@ function readRegular(path: string, shown: string) {
 // Copies every file of obsidian/ of the product folder `dir` (obsidianFiles) to the same path in the vault where none
 // is, and says when Bases is off. Obsidian switches Bases on by default, also where core-plugins.json lacks it, so only
 // an explicit off is the user's. Before the first copy, every source is read, and must be a regular file, and every
-// path checked: one in inbox/, archive/ or a folder the vault's schema refuses, a symbolic link or no folder on the way
+// path checked: one in inbox/, archive/ or a folder of the vault's schema, a symbolic link or no folder on the way
 // in the vault, or a folder at the file's own path refuses the whole run. Folders are made one by one and each file by
 // an exclusive create that follows no link, so an existing file, or a link, at its path is kept and never written
 // through. A copy that fails removes its file and names the files the run created before it. Known limit: another
@@ -68,10 +68,14 @@ export function prepareVault(vault: string, dir: string) {
   if (!lstatSync(join(dir, 'obsidian'), { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`no obsidian/ folder in ${dir}: it must be a folder, not a link`);
   }
-  const refused = new Set(['inbox', 'archive', ...loadSchema(vault).refused].map(fold));
+  // A file in a folder of the schema would become a note of its kind outside the write gateway; starters seed those.
+  const schema = loadSchema(vault);
+  const refused = new Set(['inbox', 'archive', ...schema.folders, ...schema.refused].map(fold));
   const plan = obsidianFiles(dir).map((rel) => {
     const parts = rel.split('/');
-    if (refused.has(fold(parts[0] ?? ''))) throw new Error(`obsidian/${rel} would land in ${parts[0]}/, a raw or refused folder: nothing was copied`);
+    if (parts.length > 1 && refused.has(fold(parts[0] ?? ''))) {
+      throw new Error(`obsidian/${rel} would land in ${parts[0]}/, a raw folder or a folder of the schema: nothing was copied`);
+    }
     let at = root;
     for (const [i, part] of parts.entries()) {
       at = join(at, part);
