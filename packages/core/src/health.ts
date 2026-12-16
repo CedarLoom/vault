@@ -1,36 +1,27 @@
-// The brain's hygiene check: finds decay in the vault without a model and changes nothing (check); `cvault check` reports
+// The vault's hygiene check: finds decay in the vault without a model and changes nothing (check); `cvault check` reports
 // its findings. The daily run (daily.ts) runs it, moves each inbox file a note already names as its source to the
-// archive, the one change it makes, and writes `### Health` (healthStep).
+// archive, the one change it makes, and writes `### Health` (healthStep). The note kinds, front matter types and record
+// kinds it checks come from the vault's schema.
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { type Front, frontMatter, unquote } from './front.ts';
 import { commitMoves, moveFile, type Options } from './gateway.ts';
 import { lastCommitted, uncommitted } from './git.ts';
-import type { Config } from '@vault/schema';
-import { keepsNoPersonalData, type Schema } from './schema.ts';
+import { keepsNoPersonalData, noteKindOf, type Schema } from './schema.ts';
 import { contacts } from './screen.ts';
-import { profileOf } from './config.ts';
 import { inboxFiles, localDate } from './inbox.ts';
-import { parseLine } from './line.ts';
-import { parse } from './note.ts';
-import { unfenced } from './records.ts';
+import { type FrontMatter, parse } from './note.ts';
+import { recordIssues, records } from './records.ts';
 import { bare, levels } from './sections.ts';
-import { coreFields } from './templates.ts';
-import { DUE, isDate, uncomment } from './values.ts';
+import { DUE, isDate } from './values.ts';
 
-const THRESHOLDS = { inboxDays: 7, staleProjectDays: 90, staleNoteDays: 90, undatedTaskDays: 90, overdueTaskDays: 30, quietPersonDays: 180, noteLines: 1000 };
+const THRESHOLDS = { inboxDays: 7, undatedTaskDays: 90, overdueTaskDays: 30, noteLines: 1000 };
 const CHECKS = [
-  'inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate',
-  'alias-twice', 'person-unknown', 'project-stale', 'task-undated', 'task-overdue', 'task-twice', 'note-long', 'person-quiet',
+  'inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'record',
+  'duplicate', 'alias-twice', 'task-undated', 'task-overdue', 'task-twice', 'note-long',
 ];
-// The checks of a vault that keeps no personal data, in place of the person checks.
+// The checks of a vault that keeps no personal data, in place of person-unknown.
 const PERSONAL = ['person-note', 'contact-detail'];
-const PERSON = ['person-unknown', 'person-quiet'];
-// The checks of a team vault only.
-const TEAM = ['note-stale', 'decision-owner'];
-// The folders whose notes go stale in a team vault when no commit changes them.
-const KNOWLEDGE = new Set(['projects', 'orgs', 'research']);
 // The files the daily run reads in inbox/ and its folders; other dot files (.DS_Store) are not the user's.
 export const INGEST = /\.(eml|msg|txt|md|json)$/i;
 // The marker a sync tool puts before the extension of a conflict copy: Syncthing's `.sync-conflict-<date>-<time>-<device>`,
@@ -45,67 +36,36 @@ export type Report = {
   date: string; notes: number; inbox: number; counts: Record<string, number>; unreadable: string[]; notChecked: string[];
   findings: Finding[];
 };
-type Note = { path: string; folder: string; name: string; text: string; rows: string[]; fm: Front | { ok: false } | null; mtime: number };
+// A note: its path, top folder, name, text, rows, front matter (none without one) and the time it last changed.
+type Note = { path: string; folder: string; name: string; text: string; rows: string[]; fm: FrontMatter | undefined; mtime: number };
 
 const errorText = (error: unknown) => (error as NodeJS.ErrnoException).code ?? (error as Error).message;
 const findingId = (check: string, path: string, detail: string) => `H-${createHash('sha256').update(`${check}\0${path}\0${detail}`).digest('hex').slice(0, 8)}`;
 // The days are capped at 100,000 (about 270 years), so a huge threshold means never instead of an invalid date.
 const minus = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) - Math.min(days, 1e5) * 864e5).toISOString().slice(0, 10);
 // Letters and digits of any script, lowercase and without accents; a name of none of them matches nothing.
-const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 // A person or note as written in a field: [[name|shown]] or a plain name.
-const target = (s: string) => unquote(s).replace(/^\[\[([^\]|#]*)[^\]]*\]\]$/, '$1').trim();
+const target = (s: string) => s.trim().replace(/^\[\[([^\]|#]*)[^\]]*\]\]$/, '$1').trim();
 
-// A [[link]] with a target. Front matter holds it quoted, as "[[name]]": YAML reads it unquoted as a nested list.
-const LINK = /\[\[[^[\]]+\]\]/g;
-// The text with each quoted string as \x01 and each link as \x02, so what stays shows its YAML structure. A quote opens
-// at the start or after a blank, [, {, comma or colon.
-const shape = (s: string) => s.replace(/(^|[\s[{,:])(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')/g, '$1\x01').replace(LINK, '\x02');
-// A flow list's items, split at the commas outside [[links]] and outside a quote that opens an item.
-function flowItems(s: string) {
-  const out: string[] = [];
-  for (let i = 0; ; i++) {
-    const item = s.slice(i).match(/^\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')?(?:\[\[[^[\]]*\]\]|[^,])*/)?.[0] ?? '';
-    out.push(item);
-    i += item.length;
-    if (i >= s.length) return out;
-  }
-}
-// A scalar or list item, quoted when it holds an unquoted link. undefined when quoting would change its type: a map, a
-// nested list, a tag, an anchor or an alias around the link.
-function quoteUnit(s: string) {
-  const t = s.trim();
-  const b = shape(t);
-  if (/^["']/.test(t) || !b.includes('\x02')) return s;
-  if (/:(\s|$)|^[-?](\s|$)|^[&*![{]/.test(b)) return undefined;
-  return s.replace(t, () => JSON.stringify(t));
-}
-// A value with its links quoted: a flow list item by item, else the value as one scalar. So [[a]] is a link, [[[a]]] a
-// list of one, and [[a]], [[b]] the list of two its writer meant.
-function quoteValue(v: string) {
-  const t = v.trim();
-  const b = shape(t);
-  if (!b.includes('\x02')) return v;
-  const list = /^\[.*\]$/.test(b);
-  if (list && /[[\]{}]/.test(b.slice(1, -1))) return undefined;
-  const inner = list ? t.slice(1, -1) : /^\x02(\s*,\s*\x02)+$/.test(b) ? t : null;
-  if (inner === null) return quoteUnit(v);
-  const items = flowItems(inner).map(quoteUnit);
-  return items.includes(undefined) ? undefined : v.replace(t, () => `[${items.join(',')}]`);
-}
-// A front matter row with its value's links quoted; its key or "- ", its comment and other rows stay as they are.
-function quoteRow(r: string) {
-  const m = r.match(/^(\s*-\s+|[^\s#:-][^:]*?:\s+)(.*)$/);
-  if (!m || m[1] === undefined || m[2] === undefined) return r;
-  const v = uncomment(m[2]);
-  const q = quoteValue(v);
-  return q === undefined ? undefined : `${m[1]}${q}${m[2].slice(v.length)}`;
-}
-
-const keysOf = (n: Note) => (n.fm?.ok ? n.fm.keys : undefined);
+const keysOf = (n: Note) => (n.fm && 'data' in n.fm ? n.fm.data : undefined);
 // A note a merge folded into another: left out of the checks that would report it again.
-const merged = (n: Note) => keysOf(n)?.merged_into !== undefined;
-const asList = (v: string | string[] | undefined) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
+const merged = (n: Note) => keysOf(n)?.merged_into != null;
+// A front matter value as a list of texts: a list, one text, or none.
+const asList = (v: unknown): string[] => (Array.isArray(v) ? v : v == null ? [] : [v]).filter((x) => typeof x === 'string' || typeof x === 'number').map(String);
+
+// Whether a front matter value fits its property type, as Obsidian reads it; an empty value fits every type.
+const DATETIME = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?$/;
+const scalar = (v: unknown) => typeof v === 'string' || typeof v === 'number';
+function fits(type: string, v: unknown) {
+  if (v === null) return true;
+  if (type === 'text') return scalar(v);
+  if (type === 'list') return Array.isArray(v) && v.every(scalar);
+  if (type === 'number') return typeof v === 'number';
+  if (type === 'checkbox') return typeof v === 'boolean';
+  if (type === 'date') return isDate(v);
+  return typeof v === 'string' && isDate(DATETIME.exec(v)?.[1]);
+}
 
 // Every file in the vault as a path relative to it, and its notes: .md files outside inbox/ and archive/. Dot entries
 // and symlinks are left out; an unreadable folder or note is reported as not checked.
@@ -134,7 +94,7 @@ function walk(vault: string, notChecked: string[]) {
       const rows = text.split('\n');
       if (text.endsWith('\n')) rows.pop();
       const slash = path.lastIndexOf('/');
-      notes.push({ path, folder: slash < 0 ? '' : path.slice(0, path.indexOf('/')), name: path.slice(slash + 1, -3), text, rows, fm: frontMatter(rows), mtime: statSync(join(vault, path)).mtimeMs });
+      notes.push({ path, folder: slash < 0 ? '' : path.slice(0, path.indexOf('/')), name: path.slice(slash + 1, -3), text, rows, fm: parse(text).front, mtime: statSync(join(vault, path)).mtimeMs });
     } catch (error) {
       notChecked.push(`${path} (${errorText(error)})`);
     }
@@ -180,28 +140,26 @@ function processed(notes: { mtime: number; text: string }[], name: string, st: S
   return sources.find((s) => notes.some((n) => n.mtime > st.ctimeMs && n.text.includes(`(source: ${s})`))) ?? null;
 }
 
-// The check of the vault by the plugin's templates folder `templates`. Options:
-// date (YYYY-MM-DD, today by default), filed (the inbox paths this run
-// filed and archived, whose names a source line may mean), noPersonal (the rule of a vault that keeps no personal
-// data, keepsNoPersonalData), which reports each person note and contact detail in place of the person checks, and
-// profile (the vault's, which adds the team checks).
-export function check(
-  vault: string, templates: string,
-  {
-    date = localDate(), filed = [] as string[], noPersonal = undefined as ReturnType<typeof keepsNoPersonalData>,
-    profile = 'personal' as Config['profile'],
-  } = {},
-): Report {
+// The check of the vault by its schema. Options: date (YYYY-MM-DD, today by default) and filed (the inbox paths this
+// run filed and archived, whose names a source line may mean). A vault whose schema keeps no personal data
+// (keepsNoPersonalData) reports each person note and contact detail in place of person-unknown.
+export function check(vault: string, schema: Schema, { date = localDate(), filed = [] as string[] } = {}): Report {
   const t = THRESHOLDS;
+  const noPersonal = keepsNoPersonalData(schema);
+  const people = schema.forgettable;
+  // A vault without a git repository has no commit dates: note-stale does not run there, as git is optional.
+  const stale = Object.values(schema.notes).some((kind) => kind.staleDays !== undefined) && existsSync(join(vault, '.git'));
   // unreadable: the entries a read failed on; notChecked adds the checks this run leaves out.
   const unreadable: string[] = [];
   const notChecked: string[] = [];
   const { files, notes } = walk(vault, unreadable);
-  const run = [...CHECKS, ...(profile === 'team' ? TEAM : [])]
-    .filter((c) => !noPersonal || !PERSON.includes(c)).concat(noPersonal ? PERSONAL : []);
+  const run = [
+    ...CHECKS, ...(noPersonal ? PERSONAL : people !== undefined ? ['person-unknown'] : []), ...(stale ? ['note-stale'] : []),
+  ];
   const findings: Finding[] = [];
   const find = (check: string, path: string, detail: string, more: Partial<Finding> = {}) => findings.push({ id: findingId(check, path, detail), check, path, detail, ...more });
   const counts: Record<string, number> = Object.fromEntries(run.map((c) => [c, 0]));
+  const kindOf = new Map(notes.map((n) => [n, noteKindOf(schema, n.path)]));
 
   // Inbox: the files the screen and the daily run read, processed ones first.
   const inbox = new Map<string, Stats>();
@@ -243,51 +201,48 @@ export function check(
     find('conflict-copy', path, path.replace(CONFLICT, ''));
   }
 
-  // Front matter.
-  const fields = coreFields(templates);
-  // A project note: projects/<name>.md, or projects/<name>/<name>.md of a folder project.
-  const projectNote = (n: Note) => /^projects\/([^/]+)(?:\/\1)?\.md$/.test(n.path.normalize('NFC'));
+  // Front matter: a block YAML cannot read; in a note of a kind, each property it needs and lacks and each value outside
+  // the kind's values; in every note, each value that breaks its property's type and each unquoted [[link]].
   for (const n of notes) {
-    if (n.fm === null) continue;
-    if (!n.fm.ok) {
+    if (n.fm === undefined) continue;
+    if (!('data' in n.fm)) {
       find('front-matter-broken', n.path, '');
       continue;
     }
-    const fm = n.fm;
-    // A derived note in career/ or views/, such as a digest, is rendered from other notes and takes none of their fields.
-    const derived = 'derived_from' in fm.keys && (n.folder === 'career' || n.folder === 'views');
-    for (const f of fields.filter((x) => x.every && !(x.name in fm.keys) && !derived)) find('front-matter-missing', n.path, f.name);
-    const valued = fields.filter((x) => (x.list || x.date) && (x.every || x.folder === n.folder));
-    for (const f of valued.filter((x) => x.name in fm.keys)) {
-      const v = fm.keys[f.name];
-      // An empty value or a list is outside a list of single values, and no case fix makes it fit.
-      if (typeof v !== 'string') {
-        find('front-matter-value', n.path, fm.raw[f.name] ?? '');
-        continue;
-      }
-      if (!(f.date ? isDate(v) : f.list?.includes(v))) find('front-matter-value', n.path, `${f.name}: ${v}`);
-    }
-    // An unquoted [[link]], outside the keys above: quoting would not make their values fit. Obsidian shows it as no link.
-    for (const [, raw] of Object.entries(fm.raw).filter(([k]) => !valued.some((x) => x.name === k))) {
-      const from = raw.split('\n');
-      if (from.every((r) => quoteRow(r) === r)) continue;
-      find('front-matter-value', n.path, from.map((r) => r.trim()).filter(Boolean).join(' '));
+    const { data, raw, links } = n.fm;
+    const kind = kindOf.get(n);
+    for (const name of kind?.required ?? []) if (!Object.hasOwn(data, name)) find('front-matter-missing', n.path, name);
+    for (const [name, value] of Object.entries(data)) {
+      const type = Object.hasOwn(schema.properties, name) ? schema.properties[name] : undefined;
+      const allowed = kind && Object.hasOwn(kind.values, name) ? kind.values[name] : undefined;
+      const wrong = links.includes(name) || (type !== undefined && !fits(type, value)) ||
+        (allowed !== undefined && value !== null && !asList(value).every((one) => allowed.includes(one)));
+      if (wrong) find('front-matter-value', n.path, `${name}: ${raw[name] ?? ''}`);
     }
   }
 
-  // Duplicate people and projects, and aliases on two notes. People notes count in any folder of people/, such as
-  // people/<group>/; of projects/, the project notes, flat or of a folder project.
+  // Records: a line under a record heading without its kind's form, else each way it breaks its kind, by line number.
+  for (const n of notes) {
+    for (const item of records(schema, parse(n.text), n.path)) {
+      for (const issue of item.error === undefined ? recordIssues(schema, item) : [item.error]) {
+        find('record', n.path, `line ${item.line}: ${issue}`);
+      }
+    }
+  }
+
+  // Duplicate notes of one kind, and aliases on two notes. Two notes of a kind are one when a name or alias of one is
+  // among the other's, or, for person notes, when they share a mail address.
   const names = (n: Note) => [n.name, ...asList(keysOf(n)?.aliases)];
-  const entity = { people: () => true, projects: projectNote };
   const mails = (n: Note) => new Set(n.text.toLowerCase().match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) ?? []);
+  const fold = (name: string) => name.normalize('NFC').toLowerCase();
+  const isPerson = (n: Note) => people !== undefined && fold(n.folder) === fold(people);
   const pairs = new Set<string>();
-  for (const folder of ['people', 'projects'] as const) {
-    const group = notes.filter((n) => n.folder === folder && entity[folder](n) && !merged(n));
+  for (const kind of Object.keys(schema.notes)) {
+    const group = notes.filter((n) => kindOf.get(n)?.name === kind && !merged(n));
     for (const [i, a] of group.entries()) {
       for (const b of group.slice(i + 1)) {
-        // The same name, or a name or alias of one among the other's, or a shared mail address.
         const ofB = new Set(names(b).map(norm).filter(Boolean));
-        const mailed = [...mails(a)].some((m) => mails(b).has(m));
+        const mailed = isPerson(a) && isPerson(b) && [...mails(a)].some((m) => mails(b).has(m));
         if (!names(a).map(norm).some((x) => ofB.has(x)) && !mailed) continue;
         pairs.add(`${a.path}\0${b.path}`);
         // The shorter note is the duplicate of the longer one; its path, then the kept one's.
@@ -306,36 +261,25 @@ export function check(
     }
   }
 
-  // A person in owe, wait or people with no person note, in a vault that keeps person notes.
-  const people = notes.filter((n) => n.folder === 'people');
-  const open = people.filter((n) => !merged(n));
-  const personNames = new Set(people.flatMap((n) => names(n).map(norm)));
-  const seen = new Set<string>();
-  for (const n of noPersonal ? [] : notes) {
-    const persons = [...n.text.matchAll(/\[(?:owe|wait)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]/g)].flatMap((m) =>
-      m[1] === undefined ? [] : [target(m[1])],
-    );
-    for (const p of [...persons, ...asList(keysOf(n)?.people).map(target)]) {
-      if (!norm(p) || personNames.has(norm(p)) || seen.has(norm(p))) continue;
-      seen.add(norm(p));
-      const first = norm(p.split(/\s+/)[0] ?? '');
-      // The one person note of that first name, which the name may be meant for; else the note that names it.
-      const guess = open.filter((x) => norm(x.name.split(/\s+/)[0] ?? '') === first);
-      find('person-unknown', guess.length === 1 && guess[0] !== undefined ? guess[0].path : n.path, p);
+  // A person in owe, wait or people with no person note, in a vault that keeps person notes in a forgettable folder.
+  if (people !== undefined && !noPersonal) {
+    const persons = notes.filter(isPerson);
+    const open = persons.filter((n) => !merged(n));
+    const personNames = new Set(persons.flatMap((n) => names(n).map(norm)));
+    const seen = new Set<string>();
+    for (const n of notes) {
+      const fields = [...n.text.matchAll(/\[(?:owe|wait)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]/g)].flatMap((m) =>
+        m[1] === undefined ? [] : [target(m[1])],
+      );
+      for (const p of [...fields, ...asList(keysOf(n)?.people).map(target)]) {
+        if (!norm(p) || personNames.has(norm(p)) || seen.has(norm(p))) continue;
+        seen.add(norm(p));
+        const first = norm(p.split(/\s+/)[0] ?? '');
+        // The one person note of that first name, which the name may be meant for; else the note that names it.
+        const guess = open.filter((x) => norm(x.name.split(/\s+/)[0] ?? '') === first);
+        find('person-unknown', guess.length === 1 && guess[0] !== undefined ? guess[0].path : n.path, p);
+      }
     }
-  }
-
-  // The day a note without dated lines began: its front matter date, else the day it last changed.
-  const since = (n: Note) => {
-    const own = keysOf(n)?.date;
-    return isDate(own) && own <= date ? own : localDate(n.mtime);
-  };
-  // Active projects with no dated line for staleProjectDays, in the project note or another note of its folder.
-  for (const n of notes.filter((x) => projectNote(x) && !merged(x) && keysOf(x)?.status === 'active')) {
-    const own = n.path.split('/').length > 2 ? notes.filter((x) => x.path.startsWith(n.path.slice(0, n.path.lastIndexOf('/') + 1))) : [n];
-    const dates = own.flatMap((x) => x.rows).filter((r) => /^\s*[-*+] /.test(r)).flatMap((r) => r.match(/\d{4}-\d{2}-\d{2}/g) ?? []).filter((d) => isDate(d) && d <= date);
-    const last = dates.sort().at(-1) ?? since(n);
-    if (last < minus(date, t.staleProjectDays)) find('project-stale', n.path, '');
   }
 
   // Open tasks: undated, overdue, twice. A ref names the item in a tracker or wiki: two lines with one ref are one task
@@ -354,7 +298,7 @@ export function check(
       const due = when && (when[1] ?? when[2]);
       const text = own.replace(DUE, '').replace(/\[[\w-]+::\s*(?:\[\[[^\]]*\]\]|[^\]])*\]/g, '').replace(/\s+/g, ' ').trim();
       if (due && due < minus(date, t.overdueTaskDays)) find('task-overdue', n.path, text);
-      const begun = src?.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? (n.folder === 'daily' && isDate(n.name) ? n.name : null);
+      const begun = src?.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? (isDate(n.name) ? n.name : null);
       if (!due && begun && begun < minus(date, t.undatedTaskDays)) find('task-undated', n.path, text);
       const id = own.match(/\[ref::\s*([^\]]*?)\s*\]/)?.[1];
       // A bare id matches in any case; a URL keeps its path and query case, which name other pages.
@@ -374,52 +318,17 @@ export function check(
   // In a vault that keeps no personal data, each note of its person folder, and each line with a likely contact detail,
   // named by its kind and line number, never its text.
   if (noPersonal) {
-    const fold = (name: string) => name.normalize('NFC').toLowerCase();
     for (const n of notes) {
-      if (noPersonal.folder !== undefined && fold(n.folder) === fold(noPersonal.folder)) find('person-note', n.path, '');
+      if (isPerson(n)) find('person-note', n.path, '');
       n.rows.forEach((row, i) => {
         for (const [kind, pattern] of contacts) if (pattern.test(row)) find('contact-detail', n.path, `${kind} on line ${i + 1}`);
       });
     }
   }
 
-  if (!noPersonal) {
-    for (const n of notes.filter((x) => x.folder === 'people' && !merged(x))) {
-      let inLog = false;
-      const dates: string[] = [];
-      for (const r of n.rows) {
-        if (/^#{1,2}\s/.test(r)) inLog = /^## Log\s*$/.test(r);
-        const d = inLog ? r.match(/^\s*[-*+] (\d{4}-\d{2}-\d{2})/)?.[1] : undefined;
-        if (d && isDate(d) && d <= date) dates.push(d);
-      }
-      // The latest Log line counts; the note's date or last edit only when it has none.
-      const last = dates.sort().at(-1) ?? since(n);
-      if (last < minus(date, t.quietPersonDays)) find('person-quiet', n.path, '');
-    }
-  }
-
-  // In a team vault, each accepted decision under `## Decisions` that names no owner, by its line number: the list
-  // lines and fields as records.ts reads them, outside fenced code and the source.
-  if (profile === 'team') {
-    for (const n of notes) {
-      const note = parse(n.text);
-      let line = (note.front?.lines.length ?? 0) + note.lines.length;
-      for (const section of note.sections) {
-        const at = ++line;
-        line += section.lines.length;
-        if (section.level !== 2 || section.title !== 'Decisions') continue;
-        unfenced(section.lines).forEach((text, i) => {
-          const parts = text === undefined ? undefined : parseLine(text);
-          const accepted = parts?.indent === '' && parts.fields.status?.some((v) => v.trim() === 'accepted');
-          if (accepted && !parts.fields.owner?.some((v) => v.trim() !== '')) find('decision-owner', n.path, `line ${at + 1 + i}`);
-        });
-      }
-    }
-  }
-
-  // In a team vault, a project, org or research note whose last commit is 90 days old or more, from one git log; a note
-  // with uncommitted changes is being worked on, and one never committed has no date.
-  if (profile === 'team') {
+  // A note of a kind with staleDays whose last commit is that many days old or more, from one git log; a note with
+  // uncommitted changes is being worked on, and one never committed has no date.
+  if (stale) {
     const last = lastCommitted(vault);
     const dirty = uncommitted(vault);
     const failed = !last.ok ? last.reason : !dirty.ok ? dirty.reason : undefined;
@@ -429,10 +338,11 @@ export function check(
       delete counts['note-stale'];
     } else if (last.ok && dirty.ok) {
       const open = new Set(dirty.paths);
-      for (const n of notes.filter((x) => KNOWLEDGE.has(x.folder))) {
+      for (const n of notes) {
+        const days = kindOf.get(n)?.staleDays;
         const path = n.path.normalize('NFC');
         const committed = last.dates.get(path);
-        if (committed && !open.has(path) && committed <= minus(date, t.staleNoteDays)) find('note-stale', n.path, committed);
+        if (days !== undefined && committed && !open.has(path) && committed <= minus(date, days)) find('note-stale', n.path, committed);
       }
     }
   }
@@ -460,9 +370,9 @@ const q = JSON.stringify;
 // A fix that fails is reported in the block and the run goes on. Returns the lines, the Done lines of the fixes made and
 // the error of their commit when it failed.
 export async function healthStep(
-  schema: Schema, home: string, vault: string, templates: string, date: string, filed: string[], options: Options,
+  schema: Schema, home: string, vault: string, date: string, filed: string[], options: Options,
 ) {
-  const r = check(vault, templates, { date, filed, noPersonal: keepsNoPersonalData(schema, profileOf(home)) });
+  const r = check(vault, schema, { date, filed });
   const done: string[] = [];
   const failed: string[] = [];
   let moves = 0;

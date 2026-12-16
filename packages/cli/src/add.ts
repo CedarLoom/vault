@@ -12,12 +12,13 @@ import { configHome, configuredVault, writer } from './config.ts';
 
 // The options of an achievement besides --note and --json, each a string the core checks.
 const options = {
-  date: {}, text: {}, source: {}, kind: {}, effect: {}, part: {}, seen: { multiple: true }, criterion: { multiple: true },
-  goal: {}, project: {},
+  date: {}, text: {}, source: {}, kind: {}, effect: {}, part: {}, seen: { multiple: true }, scope: {}, evidence: {},
+  criterion: { multiple: true }, goal: {}, project: {},
 } as Record<string, { multiple?: true }>;
 const required = ['date', 'text', 'source', 'kind'];
 const usage = 'usage: cvault add achievement --note <path> --date <date> --text <text> --source <source> --kind <kind> ' +
-  '[--effect <effect>] [--part <part>] [--seen <seen>...] [--criterion <criterion>...] [--goal <goal>] [--project <project>] [--json]';
+  '[--effect <effect>] [--part <part>] [--seen <seen>...] [--scope <scope>] [--evidence <evidence>] [--criterion <criterion>...] ' +
+  '[--goal <goal id or name>] [--project <project>] [--json]';
 
 async function add(args: string[]): Promise<number> {
   let values;

@@ -74,9 +74,8 @@ export const contacts: [string, RegExp][] = [
 export const masked = (text: string) => contacts.reduce((out, [, pattern]) => out.replace(new RegExp(pattern.source, `${pattern.flags}g`), '?'), text);
 
 // Each text that breaks a rule, in order, with the first rule it breaks: its name, a rule's heading, `secret: <kind>`
-// or, where `noPersonal` names the vault's profile that keeps no personal data, `personal: <kind>`; and the refusal that
-// names it.
-export function breaking(rules: Rule[], texts: string[], noPersonal?: string) {
+// or, in a vault that keeps no personal data (`noPersonal`), `personal: <kind>`; and the refusal that names it.
+export function breaking(rules: Rule[], texts: string[], noPersonal = false) {
   const found = new Map<string, { rule: string; reason: string }>();
   for (const text of texts) {
     if (found.has(text)) continue;
@@ -84,11 +83,11 @@ export function breaking(rules: Rule[], texts: string[], noPersonal?: string) {
     if (rule) found.set(text, { rule: rule.heading, reason: `refused by the rule ${JSON.stringify(rule.heading)} in rules.md` });
     const secret = rule ? undefined : secrets.find(([, pattern]) => pattern.test(text));
     if (secret) found.set(text, { rule: `secret: ${secret[0]}`, reason: `refused: a line holds a likely ${secret[0]}` });
-    const contact = rule || secret || noPersonal === undefined ? undefined : contacts.find(([, pattern]) => pattern.test(text));
+    const contact = rule || secret || !noPersonal ? undefined : contacts.find(([, pattern]) => pattern.test(text));
     if (contact) {
       found.set(text, {
         rule: `personal: ${contact[0]}`,
-        reason: `refused: a line holds a likely ${contact[0]}, and the ${noPersonal} profile of this vault keeps no personal data: write it in your personal vault`,
+        reason: `refused: a line holds a likely ${contact[0]}, and this vault keeps no personal data: write it in your personal vault`,
       });
     }
   }
@@ -96,4 +95,4 @@ export function breaking(rules: Rule[], texts: string[], noPersonal?: string) {
 }
 
 // The first rule a text breaks, undefined when none does.
-export const screen = (rules: Rule[], texts: string[], noPersonal?: string) => breaking(rules, texts, noPersonal).values().next().value;
+export const screen = (rules: Rule[], texts: string[], noPersonal = false) => breaking(rules, texts, noPersonal).values().next().value;

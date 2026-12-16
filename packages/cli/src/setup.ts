@@ -1,14 +1,15 @@
-// The setup commands of `cvault`: the config folder ($SECOND_BRAIN_HOME) names exactly one vault.
+// The setup commands of `cvault`: the config folder ($CVAULT_HOME) names exactly one vault.
 //   cvault init --vault <path> [--schema <file>] [--git] [--profile personal|shared|team]
 //                                        writes the config once, then creates the vault, its schema.json from the
-//                                        file when it has none, and, where it has none, its git repository with a
+//                                        file when it has none, the folders and root files the schema names that are
+//                                        missing, and, where it has none, its git repository with a
 //                                        first commit of its notes and schema.json; without --schema the vault must
 //                                        hold a schema.json; --git starts one also inside another repository;
 //                                        --profile sets the profile of a new config, personal when left out, or
 //                                        changes it in a config that names the same vault, whose stored profile a
 //                                        rerun without --profile keeps
-//   cvault ensure [--schema <file>]          creates what is missing of the configured vault, its schema.json from the
-//                                        file included, and prints its path
+//   cvault ensure [--schema <file>]          creates what is missing of the configured vault: its schema.json from the
+//                                        file, then the folders and root files the schema names; prints its path
 //   cvault starter --dir <plugin folder> [add <id>]
 //                                        lists the starters of the plugin folder's starters/, one per line with its notes,
 //                                        or creates the missing notes of one in the vault
@@ -18,7 +19,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   checkVaultPath, createSchema, createStarter, ensureVault, gitStatus, loadSchema, notePaths, parseSchema,
-  privacyWarning, read, type Snapshot, startRepository, starters,
+  privacyWarning, read, type Snapshot, startRepository, starters, vaultFolder,
 } from '@vault/core';
 import { Profile } from '@vault/schema';
 import { configFile, configHome, configJson, loadConfig, updateConfig, writer } from './config.ts';
@@ -88,7 +89,7 @@ const init = command('init', 'usage: cvault init --vault <path> [--schema <file>
   const vault = checkVaultPath(values.vault);
   const config = loadConfig();
   if (config !== null && config.vault !== vault) {
-    throw new Error(`${configFile()} already names the vault ${config.vault}; set SECOND_BRAIN_HOME to another folder for a second brain`);
+    throw new Error(`${configFile()} already names the vault ${config.vault}; set CVAULT_HOME to another folder for a second vault`);
   }
   // Validate --schema before creating any vault or config folder. Without --schema, a non-profile-change init checks
   // schema.json before creating the vault; a profile change checks that the configured vault still exists first.
@@ -98,14 +99,11 @@ const init = command('init', 'usage: cvault init --vault <path> [--schema <file>
   } else if (config === null || profile === undefined) loadSchema(vault);
   // The vault and its repository first: a vault that cannot be created leaves no config behind that names it. A
   // profile change of a configured vault creates no vault: its folder may be moved or on a drive that is not mounted.
-  ensureVault(vault, configFile(), config === null || profile === undefined);
-  if (values.schema === undefined) loadSchema(vault);
+  vaultFolder(vault, configFile(), config === null || profile === undefined);
   mkdirSync(configHome(), { recursive: true });
-  // Before the repository, so its first commit holds it; loadSchema confirms a pre-existing schema.json is valid too.
-  if (values.schema !== undefined) {
-    await createSchema(configHome(), vault, values.schema, { client: 'cvault' });
-    loadSchema(vault);
-  }
+  // Before the repository, so its first commit holds them; ensureVault confirms a pre-existing schema.json is valid too.
+  if (values.schema !== undefined) await createSchema(configHome(), vault, values.schema, { client: 'cvault' });
+  ensureVault(vault, configFile());
   // On stderr: stdout stays the vault path.
   console.error(await repository(vault, values.git === true));
   if (config === null) {
@@ -124,12 +122,9 @@ const ensure = command('ensure', 'usage: cvault ensure [--schema <file>]', async
   const [flag, file, ...rest] = args;
   if (args.length > 0 && (flag !== '--schema' || file === undefined || rest.length > 0)) return undefined;
   if (file !== undefined) parseSchema(readFileSync(file, 'utf8'), file);
-  const vault = ensureVault(configured().vault, configFile());
-  if (file !== undefined) {
-    await createSchema(configHome(), vault, file, { client: 'cvault' });
-    loadSchema(vault);
-  }
-  return vault;
+  const vault = vaultFolder(configured().vault, configFile());
+  if (file !== undefined) await createSchema(configHome(), vault, file, { client: 'cvault' });
+  return ensureVault(vault, configFile());
 });
 
 const starter = command('starter', 'usage: cvault starter --dir <plugin folder> [add <id>]', async (args) => {

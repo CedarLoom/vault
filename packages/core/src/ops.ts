@@ -1,27 +1,27 @@
-// The record operations of the write gateway: an achievement is one line in its shape of packages/schema
+// The record operations of the write gateway: an achievement is one line in its kind's shape of the vault's schema
 // under its heading, through append, skipped when the note holds its twin. A decision is superseded through
 // supersede, after its preview and checked again under the vault lock.
 import { realpathSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { Achievement, Decision, IsoDate } from '@vault/schema';
+import { IsoDate } from '@vault/schema';
 import {
   type Added, append, ConflictError, type Options, outsideVault, read, type Snapshot, supersede,
 } from './gateway.ts';
-import { profileOf } from './config.ts';
 import { parseLine, serializeLine } from './line.ts';
 import { parse } from './note.ts';
 import { notePaths } from './paths.ts';
-import { type Item, normalized, records } from './records.ts';
+import { type Item, normalized, recordIssues, records } from './records.ts';
 import { keepsNoPersonalData, loadSchema, type Schema } from './schema.ts';
 import { rules, screen } from './screen.ts';
 
 // A new decision, accepted on `date`.
 export type DecisionInput = { date: string; text: string; source: string; ref?: string; owner?: string };
 // A new win of `date`: one `[seen:: …]` per person who saw it, one `[criterion:: …]` per review criterion it evidences;
-// `goal` is a goal id of goals.md, without caret.
+// `goal` is a goal id of goals.md without caret, such as g-cust, or a goal's name, the text before the first colon of
+// its goal line.
 export type AchievementInput = {
   date: string; text: string; source: string; kind: string; effect?: string; part?: string; seen?: string[];
-  criteria?: string[]; goal?: string; project?: string;
+  scope?: string; evidence?: string; criteria?: string[]; goal?: string; project?: string;
 };
 // The line as written, or for a skipped line its twin: the twin's block id when it has one, its line and text; or for a
 // dry run (Options) the line it would write, without its block id, and its line number.
@@ -37,21 +37,17 @@ export class ShapeError extends Error {
 
 type Fields = [string, string | string[] | undefined][];
 
-// The kinds the operations write or edit, by their schemas.
-const schemas = { decision: Decision, achievement: Achievement } as const;
-type ListKind = keyof typeof schemas;
-// The fields that hold a block id or goal id, which the line writes with its caret and reads back without.
-const blockRefs = new Set(['supersedes', 'goal']);
+// The kinds the operations write or edit.
+type ListKind = 'decision' | 'achievement';
+// A block id or goal id, which the line writes with its caret and reads back without.
+const blockRef = (key: string, value: string) => key === 'supersedes' || (key === 'goal' && /^g-[0-9a-z-]+$/.test(value));
 const article = (kind: string) => `${kind === 'achievement' ? 'an' : 'a'} ${kind}`;
 
-// Throws when the record as read back breaks its kind's schema. The error names the part that fails and can quote the
-// name of a field the text holds, so it comes after the screen.
-function check(kind: ListKind, record: unknown) {
-  const checked = schemas[kind].safeParse(record);
-  if (checked.error) {
-    const issues = checked.error.issues.map((issue) => [...issue.path.map(String), issue.message].join(': '));
-    throw new ShapeError(`${article(kind)} ${issues.join('; ')}`);
-  }
+// Throws when the record as read back breaks its kind in the vault's schema. The error can quote the name of a field
+// the text holds, so it comes after the screen.
+function check(schema: Schema, item: Item) {
+  const issues = recordIssues(schema, item);
+  if (issues.length > 0) throw new ShapeError(`${article(item.kind)} line breaks its kind: ${issues.join('; ')}`);
 }
 
 // The kind's spec in the vault's schema, which may lack it.
@@ -73,19 +69,19 @@ function unchanged(kind: ListKind, lost: string[]) {
 type Draft = { line: string; verify: () => (item: Item) => boolean };
 
 // The line of a dated record, an achievement or decision, with its fields in the order given and one field per value of
-// a list. Its twin is a line of its kind with the same normalized text (templates/core.md).
+// a list. Its twin is a line of its kind with the same normalized text.
 function shape(schema: Schema, kind: ListKind, date: string, text: string, source: string, fields: Fields): Draft {
   const given: [string, string][] = fields.flatMap(([key, value]) =>
     value === undefined ? [] : [value].flat().map((one): [string, string] => [key, one]),
   );
-  const body = `${text}${given.map(([key, value]) => ` [${key}:: ${blockRefs.has(key) ? '^' : ''}${value}]`).join('')}`;
+  const body = `${text}${given.map(([key, value]) => ` [${key}:: ${blockRef(key, value) ? '^' : ''}${value}]`).join('')}`;
   const line = `- ${date} ${body} (source: ${source})`;
   const { heading } = specOf(schema, kind);
   const read = (text: string) => records(schema, parse(`## ${heading}\n${text}\n`), 'note.md');
   const verify = () => {
     const items = read(line);
     const only = items.length === 1 ? items[0] : undefined;
-    if (only !== undefined) check(kind, only.record);
+    if (only !== undefined) check(schema, only);
     const back = only?.record;
     const readBack = Object.entries(back?.fields ?? {}).flatMap(([key, value]) => [value].flat().map((one) => [key, one]));
     unchanged(kind, [
@@ -115,7 +111,7 @@ async function add(schema: Schema, home: string, snapshot: Snapshot, kind: ListK
   const top = rawFolder(root, note);
   if (top) throw new ShapeError(`${article(kind)} goes into a note, not into ${top}/: ${note}`);
   const addition = [{ kind, text: line }];
-  if (screen(rules(root), [line], keepsNoPersonalData(schema, profileOf(home))?.profile)) {
+  if (screen(rules(root), [line], keepsNoPersonalData(schema) !== undefined)) {
     const [refused] = await append(schema, home, snapshot, addition, options);
     if (refused === undefined) throw new Error(`${note}: append returned no line`);
     return { note, ...refused };
@@ -140,13 +136,15 @@ async function add(schema: Schema, home: string, snapshot: Snapshot, kind: ListK
   return options.dryRun ? { note, dryRun: true, line: added.line, text } : { note, ...added };
 }
 
-// `add achievement`: `- <date> <text> [type:: win] [kind:: …] [effect:: …] [part:: …] [seen:: …] [criterion:: …]
-// [goal:: ^…] [project:: …] (source: …) ^a…` under `## Wins`.
+// `add achievement`: `- <date> <text> [kind:: …] [effect:: …] [part:: …] [seen:: …] [scope:: …] [evidence:: …]
+// [criterion:: …] [goal:: …] [project:: …] (source: …) ^a…` under `## Wins`. A goal holding a bracket or colon is
+// refused: no goal's name does.
 export async function addAchievement(home: string, snapshot: Snapshot, input: AchievementInput, options: Options) {
-  const { date, text, source, kind, effect, part, seen, criteria, goal, project } = input;
+  const { date, text, source, kind, effect, part, seen, scope, evidence, criteria, goal, project } = input;
+  if (goal !== undefined && /[[\]:]/.test(goal)) throw new ShapeError(`an achievement's goal is a goal id or name without [, ] or a colon: ${goal}`);
   const fields: Fields = [
-    ['type', 'win'], ['kind', kind], ['effect', effect], ['part', part], ['seen', seen], ['criterion', criteria],
-    ['goal', goal], ['project', project],
+    ['kind', kind], ['effect', effect], ['part', part], ['seen', seen], ['scope', scope], ['evidence', evidence],
+    ['criterion', criteria], ['goal', goal], ['project', project],
   ];
   const schema = loadSchema(snapshot.vault);
   return add(schema, home, snapshot, 'achievement', shape(schema, 'achievement', date, text, source, fields), options);

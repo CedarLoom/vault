@@ -5,7 +5,7 @@ import { parseLine, serializeLine } from '../src/index.ts';
 
 const golden = fileURLToPath(new URL('../../../test/golden/', import.meta.url));
 
-// The list lines of the line records in packages/schema and templates/core.md.
+// The list lines of the line records of each kind.
 test.each([
   [
     '- [ ] Send billing draft [due:: 2026-12-09] [ref:: JIRA-12] (source: mail 2026-12-05 "Billing draft") ^t8f2k1',

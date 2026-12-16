@@ -1,19 +1,10 @@
-// The vault folder: where it may lie, its starter folders and files, and the session pointers the hooks leave in its
-// inbox/. Each write here creates what is missing and overwrites nothing.
+// The vault folder: where it may lie, the folders and files its schema names, and the session pointers the hooks leave
+// in its inbox/. Each write here creates what is missing and overwrites nothing.
 import { type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { locateNew, type NoteWrite, type Options, writeNotes } from './gateway.ts';
 import { loadSchema } from './schema.ts';
-
-// The fixed folders: the daily run files into them, under the headings of templates/core.md. Every other folder is the
-// user's.
-export const fixedFolders = ['inbox', 'archive', 'projects', 'people', 'daily'];
-export const vaultFolders = [...fixedFolders, 'research'];
-export const vaultFiles: Record<string, string> = {
-  'goals.md': '# Goals\n\nWhat you want to achieve at work, and who should see it.\n',
-  'rules.md': '# Rules\n\nWhat may and may not go into this vault.\n\n## Your rules\n',
-};
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
@@ -105,15 +96,22 @@ export function privacyWarning(path: string) {
   return undefined;
 }
 
-// Creates the vault's missing folders and starter files; never overwrites one that exists. Only `create` makes the vault
-// folder itself: a missing one may be moved or unmounted, and an empty copy would split the notes. `config` is the
-// config file that names the vault, for the message. Returns the vault.
-export function ensureVault(vault: string, config: string, create = false) {
-  if (!create && !existsSync(vault)) {
+// The vault folder, which must exist: a missing one may be moved or unmounted, and an empty copy would split the notes.
+// Only `create` makes it. `config` is the config file that names the vault, for the message. Returns the vault.
+export function vaultFolder(vault: string, config: string, create = false) {
+  if (create) mkdirSync(vault, { recursive: true });
+  else if (!existsSync(vault)) {
     throw new Error(`the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in ${config}, or run cvault init with it to create an empty vault there`);
   }
-  for (const folder of vaultFolders) mkdirSync(join(vault, folder), { recursive: true });
-  for (const [name, text] of Object.entries(vaultFiles)) createMissing(join(vault, name), text);
+  return vault;
+}
+
+// Creates the folders and root files the vault's schema.json names that are missing; never overwrites one that exists.
+// Returns the vault.
+export function ensureVault(vault: string, config: string) {
+  const schema = loadSchema(vaultFolder(vault, config));
+  for (const folder of schema.folders) mkdirSync(join(vault, folder), { recursive: true });
+  for (const [name, text] of Object.entries(schema.files)) createMissing(join(vault, name), text);
   return vault;
 }
 
@@ -129,32 +127,35 @@ export function starters(dir: string) {
 
 // Creates the notes of the starter `id` of the plugin folder `dir` that are missing in the vault, in one `starter` batch
 // of the write gateway (writeNotes), and returns one line per note, created or kept, with its path as it lands on disk.
-// `home` is the config folder. Every path is checked before the batch: a note goes into no fixed folder and no dot
-// folder, also through a symbolic link, lies inside the vault, has folders only on its way, and lands where no vault file
-// does.
+// `home` is the config folder. Every path is checked before the batch: a note goes into no raw folder (inbox/,
+// archive/), no folder the schema creates or refuses and no dot folder, also through a symbolic link, lies inside the vault, has
+// folders only on its way, and lands where no root file of the schema does.
 export async function createStarter(home: string, vault: string, dir: string, id: string, options: Options) {
   const starter = starters(dir).find((entry) => entry.id === id);
   if (starter === undefined) throw new Error(`no starter "${id}" in ${join(dir, 'starters')}`);
   // shortcut: folds case as APFS does by default, so Inbox/ is refused also on a case-sensitive volume; fold by volume
   // when a user needs such a folder.
-  const taken = new Set([...Object.keys(vaultFiles), 'Home.md'].map((name) => name.toLowerCase()));
+  const schema = loadSchema(vault);
+  // A starter note in a folder of the schema would become a note of its kind, such as a project note.
+  const fixed = ['inbox', 'archive', ...schema.folders, ...schema.refused].map((name) => name.toLowerCase());
+  const taken = new Set(Object.keys(schema.files).map((name) => name.toLowerCase()));
   const plan = starter.notes.map((path) => {
     const parts = path.split('/');
-    const refused = new Error(`not a note path inside the vault and outside its fixed folders: ${path}`);
+    const refused = new Error(`not a note path inside the vault and outside its raw, schema and refused folders: ${path}`);
     if (/[\\\0]/.test(path) || parts.some((part) => part === '' || part.startsWith('.')) ||
-      fixedFolders.includes((parts[0] ?? '').toLowerCase())) throw refused;
-    // The real folders, so a symbolic link into a fixed or dot folder is refused too; throws for a file on the way.
+      fixed.includes((parts[0] ?? '').toLowerCase())) throw refused;
+    // The real folders, so a symbolic link into such a folder or a dot folder is refused too; throws for a file on the way.
     const { root, folder, missing, name } = locateNew(vault, path);
     const real = relative(root, join(folder, ...missing, name)).split(sep);
-    if (fixedFolders.includes((real[0] ?? '').toLowerCase()) || real.some((part) => part.startsWith('.'))) throw refused;
+    if (fixed.includes((real[0] ?? '').toLowerCase()) || real.some((part) => part.startsWith('.'))) throw refused;
     const landed = real.join('/');
-    if (taken.has(landed.toLowerCase())) throw new Error(`${path} lands on ${landed}, a vault file or another note of the starter`);
+    if (taken.has(landed.toLowerCase())) throw new Error(`${path} lands on ${landed}, a root file of the schema or another note of the starter`);
     taken.add(landed.toLowerCase());
     const exists = missing.length === 0 && lstatSync(join(folder, name), { throwIfNoEntry: false }) !== undefined;
     return { landed, exists, text: readFileSync(join(dir, 'starters', id, path), 'utf8') };
   });
   const writes = plan.filter((note) => !note.exists).map(({ landed, text }): NoteWrite => ({ note: landed, kind: 'create', text }));
-  const { changed } = await writeNotes(loadSchema(vault), home, vault, 'starter', writes, options);
+  const { changed } = await writeNotes(schema, home, vault, 'starter', writes, options);
   return plan.map(({ landed }) => `${changed.includes(landed) ? 'created' : 'kept'} ${landed}`).join('\n');
 }
 
@@ -164,12 +165,12 @@ export const isHost = (host: unknown): host is string => typeof host === 'string
 
 export type Session = { host: string; sessionId: string; transcriptPath?: unknown; cwd?: unknown };
 
-// Writes the session's pointer as a new file in inbox/ of an existing vault, with what is missing of the vault created
-// first, and returns its path. The pointer names the session and its transcript; it copies nothing from it.
+// Writes the session's pointer as a new file in inbox/ of an existing vault, created when missing, and returns its path. The pointer names the session and its transcript; it copies nothing from it.
 export function writePointer(vault: string, config: string, { host, sessionId, transcriptPath, cwd }: Session) {
   if (!isHost(host)) throw new Error(`unusable host: ${JSON.stringify(host)}`);
   if (!isSessionId(sessionId)) throw new Error(`unusable session id: ${JSON.stringify(sessionId)}`);
-  const inbox = join(ensureVault(vault, config), 'inbox');
+  const inbox = join(vaultFolder(vault, config), 'inbox');
+  mkdirSync(inbox, { recursive: true });
   const ended = new Date().toISOString();
   const pointer = {
     agent: host,

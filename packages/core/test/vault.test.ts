@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { checkVaultPath, createStarter, ensureVault, privacyWarning, writePointer } from '../src/index.ts';
+import { checkVaultPath, createStarter, ensureVault, privacyWarning, vaultFolder, writePointer } from '../src/index.ts';
 import { withSchema } from './shipped.ts';
 
 // A scratch HOME per test, so ~ and the home folder checks never reach the real ones.
@@ -93,12 +93,16 @@ test('on macOS a vault path through a link to home, another case, NFD/NFC or /Sy
     .toThrow(`the vault must be a folder of its own, not your home folder or one above it: ${nfd}`);
 });
 
-test('ensureVault creates the missing folders and starter files, keeps the user\'s, and makes no missing vault', () => {
+test('ensureVault creates the folders and root files of the vault\'s schema.json, keeps the user\'s, and makes no missing vault', () => {
   const vault = join(home, 'brain');
-  expect(() => ensureVault(vault, '/c/config.json')).toThrow(`the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in /c/config.json, or run cvault init with it to create an empty vault there`);
+  const missing = `the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in /c/config.json, or run cvault init with it to create an empty vault there`;
+  expect(() => vaultFolder(vault, '/c/config.json')).toThrow(missing);
+  expect(() => ensureVault(vault, '/c/config.json')).toThrow(missing);
   expect(existsSync(vault)).toBe(false);
-  expect(ensureVault(vault, '/c/config.json', true)).toBe(vault);
-  expect(readdirSync(vault).sort()).toEqual(['archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md']);
+  vaultFolder(vault, '/c/config.json', true);
+  withSchema(vault);
+  expect(ensureVault(vault, '/c/config.json')).toBe(vault);
+  expect(readdirSync(vault).sort()).toEqual(['archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md', 'schema.json']);
   expect(readFileSync(join(vault, 'rules.md'), 'utf8')).toBe('# Rules\n\nWhat may and may not go into this vault.\n\n## Your rules\n');
   writeFileSync(join(vault, 'goals.md'), 'mine\n');
   rmSync(join(vault, 'inbox'), { recursive: true });
@@ -111,8 +115,9 @@ test('ensureVault creates the missing folders and starter files, keeps the user\
 function starterVault() {
   const config = join(home, 'config');
   mkdirSync(config);
-  const vault = ensureVault(join(home, 'brain'), '/c/config.json', true);
+  const vault = vaultFolder(join(home, 'brain'), '/c/config.json', true);
   withSchema(vault);
+  ensureVault(vault, '/c/config.json');
   return { config, vault, plugin: fileURLToPath(new URL('../../../test/fixtures/product', import.meta.url)) };
 }
 
@@ -147,7 +152,7 @@ test('createStarter checks every path before the first write: a fixed or dot fol
   const { config, vault, plugin } = starterVault();
   const add = (id = 'work') => createStarter(config, vault, plugin, id, { client: 'cvault' });
   mkdirSync(join(vault, '.obsidian'));
-  const refused = (path: string) => `not a note path inside the vault and outside its fixed folders: ${path}`;
+  const refused = (path: string) => `not a note path inside the vault and outside its raw, schema and refused folders: ${path}`;
   for (const [target, error] of [['projects', refused('areas/Areas.md')], ['inbox', refused('areas/Areas.md')],
     ['.obsidian', refused('areas/Areas.md')], [home, 'areas/Areas.md lies outside the vault']]) {
     symlinkSync(target, join(vault, 'areas'));

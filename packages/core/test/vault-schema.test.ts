@@ -32,7 +32,7 @@ const commitAll = () => {
 };
 // A schema.json of the test's own, with only what `more` gives beside the required keys.
 const schemaFile = (more: object) =>
-  put('schema.json', JSON.stringify({ type: 'test', version: 1, kinds: {}, views: {}, fields: [], folders: {}, ...more }));
+  put('schema.json', JSON.stringify({ type: 'test', version: 2, kinds: {}, views: {}, ...more }));
 const log = { log: { prefix: 'l', heading: 'Log', form: 'dated' } };
 const line = { kind: 'log', text: '- 2026-12-12 Paid (source: chat)' };
 
@@ -144,13 +144,13 @@ test('schema.json missing or invalid: a command stops with its message and write
   const before = head();
   const file = join(vault, 'schema.json');
   const add = () => addAchievement(home, read(vault, 'projects/a.md'), { date: '2026-12-12', text: 'Shipped', kind: 'delivery', source: 'chat' }, options);
-  await expect(add()).rejects.toThrow(`no schema.json in the vault ${vault}: run the brain-setup skill, or cvault init --vault ${vault} --schema <file>`);
+  await expect(add()).rejects.toThrow(`no schema.json in the vault ${vault}: run cvault init --vault ${vault} --schema <file>`);
   const kinds = { achievement: { prefix: 'a', heading: 'Wins', form: 'dated' } };
   const cases: [() => void, string][] = [
     [() => put('schema.json', 'not json'), `${file}: Unexpected token 'o', "not json" is not valid JSON`],
     [() => schemaFile({ kinds, extra: 1 }), `${file}: Unrecognized key: "extra"`],
     [() => schemaFile({ kinds: { achievement: { ...kinds.achievement, addable: true } } }), `${file}: kinds.achievement: Unrecognized key: "addable"`],
-    [() => schemaFile({ kinds, version: 2 }), `${file}: version: Invalid input: expected 1`],
+    [() => schemaFile({ kinds, version: 1 }), `${file}: version: Invalid input: expected 2`],
     [
       () => schemaFile({ kinds, views: { Review: { notes: { path: '^daily/', label: 'a daily note' }, line: '(', place: { at: 'end' } } } }),
       `${file}: views.Review.line is no valid regex: Invalid regular expression: /(/: Unterminated group`,
@@ -164,8 +164,8 @@ test('schema.json missing or invalid: a command stops with its message and write
     [() => schemaFile({ kinds, folders: { '.': { refuse: true } } }), `${file}: folders..: Invalid key in record`],
     [() => schemaFile({ kinds, folders: { '..': { refuse: true } } }), `${file}: folders...: Invalid key in record`],
     [() => schemaFile({ kinds, folders: { 'a\nb': { refuse: true } } }), `${file}: folders.a\nb: Invalid key in record`],
-    [() => put('schema.json', '{"type":"test","version":1,"kinds":{},"views":{},"fields":[],"folders":{"__proto__":{"refuse":true}}}'), `${file}: forbidden key: "__proto__"`],
-    [() => put('schema.json', '{"type":"test","version":1,"kinds":{"__proto__":123},"views":{},"fields":[],"folders":{}}'), `${file}: forbidden key: "__proto__"`],
+    [() => put('schema.json', '{"type":"test","version":2,"kinds":{},"views":{},"folders":{"__proto__":{"refuse":true}}}'), `${file}: forbidden key: "__proto__"`],
+    [() => put('schema.json', '{"type":"test","version":2,"kinds":{"__proto__":123},"views":{}}'), `${file}: forbidden key: "__proto__"`],
     [() => schemaFile({ kinds: { ...kinds, b: { prefix: 'a', heading: 'B', form: 'dated' } } }), `${file}: the kinds achievement and b have one prefix: a`],
     [() => schemaFile({ kinds: { achievement: { prefix: 'a', heading: 'Wins ', form: 'dated' } } }), `${file}: the kind achievement has a heading that does not round-trip in Markdown: "Wins "`],
     [() => schemaFile({ kinds: { achievement: { prefix: 'a', heading: 'Wins ##', form: 'dated' } } }), `${file}: the kind achievement has a heading that does not round-trip in Markdown: "Wins ##"`],
@@ -189,7 +189,8 @@ test('schema.json shipped: the plugin\'s schema.json loads, passes checkSchema a
   checkSchema(schema);
   const daily = { path: /^daily\/(\d{4}-\d{2}-\d{2})\.md$/, date: true, label: 'a daily note, daily/<YYYY-MM-DD>.md' };
   const viewLine = /^- (?!\[.\]).*\(source: .+\)$/;
-  expect(schema.kinds).toEqual({
+  const shapes = Object.fromEntries(Object.entries(schema.kinds).map(([name, { fields, required, ...shape }]) => [name, shape]));
+  expect(shapes).toEqual({
     task: { prefix: 't', heading: 'Tasks', form: 'checkbox' },
     commitment: { prefix: 'c', heading: 'Commitments', form: 'checkbox' },
     decision: { prefix: 'd', heading: 'Decisions', form: 'optionally dated' },
@@ -209,7 +210,11 @@ test('schema.json shipped: the plugin\'s schema.json loads, passes checkSchema a
       place: { under: ['## Working with'] },
     },
   });
-  expect([schema.listFields, schema.refused, schema.forgettable]).toEqual([['criterion', 'seen'], [], 'people']);
+  expect(schema.kinds.achievement).toMatchObject({
+    fields: { seen: 'list', scope: ['self', 'team', 'org', 'company'], evidence: ['measured', 'observed', 'claimed'], criterion: 'list', goal: 'text' },
+    required: ['kind'],
+  });
+  expect([schema.refused, schema.forgettable]).toEqual([[], 'people']);
   mkdirSync(join(dir, 'elsewhere'));
   symlinkSync(join(dir, 'elsewhere'), join(vault, 'People'));
   expect(() => schema.guard(vault)).toThrow('the people folder People/ of the vault is a symbolic link: make it a folder');
@@ -229,14 +234,11 @@ test('schema.json forgettable: a forget takes a note of its folder only, and a v
 });
 
 test('schema.json daily preflight: applyPlan rejects missing Review view or refused daily folder before writing or archiving', async () => {
-  const templates = join(dir, 'templates');
-  mkdirSync(templates);
-  writeFileSync(join(templates, 'core.md'), '# Core\n');
   put('rules.md', '# Rules\n');
   put('inbox/a.txt', 'hello\n');
   const plan = { files: [{ file: 'a.txt', source: 'file a.txt 2026-12-14', add: [{ note: 'projects/a.md', heading: 'Log', lines: ['- 2026-12-14 Filed'] }] }] };
   const runPlan = async () => {
-    for await (const _ of applyPlan(home, vault, templates, plan, '2026-12-14', options)) { /* consume */ }
+    for await (const _ of applyPlan(home, vault, plan, '2026-12-14', options)) { /* consume */ }
   };
   // Missing Review view stops before writing projects/a.md or archiving inbox/a.txt.
   schemaFile({ kinds: log });

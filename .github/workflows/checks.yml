@@ -58,7 +58,7 @@ jobs:
           tar -xzOf "$T"/*.tgz package/package.json | node -e 'const fs = require("node:fs"); const bin = JSON.parse(fs.readFileSync(0, "utf8")).bin; if (JSON.stringify(bin) !== "{\"cvault\":\"dist/cvault.js\"}") throw new Error(`unexpected bin ${JSON.stringify(bin)}`);'
           npm install --global --prefix "$T" "$T"/*.tgz
           test "$("$T/bin/cvault" --version)" = "$(node -p 'require("./packages/cli/package.json").version')"
-          export HOME="$T" SECOND_BRAIN_HOME="$T/config"
+          export HOME="$T" CVAULT_HOME="$T/config"
           "$T/bin/cvault" init --vault "$T/vault" --schema test/fixtures/product/schema.json
 
   # Required check: passes when every needed job passed.

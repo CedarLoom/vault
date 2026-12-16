@@ -1,16 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { LineRecord } from '@vault/schema';
-import { type Addition, append, check, read, records } from '../src/index.ts';
+import { type Addition, append, check, read, recordIssues, records, type Schema } from '../src/index.ts';
 import { parse } from '../src/note.ts';
 import { brain } from './shipped.ts';
 
 // A scratch config folder, team vault, bare remote and second clone per test, with a git identity and config of their own.
-const repo = fileURLToPath(new URL('../../../', import.meta.url));
 let dir: string;
 let vault: string;
 let home: string;
@@ -168,28 +165,24 @@ test('team batch checks the repository it pushes to: a push URL whose default is
   expect([git(pushed, 'rev-parse', 'review'), git(remote, 'for-each-ref', 'refs/heads/review')]).toEqual([head, '']);
 });
 
-test('team decision owner: a decision line takes an owner, and cvault check reports each accepted decision without one in a team vault', async () => {
+test('decision owner: a decision line takes an owner, and a schema that requires it reports each decision without one', async () => {
   profile('personal');
   const [owned] = await append(brain, home, read(vault, path), [
     { kind: 'decision', text: '- Bill monthly [status:: accepted] [owner:: Riya Patel] (source: chat)' },
   ], { client: 'cli' });
   expect(readFileSync(join(vault, path), 'utf8')).toContain(owned!.text);
   const [decision] = records(brain, parse(readFileSync(join(vault, path), 'utf8')), path).filter((item) => item.kind === 'decision');
-  expect(LineRecord.safeParse(decision!.record).error?.issues ?? []).toEqual([]);
-  const templates = join(dir, 'templates');
-  mkdirSync(templates);
-  cpSync(join(repo, 'test/fixtures/product/templates/core.md'), join(templates, 'core.md'));
-  const report = (name: 'personal' | 'team') => check(vault, templates, { date: '2026-12-16', all: true, profile: name });
-  expect([report('team').counts['decision-owner'], report('personal').counts['decision-owner']]).toEqual([0, undefined]);
+  expect(recordIssues(brain, decision!)).toEqual([]);
+  const spec = brain.kinds.decision!;
+  const owner = { ...brain, kinds: { ...brain.kinds, decision: { ...spec, required: [...spec.required!, 'owner'] } } } as Schema;
   writeFileSync(join(vault, 'projects/shop.md'), [
-    '# Shop', '', '## Decisions ##', '', '- Ship in March [status:: accepted] (source: chat)', '- Use one region [status:: superseded] (source: chat)',
+    '# Shop', '', '## Decisions ##', '', '- Ship in March [status:: accepted] (source: chat)',
     '- Keep the cart [status:: accepted] [owner:: Sam Lee] (source: chat)', '```', '# a comment', '- Not a decision [status:: accepted]', '```',
-    '- Price in euros [status::accepted] (source: chat)', '- Ship twice [status:: accepted] [owner:: Sam (source: chat)',
-    '1. Ship in order [status:: accepted] (source: chat)', '- Ship later [status:: accepted] (source: chat [owner:: Alex])', '', '## Log', '',
-    '- 2026-12-01 Talked [status:: accepted] (source: chat)', '',
+    '- Ship later [status:: accepted] (source: chat [owner:: Alex])', '', '## Log', '',
+    '- 2026-12-01 Talked (source: chat)', '',
   ].join('\n'));
-  const owners = (name: 'personal' | 'team') => report(name).findings
-    .filter((f) => f.check === 'decision-owner').map((f) => `${f.path} ${f.detail}`);
-  expect(owners('team')).toEqual([5, 12, 13, 14, 15].map((n) => `projects/shop.md line ${n}`));
-  expect(owners('personal')).toEqual([]);
+  const owners = (one: Schema) => check(vault, one, { date: '2026-12-16' }).findings
+    .filter((f) => f.check === 'record' && f.path === 'projects/shop.md').map((f) => f.detail);
+  expect(owners(owner)).toEqual(['line 5: a decision needs the field owner', 'line 11: a decision needs the field owner']);
+  expect(owners(brain)).toEqual([]);
 });

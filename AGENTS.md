@@ -41,7 +41,7 @@
 ## Every change considers
 
 - Targets: Node.js 26 or later on Linux and macOS. Windows is untested.
-- One config folder (`$SECOND_BRAIN_HOME`) names one vault. No command reads two vaults.
+- One config folder (`$CVAULT_HOME`, else `~/.config/cvault`) names one vault. No command reads two vaults.
 - The vault holds the user's notes: code creates what is missing and never overwrites or deletes a line or file there, apart from the in-place edits of Repo rules.
 - Clean slate: a change that replaces something removes the old form with every reference to it. No shims, fallbacks to old paths or formats, or commented-out code.
 - The vault path check in `packages/core/src/vault.ts`: [macOS privacy block](docs/agents/macos-privacy.md).

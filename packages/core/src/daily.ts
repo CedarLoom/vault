@@ -22,8 +22,10 @@ import { fenced, rowsOf } from './sections.ts';
 import { isDate } from './values.ts';
 import { findTranscript } from './vault.ts';
 
-// The headings of templates/core.md the plan may add lines under, by note folder, with the record kind of each; the
-// `Working with` lines of a people note are a view. Meetings go through meetings, the review is the run's.
+// The headings the plan may add lines under, by note folder, with the record kind of each; the `Working with` lines of
+// a people note are a view. Meetings go through meetings, the review is the run's.
+// shortcut: the folders and headings of the one product with a daily run; read them from schema.json when a second
+// product runs one.
 const HEADINGS: Record<string, Record<string, string>> = {
   projects: { Log: 'log', Tasks: 'task', Decisions: 'decision', Wins: 'achievement', Commitments: 'commitment' },
   people: { 'Working with': 'Working with', Log: 'log' },
@@ -353,7 +355,7 @@ function review(home: string, vault: string, plan: Plan, healthLines: string[]) 
 // line to print as its step is done, and the Error of a part left out, such as a line a rule skips, while the run goes on.
 // A run that stops after the batch leaves the files it did not move in inbox/, each with its hash stored, so a rerun
 // refuses to file one again and takes it only as a duplicate.
-export async function* applyPlan(home: string, vault: string, templates: string, raw: unknown, date: string, options: Options) {
+export async function* applyPlan(home: string, vault: string, raw: unknown, date: string, options: Options) {
   outsideVault(home, vault);
   const schema = loadSchema(vault);
   const checked = checkPlan(home, vault, raw);
@@ -440,7 +442,7 @@ export async function* applyPlan(home: string, vault: string, templates: string,
     yield error as Error;
   }
   if (stopped) throw stopped.error;
-  const health = await healthStep(schema, home, vault, templates, date, archived, options);
+  const health = await healthStep(schema, home, vault, date, archived, options);
   for (const done of health.done) yield `health: ${done.slice(2)}`;
   if (health.uncommitted) yield health.uncommitted;
   const body = review(home, vault, plan, health.lines);

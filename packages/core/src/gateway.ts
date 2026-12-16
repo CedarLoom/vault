@@ -447,7 +447,7 @@ function recordOf(op: Op, client: string, steps: Step[]): Batch {
 
 // The schema's guard of a batch, given the vault's real path `root`, then the refused folders: a note whose path, as it
 // lands through the real folders, starts with a refused folder in any case takes no write, such as through a link or
-// in another case. In a vault that keeps no personal data in its profile, `noPersonal`, the folder of person notes is
+// in another case. In a vault that keeps no personal data, `noPersonal`, the folder of person notes is
 // refused the same way, except to a forget, which removes such a note.
 function fence(schema: Schema, root: string, notes: string[], noPersonal: ReturnType<typeof keepsNoPersonalData>, op: Op) {
   schema.guard(root);
@@ -460,7 +460,7 @@ function fence(schema: Schema, root: string, notes: string[], noPersonal: Return
     const top = relative(root, join(folder, ...missing, name)).split(sep)[0] ?? '';
     if (refused.has(fold(top))) throw new Error(`${note} lands in ${top}/, a folder the vault's schema.json refuses writes to`);
     if (people !== undefined && fold(top) === fold(people)) {
-      throw new Error(`${note} is a person note in ${top}/, and the ${noPersonal!.profile} profile of this vault keeps no personal data: write it in your personal vault`);
+      throw new Error(`${note} is a person note in ${top}/, and this vault keeps no personal data: write it in your personal vault`);
     }
   }
 }
@@ -481,7 +481,7 @@ function fence(schema: Schema, root: string, notes: string[], noPersonal: Return
 // writes nothing to the vault, when a line breaks a rule of the screen, such as a contact detail in a vault that keeps no personal data; ConflictError, and writes nothing, when a note changed after it was read or, for a create, exists;
 // LockError when the lock stays held for `wait` ms; an error, and writes nothing, when the schema is not valid
 // (checkSchema), its guard throws or one of `targets`, the batch's notes, lands in a refused folder or, in a vault
-// whose schema keeps no personal data in its profile, in the folder of person notes (fence), before the screen or under
+// whose schema keeps no personal data, in the folder of person notes (fence), before the screen or under
 // the lock; an error that names the note when its commit
 // failed. A dry run runs the checks of the lines and the notes without the lock and returns the steps' lines. It checks
 // no write access (lock, a read-only note) and writes no note, folder or commit. With `drop`, a line the screen finds is
@@ -502,12 +502,12 @@ async function batch(
   checkSchema(schema);
   const root = outsideVault(home, vault);
   const profile = profileOf(home);
-  const noPersonal = keepsNoPersonalData(schema, profile);
+  const noPersonal = keepsNoPersonalData(schema);
   fence(schema, root, targets, noPersonal, op);
   // Before the validation, whose errors quote the text.
   let found;
   for (;;) {
-    const all = breaking(rules(root), texts(root), noPersonal?.profile);
+    const all = breaking(rules(root), texts(root), noPersonal !== undefined);
     found = all.values().next().value;
     if (found && drop) {
       const { removed, left: more } = drop(new Map([...all].map(([text, { rule }]) => [text, rule])), root);
@@ -551,7 +551,7 @@ async function batch(
       // commit's paths read them again, and a note read before the batch conflicts.
       if (merged) {
         fence(schema, locked, targets, noPersonal, op);
-        if (breaking(rules(locked), texts(locked), noPersonal?.profile).size > 0) {
+        if (breaking(rules(locked), texts(locked), noPersonal !== undefined).size > 0) {
           throw new ConflictError(`${note}: the merged rules.md refuses a line of the batch, which wrote nothing: run it again`);
         }
         list = steps(true, locked);
@@ -613,7 +613,7 @@ const checkClient = (client: string) => {
 };
 
 // Appends the lines to the note of the snapshot, each under its kind's heading with a new block id, and returns them.
-// `home` is the config folder ($SECOND_BRAIN_HOME), which holds the vault lock. Throws RuleError, and writes nothing to
+// `home` is the config folder ($CVAULT_HOME), which holds the vault lock. Throws RuleError, and writes nothing to
 // the vault, when a line breaks a rule of the screen; an error, and writes nothing, for a note the lines cannot go into.
 // The rest is the batch's (batch).
 export async function append(schema: Schema, home: string, snapshot: Snapshot, additions: Addition[], options: Options) {
@@ -871,7 +871,7 @@ export async function writeNotes(
   if (notes.length === 0) return { added: [], changed: [], skipped: [] as string[] };
   // In a vault that keeps no personal data, a view line the core built, which the screen does not read, such as a Health
   // line that names an inbox file, gets each contact detail masked.
-  if (keepsNoPersonalData(schema, profileOf(home))) {
+  if (keepsNoPersonalData(schema)) {
     for (const write of writes) {
       if (write.kind === 'view' && write.screen !== undefined) write.lines = write.lines.map((line) => (write.screen!.includes(line) ? line : masked(line)));
     }

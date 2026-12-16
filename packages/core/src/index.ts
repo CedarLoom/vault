@@ -15,12 +15,11 @@ export {
   type AchievementInput, addAchievement, type DecisionInput, findItem, type Found, previewSupersede,
   type Result, ShapeError, type SupersedePreview, supersedeDecision, type SupersedeResult,
 } from './ops.ts';
-export { noteKind, notePaths } from './paths.ts';
-export { checkSchema, keepsNoPersonalData, loadSchema, parseSchema, type Schema, type VaultRules } from './schema.ts';
+export { notePaths } from './paths.ts';
+export { checkSchema, keepsNoPersonalData, loadSchema, noteKindOf, parseSchema, type Schema, type VaultRules } from './schema.ts';
 export { audit, screenInbox } from './rules.ts';
-export { type Item, normalized, outsideFields, records, type Shape, unfenced } from './records.ts';
-export { coreFields, type Field } from './templates.ts';
+export { type Item, normalized, outsideFields, recordIssues, records, type Shape, unfenced } from './records.ts';
 export {
   checkVaultPath, createStarter, ensureVault, expandHome, isHost, isSessionId, privacyWarning, realPath, type Session,
-  starters, vaultFiles, vaultFolders, writePointer,
+  starters, vaultFolder, writePointer,
 } from './vault.ts';

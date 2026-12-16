@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { supersede, writeNotes } from '../src/gateway.ts';
 import { append, checkSchema, parse, read, records, type Schema } from '../src/index.ts';
+import type { LineForm, Meeting } from '../src/schema.ts';
 
 // A scratch config folder and vault per test, the vault a git repository, and a git identity and config of their own:
 // never the real ones.
@@ -49,8 +50,12 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const schema = (kinds: Schema['kinds'], more: Partial<Schema> = {}): Schema =>
-  ({ kinds, views: {}, listFields: [], guard: () => {}, refused: [], ...more });
+// A schema of the given kinds, a kind with a line form taking no fields unless it names them.
+type Kinds = Record<string, { prefix: string; heading: string } & ({ form: LineForm } | { meeting: Meeting })>;
+const schema = (kinds: Kinds, more: Partial<Schema> = {}): Schema => ({
+  folders: [], files: {}, context: [], properties: {}, notes: {}, views: {}, guard: () => {}, refused: [], ...more,
+  kinds: Object.fromEntries(Object.entries(kinds).map(([name, k]) => [name, 'form' in k ? { fields: {}, required: [], ...k } : k])) as Schema['kinds'],
+});
 const notes = schema({ note: { prefix: 'n', heading: 'Notes', form: 'optionally dated' } });
 const meeting = { level: 3, folder: 'journal', title: /^\d\d:\d\d \S/, form: 'HH:MM title', read: /^(\d{2}:\d{2}) (.*?)(?: \^([A-Za-z0-9-]+))?$/ };
 

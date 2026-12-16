@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
-import { audit, ensureVault, screenInbox } from '../src/index.ts';
+import { audit, screenInbox } from '../src/index.ts';
+import { newVault } from './shipped.ts';
 import { skip } from '../src/rules.ts';
 import { rules, screen } from '../src/screen.ts';
 
@@ -15,7 +16,7 @@ beforeEach(() => {
   vi.stubEnv('HOME', home);
   vi.stubEnv('CLAUDE_CONFIG_DIR', '');
   vi.stubEnv('CODEX_HOME', '');
-  vault = ensureVault(join(home, 'brain'), 'config.json', true);
+  vault = newVault(join(home, 'brain'));
 });
 afterEach(() => {
   vi.unstubAllEnvs();

@@ -1,4 +1,4 @@
-// The config folder ($SECOND_BRAIN_HOME) and the vault its config.json names, for the commands of `cvault`.
+// The config folder ($CVAULT_HOME) and the vault its config.json names, for the commands of `cvault`.
 import { randomBytes } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -6,16 +6,16 @@ import { isAbsolute, join } from 'node:path';
 import { checkVaultPath, type Options, readConfig as readCoreConfig } from '@vault/core';
 import { Config, issueText } from '@vault/schema';
 
-// $SECOND_BRAIN_HOME, else ~/.config/second-brain. A relative config folder is refused.
+// $CVAULT_HOME, else ~/.config/cvault. A relative config folder is refused.
 export function configHome() {
-  const home = process.env.SECOND_BRAIN_HOME || join(homedir(), '.config', 'second-brain');
-  if (!isAbsolute(home)) throw new Error(`SECOND_BRAIN_HOME must be an absolute path: ${home}`);
+  const home = process.env.CVAULT_HOME || join(homedir(), '.config', 'cvault');
+  if (!isAbsolute(home)) throw new Error(`CVAULT_HOME must be an absolute path: ${home}`);
   return home;
 }
 
 export const configFile = () => join(configHome(), 'config.json');
 
-// $SECOND_BRAIN_HOME/config.json as the schema checks it, without checking the vault path on disk, or null when missing.
+// $CVAULT_HOME/config.json as the schema checks it, without checking the vault path on disk, or null when missing.
 export const readConfig = () => readCoreConfig(configHome());
 
 // The options of a write by cvault.
@@ -30,14 +30,14 @@ export function resolveVault(config: Config): Config {
   }
 }
 
-// $SECOND_BRAIN_HOME/config.json as the schema checks it, with its vault as an absolute path that checkVaultPath allows,
+// $CVAULT_HOME/config.json as the schema checks it, with its vault as an absolute path that checkVaultPath allows,
 // or null when there is no config.
 export function loadConfig() {
   const config = readConfig();
   return config === null ? null : resolveVault(config);
 }
 
-// The vault that $SECOND_BRAIN_HOME/config.json names.
+// The vault that $CVAULT_HOME/config.json names.
 export function configuredVault() {
   const config = loadConfig();
   if (config === null) throw new Error(`no config at ${configFile()}; run: cvault init --vault <path>`);
@@ -47,7 +47,7 @@ export function configuredVault() {
 // The text of config.json that updateConfig writes for its keys.
 export const configJson = (data: Record<string, unknown>) => `${JSON.stringify(data, null, 2)}\n`;
 
-// Rewrites $SECOND_BRAIN_HOME/config.json with `change` applied to its keys as stored; the other keys keep their values.
+// Rewrites $CVAULT_HOME/config.json with `change` applied to its keys as stored; the other keys keep their values.
 // The config is written through its real path, so a symlinked config stays a symlink, by a temporary file of its mode
 // and a rename, after a check that it did not change since it was read. The config as read and as changed must pass
 // the schema. Returns the keys as written.

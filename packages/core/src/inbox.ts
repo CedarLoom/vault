@@ -78,10 +78,16 @@ const badFolder = (folder: string) =>
 
 // The files the screen and the daily run read, as paths relative to inbox/: the regular files at its top and in each
 // real subfolder one level down (a project folder or general/), but not in skipped/ or a dot-folder. Symbolic links
-// are left out.
+// are left out. A vault without inbox/ has none.
 export function inboxFiles(vault: string) {
   const inbox = join(vault, 'inbox');
-  const entries = readdirSync(inbox, { withFileTypes: true });
+  let entries;
+  try {
+    entries = readdirSync(inbox, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
   const sub = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && !isSkipped(entry.name));
   return [
     ...entries.filter((entry) => entry.isFile()).map((entry) => entry.name),

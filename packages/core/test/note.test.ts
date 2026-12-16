@@ -15,7 +15,7 @@ test.each([
   [
     'second-brain/ingest/vault/projects/billing.md',
     {
-      front: { lines: ['---\n', 'keywords: [invoice, fees]\n', '---\n'], data: { keywords: ['invoice', 'fees'] } },
+      front: { lines: ['---\n', 'keywords: [invoice, fees]\n', '---\n'], data: { keywords: ['invoice', 'fees'] }, raw: { keywords: '[invoice, fees]' }, links: [] },
       lines: ['\n'],
       sections: [
         { level: 1, title: 'billing', heading: '# billing\n', lines: ['\n'] },
@@ -32,6 +32,8 @@ test.each([
           'relation: stakeholder\n', '---\n',
         ],
         data: { aliases: ['Sam Lee', 'sam.lee@example.com'], org: 'Example GmbH', role: 'Product owner', relation: 'stakeholder' },
+        raw: { aliases: '[Sam Lee, sam.lee@example.com]', org: 'Example GmbH', role: 'Product owner', relation: 'stakeholder' },
+        links: [],
       },
       lines: ['\n'],
       sections: [
@@ -75,7 +77,7 @@ test.each([
     'crlf',
     '---\r\ndate: 2026-12-05\r\n---\r\n# Day\r\n- a\r\n',
     {
-      front: { lines: ['---\r\n', 'date: 2026-12-05\r\n', '---\r\n'], data: { date: '2026-12-05' } },
+      front: { lines: ['---\r\n', 'date: 2026-12-05\r\n', '---\r\n'], data: { date: '2026-12-05' }, raw: { date: '2026-12-05' }, links: [] },
       lines: [],
       sections: [{ level: 1, title: 'Day', heading: '# Day\r\n', lines: ['- a\r\n'] }],
     },
@@ -137,7 +139,7 @@ test.each([
     'byte order mark',
     '\uFEFF---\n# a comment: 1\n---\n## Log ##\n',
     {
-      front: { lines: ['\uFEFF---\n', '# a comment: 1\n', '---\n'], data: {} },
+      front: { lines: ['\uFEFF---\n', '# a comment: 1\n', '---\n'], data: {}, raw: {}, links: [] },
       lines: [],
       sections: [{ level: 2, title: 'Log', heading: '## Log ##\n', lines: [] }],
     },

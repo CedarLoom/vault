@@ -27,7 +27,7 @@ function home() {
   return dir;
 }
 
-const envOf = (dir: string) => ({ PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: join(dir, 'config') });
+const envOf = (dir: string) => ({ PATH: process.env.PATH, HOME: dir, CVAULT_HOME: join(dir, 'config') });
 function run(dir: string, args: string[]) {
   return spawnSync(process.execPath, [cvault, ...args], { env: envOf(dir), encoding: 'utf8' });
 }
@@ -43,7 +43,7 @@ test('cvault add achievement json: prints the line, note and block id, and the n
   expect([result.stderr, result.status]).toEqual(['', 0]);
   const printed = JSON.parse(result.stdout);
   expect({ ...printed, id: printed.id.replace(/^a[0-9a-z]+$/, 'aid') }).toEqual({
-    note: 'projects/shop.md', id: 'aid', line: 5, text: `- 2026-12-13 Shipped the shop [type:: win] [kind:: delivery] (source: chat) ^${printed.id}`,
+    note: 'projects/shop.md', id: 'aid', line: 5, text: `- 2026-12-13 Shipped the shop [kind:: delivery] (source: chat) ^${printed.id}`,
   });
   expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Wins\n\n${printed.text}\n`);
 
@@ -53,7 +53,7 @@ test('cvault add achievement json: prints the line, note and block id, and the n
   // A line the core refuses, and a call without a required option.
   const refused = run(dir, ['add', 'achievement', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', 'Paid', '--kind', 'heroics', '--source', 'chat']);
   expect([refused.stdout, refused.stderr, refused.status]).toEqual([
-    '', 'cvault add achievement: an achievement fields: kind: Invalid option: expected one of "delivery"|"collaboration"|"docs"|"company"|"learned"\n', 1,
+    '', 'cvault add achievement: an achievement line breaks its kind: the field kind is none of delivery, collaboration, docs, company, learned: heroics\n', 1,
   ]);
   expect(run(dir, ['add', 'achievement', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', 'Paid', '--source', 'chat']).status).toBe(2);
   // An option of one value given twice would lose the first.
@@ -61,11 +61,37 @@ test('cvault add achievement json: prints the line, note and block id, and the n
   expect(note(dir, 'projects/shop.md')).toBe(`# Shop\n\n## Wins\n\n${printed.text}\n`);
 });
 
+test('cvault add achievement scope evidence goal: writes one line with the three fields, a goal by name', () => {
+  const dir = home();
+  const result = run(dir, [
+    'add', 'achievement', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', 'Cut the build time', '--kind', 'delivery',
+    '--scope', 'team', '--evidence', 'measured', '--goal', 'Fast builds', '--source', 'chat',
+  ]);
+  expect([ids(result.stdout), result.stderr, result.status]).toEqual(['added projects/shop.md:5 ^aid\n', '', 0]);
+  expect(ids(note(dir, 'projects/shop.md'))).toBe(
+    '# Shop\n\n## Wins\n\n- 2026-12-13 Cut the build time [kind:: delivery] [scope:: team] [evidence:: measured] [goal:: Fast builds] (source: chat) ^aid\n',
+  );
+});
+
+test('cvault add achievement refuses scope evidence goal outside the schema, and writes nothing', () => {
+  const dir = home();
+  const args = ['add', 'achievement', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', 'Shipped', '--kind', 'delivery', '--source', 'chat'];
+  for (const [option, value, refusal] of [
+    ['--scope', 'wide', 'the field scope is none of self, team, org, company: wide'],
+    ['--evidence', 'sure', 'the field evidence is none of measured, observed, claimed: sure'],
+    ['--goal', 'a]b', "an achievement's goal is a goal id or name without [, ] or a colon: a]b"],
+  ]) {
+    const refused = run(dir, [...args, option!, value!]);
+    expect([refused.stdout, refused.stderr.includes(refusal!), refused.status], option).toEqual(['', true, 1]);
+  }
+  expect(note(dir, 'projects/shop.md')).toBe('# Shop\n');
+});
+
 test('cvault add achievement: a value that starts with a dash after its option, as in --text -1', () => {
   const dir = home();
   const result = run(dir, ['add', 'achievement', '--note', 'projects/shop.md', '--date', '2026-12-13', '--text', '-20% load time', '--kind', 'delivery', '--source', 'chat']);
   expect([ids(result.stdout), result.stderr, result.status]).toEqual(['added projects/shop.md:5 ^aid\n', '', 0]);
-  expect(ids(note(dir, 'projects/shop.md'))).toBe('# Shop\n\n## Wins\n\n- 2026-12-13 -20% load time [type:: win] [kind:: delivery] (source: chat) ^aid\n');
+  expect(ids(note(dir, 'projects/shop.md'))).toBe('# Shop\n\n## Wins\n\n- 2026-12-13 -20% load time [kind:: delivery] (source: chat) ^aid\n');
 });
 
 test('cvault add achievement writes a win with a field given twice; the old add, derived add, task tick and evidence commands are gone', () => {
@@ -75,7 +101,7 @@ test('cvault add achievement writes a win with a field given twice; the old add,
     '--seen', 'Sam Lee', '--seen', 'Ana', '--criterion', 'Impact', '--source', 'chat',
   ]);
   expect([ids(result.stdout), result.stderr, result.status]).toEqual(['added daily/2026-12-13.md:5 ^aid\n', '', 0]);
-  const daily = '# 2026-12-13\n\n## Wins\n\n- 2026-12-13 Shipped the shop [type:: win] ' +
+  const daily = '# 2026-12-13\n\n## Wins\n\n- 2026-12-13 Shipped the shop ' +
     '[kind:: delivery] [seen:: Sam Lee] [seen:: Ana] [criterion:: Impact] (source: chat) ^aid\n';
   expect(ids(note(dir, 'daily/2026-12-13.md'))).toBe(daily);
   // The old add of an achievement, a section and a task, derived add, task tick and evidence are no command; `cvault add`

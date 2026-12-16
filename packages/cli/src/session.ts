@@ -1,10 +1,10 @@
-// `cvault session start|end`, which hooks/hook.mjs runs on each host's session start and end.
-//   cvault session start --templates <folder> --schema <file>
-//                                           reads one session as JSON on stdin, {folders}, writes the vault's
-//                                           schema.json from the file when it has none, and prints the context it
-//                                           starts with: the vault, the core file of the plugin's templates folder, and
-//                                           the user's rules and goals. An error, such as of the vault's schema.json,
-//                                           goes into that text, so the agent can tell the user.
+// `cvault session start|end`, which a product's hooks run on each host's session start and end.
+//   cvault session start --schema <file>     reads one session as JSON on stdin, {folders}, writes the vault's
+//                                           schema.json from the file when it has none, creates what is missing of
+//                                           the vault, and prints the context it starts with: `vault: <path> (config
+//                                           <file>).`, then the root files the schema's context names, in order. An
+//                                           error, such as of the vault's schema.json, goes into that text, so the
+//                                           agent can tell the user.
 //   cvault session end                          reads one session as JSON on stdin, {host, sessionId, transcriptPath, cwd,
 //                                           folders, once}, and leaves one pointer to it in the vault's inbox/.
 // The pointer names the session and its transcript; it copies nothing from it. The config's sessions key turns both
@@ -12,41 +12,48 @@
 // no pointer, and touches neither the vault nor the config folder. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { createSchema, ensureVault, expandHome, isHost, isSessionId, loadSchema, realPath, writePointer } from '@vault/core';
+import { createSchema, ensureVault, expandHome, isHost, isSessionId, loadSchema, realPath, vaultFolder, writePointer } from '@vault/core';
 import type { Config } from '@vault/schema';
 import { configFile, configHome, readConfig, resolveVault } from './config.ts';
 
-// The user's rules and goals, so every skill and the daily run work by them.
+// The root files the schema's context names, so every skill and the daily run work by them; a missing one is left out.
 // room: the characters the rest of the context leaves below the cut.
-function guide(vault: string, room: number) {
-  const how = 'Follow the rules in all work on the vault and its notes; weigh the work against the goals.';
-  let text;
+function guide(vault: string, files: readonly string[], room: number) {
+  const how = 'Follow these files in all work on the vault and its notes.';
+  let texts;
   try {
-    text = `${how}\n\n${['rules.md', 'goals.md'].map((name) => readFileSync(join(vault, name), 'utf8').trim()).join('\n\n')}`;
+    texts = files.flatMap((name) => {
+      try {
+        return [readFileSync(join(vault, name), 'utf8').trim()];
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        throw error;
+      }
+    });
   } catch (error) {
-    return `second-brain: cannot load the rules and goals: ${(error as Error).message}. Tell the user, and work on the vault only once they are fixed.`;
+    return `cvault: cannot load ${files.join(', ')}: ${(error as Error).message}. Tell the user, and work on the vault only once they are fixed.`;
   }
+  if (texts.length === 0) return '';
+  const text = `${how}\n\n${texts.join('\n\n')}`;
   // Claude Code cuts hook context over 10,000 characters to a preview, so longer files are named instead.
-  return text.length < room ? text : `Read ${join(vault, 'rules.md')} and ${join(vault, 'goals.md')} before any work on the vault. ${how}`;
+  return text.length < room ? text : `Read ${files.map((name) => join(vault, name)).join(', ')} before any work on the vault. ${how}`;
 }
 
-// The context line a session starts with, empty for a session outside the sessions key. It never throws: an error is
+// The context a session starts with, empty for a session outside the sessions key. It never throws: an error is
 // surfaced to the session.
-async function start(dir: string, schema: string, folders: unknown) {
+async function start(schema: string, folders: unknown) {
   try {
     const parsed = readConfig();
-    if (parsed === null) {
-      return `second-brain: no vault set up yet (no ${configFile()}). When the user asks for one, have them run the second-brain brain-setup skill (/second-brain:brain-setup in Claude Code and Copilot CLI, $brain-setup in Codex, /brain-setup in Antigravity).`;
-    }
+    if (parsed === null) return `cvault: no vault set up yet (no ${configFile()}). Set one up when the user asks: cvault init --vault <path> --schema <file>.`;
     if (outside(parsed.sessions, folders)) return '';
-    const config = resolveVault(parsed);
-    const vault = ensureVault(config.vault, configFile());
+    const vault = vaultFolder(resolveVault(parsed).vault, configFile());
     await createSchema(configHome(), vault, schema, { client: 'cvault' });
-    loadSchema(vault);
-    const head = `second-brain vault: ${vault} (config ${configFile()}).\nsecond-brain core: file ${join(dir, 'core.md')}.`;
-    return `${head}\n\n${guide(config.vault, 9000 - head.length)}`;
+    ensureVault(vault, configFile());
+    const head = `vault: ${vault} (config ${configFile()}).`;
+    const context = guide(vault, loadSchema(vault).context, 9000 - head.length);
+    return context === '' ? head : `${head}\n\n${context}`;
   } catch (error) {
-    return `second-brain: ${(error as Error).message}`;
+    return `cvault: ${(error as Error).message}`;
   }
 }
 
@@ -88,7 +95,7 @@ function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = fal
   // A later end has nothing to write, so it needs no vault.
   if (mark !== null && existsSync(mark)) return;
   // A missing vault fails before the mark, so the next end after it is back writes the pointer.
-  ensureVault(config.vault, configFile());
+  vaultFolder(config.vault, configFile());
   if (mark !== null) {
     mkdirSync(join(configHome(), host), { recursive: true });
     try {
@@ -107,7 +114,7 @@ function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = fal
   }
 }
 
-const usage = 'usage: cvault session start --templates <folder> --schema <file> | cvault session end';
+const usage = 'usage: cvault session start --schema <file> | cvault session end';
 
 // The session JSON object on stdin.
 function input(): Record<string, unknown> {
@@ -117,16 +124,15 @@ function input(): Record<string, unknown> {
 }
 
 export async function session(args: string[]): Promise<number> {
-  const [step, flag, dir, schemaFlag, schema, ...rest] = args;
-  const starts = step === 'start' && flag === '--templates' && dir !== undefined && schemaFlag === '--schema' && schema !== undefined &&
-    rest.length === 0;
+  const [step, flag, schema, ...rest] = args;
+  const starts = step === 'start' && flag === '--schema' && schema !== undefined && rest.length === 0;
   if (!starts && (step !== 'end' || args.length !== 1)) {
     console.error(usage);
     return 2;
   }
   try {
     if (starts) {
-      const line = await start(dir, schema, input().folders);
+      const line = await start(schema, input().folders);
       if (line !== '') console.log(line);
     } else end(input());
   } catch (error) {

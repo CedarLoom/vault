@@ -8,20 +8,16 @@ import { applyPlan, duplicates, localDate, transcripts } from '../src/index.ts';
 import { withSchema } from './shipped.ts';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
-// A scratch config folder, vault and templates folder per test, and a git identity and config of their own.
+// A scratch config folder and vault per test, and a git identity and config of their own.
 let dir: string;
 let vault: string;
 let home: string;
-let templates: string;
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'daily-')));
   vault = join(dir, 'vault');
   home = join(dir, 'home');
-  templates = join(dir, 'templates');
   for (const folder of ['projects', 'daily', 'inbox/web-shop', 'archive', 'people', 'research']) mkdirSync(join(vault, folder), { recursive: true });
   mkdirSync(home);
-  mkdirSync(templates);
-  cpSync(join(repo, 'test/fixtures/product/templates/core.md'), join(templates, 'core.md'));
   withSchema(vault);
   writeFileSync(join(dir, 'gitconfig'), '');
   vi.stubEnv('HOME', dir);
@@ -40,7 +36,7 @@ afterEach(() => {
 const git = (...args: string[]) => spawnSync('git', ['-C', vault, ...args], { encoding: 'utf8' });
 const run = async (plan: unknown) => {
   const out: string[] = [];
-  for await (const line of applyPlan(home, vault, templates, plan, '2026-12-14', { client: 'test' })) out.push(String(line));
+  for await (const line of applyPlan(home, vault, plan, '2026-12-14', { client: 'test' })) out.push(String(line));
   return out;
 };
 
@@ -94,7 +90,7 @@ test('a run whose move commit fails reports it, and its archived hash row is sto
   const out: string[] = [];
   const plan = { files: [{ file: 'a.txt', source: 'file a.txt 2026-12-14' }] };
   await expect((async () => {
-    for await (const line of applyPlan(home, vault, templates, plan, '2026-12-14', { client: 'test' })) out.push(String(line));
+    for await (const line of applyPlan(home, vault, plan, '2026-12-14', { client: 'test' })) out.push(String(line));
   })()).rejects.toThrow(/not committed/);
   expect(out.slice(0, 2)).toEqual(['archived a.txt to archive/2026-12-14/a.txt', expect.stringMatching(/^Error: 1 inbox file moved but not committed: git commit failed/)]);
   expect(readFileSync(join(home, 'filed-hashes.txt'), 'utf8')).toMatch(/^([0-9a-f]{64})\tinbox\/a\.txt\n\1\tarchive\/2026-12-14\/a\.txt\n$/);
@@ -238,7 +234,7 @@ test('an inbox file that changed after the plan was checked stays in inbox/, and
   writeFileSync(join(vault, 'inbox/b.txt'), 'b');
   const add = [{ note: 'projects/web-shop.md', heading: 'Log', lines: ['- 2026-12-06 A'] }];
   const out: string[] = [];
-  for await (const line of applyPlan(home, vault, templates, {
+  for await (const line of applyPlan(home, vault, {
     files: [{ file: 'a.txt', source: 'file a.txt 2026-12-06', add }, { file: 'b.txt', source: 'file b.txt 2026-12-06', add: [{ ...add[0], lines: ['- 2026-12-06 B'] }] }],
   }, '2026-12-14', { client: 'test' })) {
     out.push(String(line));

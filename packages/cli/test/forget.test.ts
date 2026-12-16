@@ -13,7 +13,7 @@ const scratch: string[] = [];
 afterEach(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 function run(dir: string, args: string[], input = '') {
-  const env = { PATH: process.env.PATH, HOME: dir, SECOND_BRAIN_HOME: join(dir, 'config') };
+  const env = { PATH: process.env.PATH, HOME: dir, CVAULT_HOME: join(dir, 'config') };
   return spawnSync(process.execPath, [cvault, ...args], { env, encoding: 'utf8', input });
 }
 

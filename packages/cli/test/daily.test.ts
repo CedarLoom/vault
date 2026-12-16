@@ -32,14 +32,14 @@ function vaultOf() {
     utimesSync(to, old, old);
   }
   withSchema(vault);
-  const env = { PATH: process.env.PATH, HOME: home, SECOND_BRAIN_HOME: join(home, 'config'), ...(process.env.TZ && { TZ: process.env.TZ }) };
+  const env = { PATH: process.env.PATH, HOME: home, CVAULT_HOME: join(home, 'config'), ...(process.env.TZ && { TZ: process.env.TZ }) };
   const run = (...args: string[]) => spawnSync(process.execPath, [cvault, ...args], { env, encoding: 'utf8' });
   return { home, vault, run };
 }
 
 test('daily apply golden: cvault daily apply on the golden plan writes what the script wrote, each record line with a block id', () => {
   const { vault, run } = vaultOf();
-  const r = run('daily', 'apply', join(golden, 'plan.json'), '--dir', join(repo, 'test/fixtures/product'));
+  const r = run('daily', 'apply', join(golden, 'plan.json'));
   expect(r.status, r.stderr).toBe(0);
   const ids = /( \^[a-z][0-9a-z]{6})$/gm;
   const got = Object.fromEntries(files(vault).filter((file) => file !== 'schema.json').map((file) => [file.replaceAll(today(), 'DATE'), readFileSync(join(vault, file), 'utf8').replaceAll(today(), 'DATE')]));

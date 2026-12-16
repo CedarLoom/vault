@@ -1,10 +1,10 @@
-// The schema of a vault the write gateway and records read: its record kinds, its views and the guard of its batches.
-// The gateway names no kind, view or folder of its own; the caller passes the schema, which loadSchema reads from the
-// vault's schema.json (packages/schema VaultSchema).
+// The schema of a vault the core reads: its folders and root files, its note kinds and front matter types, its record
+// kinds with their fields, its views and the guard of its batches. The core names no kind, view or folder of its own;
+// the caller passes the schema, which loadSchema reads from the vault's schema.json (packages/schema VaultSchema).
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { issueText, VaultSchema } from '@vault/schema';
+import { issueText, type PropertyType, VaultSchema } from '@vault/schema';
 import { parse } from './note.ts';
 
 // How the text of a record's list line reads: with a checkbox such as `- [ ]`, after a YYYY-MM-DD date, after an
@@ -14,9 +14,19 @@ export type LineForm = 'checkbox' | 'dated' | 'optionally dated' | 'fields';
 // `folder` named by its date, <folder>/<YYYY-MM-DD>.md, whose date it takes. `title` is the form of the heading's text
 // as a write gives it and `form` that form as an error names it; `read` reads the text into its time, title and block id.
 export type Meeting = { level: number; folder: string; title: RegExp; form: string; read: RegExp };
-// A record kind: the block id prefix of its lines and the level-2 heading they go under, with its line form or, for
-// the meeting kind, its meeting.
-export type KindSpec = { prefix: string; heading: string } & ({ form: LineForm; meeting?: undefined } | { meeting: Meeting; form?: undefined });
+// The value of an inline field: one text, one date, a list of texts, or one of the listed values.
+export type FieldType = 'text' | 'date' | 'list' | readonly string[];
+// A record kind: the block id prefix of its lines and the level-2 heading they go under, with its line form, its inline
+// fields and the fields a line needs (a list: one of them), or, for the meeting kind, its meeting.
+export type KindSpec = { prefix: string; heading: string } & (
+  | { form: LineForm; fields: Readonly<Record<string, FieldType>>; required: readonly (string | readonly string[])[]; meeting?: undefined }
+  | { meeting: Meeting; form?: undefined; fields?: undefined; required?: undefined }
+);
+// A note kind: the notes whose vault-relative path `path` matches, the front matter properties each needs, the values a
+// property may take, the days after which a note without a commit is stale, and whether another note must link to it.
+export type NoteKind = {
+  path: RegExp; required: readonly string[]; values: Readonly<Record<string, readonly string[]>>; staleDays?: number; linked: boolean;
+};
 // A view: lines without block ids under its heading, in the notes whose path `notes.path` matches, its first group a
 // valid YYYY-MM-DD date when `notes.date`; `notes.label` names those notes in an error. Each line has the form `line`.
 // It goes at the note's end as a new section of its heading, or under the heading path `under`, with `empty` as the
@@ -26,25 +36,36 @@ export type ViewSpec = {
   line: RegExp;
   place: { at: 'end' } | { under: string[]; empty?: string; max?: { lines: number; why: string } };
 };
-// `listFields` are the fields a record reads as a list also with one value. `guard`, given the vault's real path,
-// throws to refuse a batch: it runs before the screen and again under the vault lock, as does the check of `refused`,
-// the top-level folders, in any case, whose notes take no write. `forgettable` names the one folder of person notes,
-// whose notes `cvault forget` deletes, if any; `noPersonalData` the profiles in which the vault keeps no personal data
+// `folders` are the top-level folders init and ensure create, `files` the root files they create with their text when
+// missing, `context` the root files a session starts with. `properties` types the front matter keys; `notes` holds the
+// note kinds, the first whose path matches a note being its kind. `guard`, given the vault's real path, throws to
+// refuse a batch: it runs before the screen and again under the vault lock, as does the check of `refused`, the
+// top-level folders, in any case, whose notes take no write. `forgettable` names the one folder of person notes, whose
+// notes `cvault forget` deletes, if any; `noPersonalData` marks a vault that keeps no personal data
 // (keepsNoPersonalData).
 export type Schema = {
+  folders: readonly string[];
+  files: Readonly<Record<string, string>>;
+  context: readonly string[];
+  properties: Readonly<Record<string, PropertyType>>;
+  notes: Readonly<Record<string, NoteKind>>;
   kinds: Readonly<Record<string, KindSpec>>;
   views: Readonly<Record<string, ViewSpec>>;
-  listFields: readonly string[];
   guard: (root: string) => void;
   refused: readonly string[];
   forgettable?: string;
-  noPersonalData?: readonly string[];
+  noPersonalData?: boolean;
 };
 
-// The rule of a vault whose schema keeps no personal data in the profile `profile`: the profile, which a refusal names,
-// and the folder of person notes it refuses, if the schema has one. Undefined when the vault keeps personal data.
-export const keepsNoPersonalData = (schema: Schema, profile: string) =>
-  schema.noPersonalData?.includes(profile) ? { profile, folder: schema.forgettable } : undefined;
+// The rule of a vault whose schema keeps no personal data: the folder of person notes it refuses, if the schema has
+// one. Undefined when the vault keeps personal data.
+export const keepsNoPersonalData = (schema: Schema) => (schema.noPersonalData ? { folder: schema.forgettable } : undefined);
+
+// The note kind of a vault-relative path with its name, the first whose path matches, or undefined for a plain note.
+export function noteKindOf(schema: Schema, path: string) {
+  const found = Object.entries(schema.notes).find(([, kind]) => kind.path.test(path.normalize('NFC')));
+  return found && { name: found[0], ...found[1] };
+}
 
 // A text the gateway writes as one line or heading: not empty, without a line break, not starting with `#`.
 const oneLine = (text: string) => text !== '' && !/[\r\n]/.test(text) && !text.startsWith('#');
@@ -98,6 +119,7 @@ export function checkSchema(schema: Schema) {
       throw new Error(`the view ${view} has a heading path or empty line with a line break`);
     }
   }
+  for (const [kind, { path }] of Object.entries(schema.notes)) stateless(`the path of the note kind ${kind}`, path);
 }
 
 // The meeting kind of the schema with its name, or undefined when it has none.
@@ -109,8 +131,7 @@ export function meetingOf(schema: Schema) {
 // A schema loaded from a vault: `hash` is the sha256 of schema.json, so a change of it rebuilds the index.
 export type VaultRules = Schema & { hash: string };
 
-const noSchema = (vault: string) =>
-  `no schema.json in the vault ${vault}: run the brain-setup skill, or cvault init --vault ${vault} --schema <file>`;
+const noSchema = (vault: string) => `no schema.json in the vault ${vault}: run cvault init --vault ${vault} --schema <file>`;
 
 // Zod's z.record drops an own "__proto__" key without checking it; refuse it anywhere in the parsed JSON so no
 // schema rule is silently ignored.
@@ -140,7 +161,7 @@ export function parseSchema(text: string, file: string): VaultRules {
     const first = parsed.error.issues[0];
     throw new Error(`${file}: ${first ? issueText('', first) : parsed.error.message}`);
   }
-  const { kinds, views, fields, folders, noPersonalData } = parsed.data;
+  const { kinds, views, folders, files, context, properties, notes, noPersonalData } = parsed.data;
   const regex = (what: string, source: string) => {
     try {
       return new RegExp(source);
@@ -157,7 +178,26 @@ export function parseSchema(text: string, file: string): VaultRules {
     if (!rule.noSymlink) throw new Error(`${file}: the forgettable folder ${name} needs noSymlink`);
   }
   const linked = rules.filter(([, rule]) => rule.noSymlink).map(([name]) => name);
+  for (const [kind, spec] of Object.entries(kinds)) {
+    if ('meeting' in spec) continue;
+    for (const field of spec.required.flat()) {
+      if (!Object.hasOwn(spec.fields, field)) throw new Error(`${file}: kinds.${kind}.required names ${field}, which is none of its fields`);
+    }
+  }
+  for (const [kind, spec] of Object.entries(notes)) {
+    for (const key of [...(spec.required ?? []), ...Object.keys(spec.values ?? {})]) {
+      if (!Object.hasOwn(properties, key)) throw new Error(`${file}: notes.${kind} names the property ${key}, which properties lacks`);
+    }
+  }
   const schema: VaultRules = {
+    folders: Object.keys(folders),
+    files,
+    context,
+    properties,
+    notes: Object.fromEntries(Object.entries(notes).map(([kind, spec]) => [kind, {
+      path: regex(`notes.${kind}.path`, spec.path), required: spec.required ?? [], values: spec.values ?? {},
+      ...(spec.staleDays !== undefined && { staleDays: spec.staleDays }), linked: spec.linked ?? false,
+    }])),
     kinds: Object.fromEntries(Object.entries(kinds).map(([kind, spec]) => [kind, 'meeting' in spec ? {
       ...spec,
       meeting: {
@@ -168,7 +208,6 @@ export function parseSchema(text: string, file: string): VaultRules {
     views: Object.fromEntries(Object.entries(views).map(([view, spec]) => [view, {
       ...spec, notes: { ...spec.notes, path: regex(`views.${view}.notes.path`, spec.notes.path) }, line: regex(`views.${view}.line`, spec.line),
     }])),
-    listFields: fields,
     // A folder behind a symbolic link, by its name in any case or Unicode normalization, as macOS finds it.
     guard: (root) => {
       const fold = (s: string) => s.normalize('NFC').toLowerCase();

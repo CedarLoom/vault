@@ -15,29 +15,26 @@ afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force
 // A note's text without the block ids the core gives its record lines.
 const bare = (text: string) => text.replace(/ \^[a-z][0-9a-z]{6}$/gm, '');
 
-// A scratch HOME with a vault at ~/brain and a plugin folder holding core.md.
+// A scratch HOME with a vault at ~/brain.
 function scratch() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'second-brain-')));
   dirs.push(home);
-  const plugin = join(home, 'plugin');
-  mkdirSync(join(plugin, 'templates'), { recursive: true });
-  cpSync(join(root, 'test/fixtures/product/templates/core.md'), join(plugin, 'templates/core.md'));
   // No git identity, so init starts no repository and the run writes no commit, on every machine.
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tuseConfigOnly = true\n');
   const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', ...(process.env.TZ && { TZ: process.env.TZ }) };
   const cvaultRun = (args: string[]) => spawnSync(process.execPath, [cvault, ...args], { env, encoding: 'utf8' });
   assert.equal(cvaultRun(['init', '--schema', schemaFile, '--vault', '~/brain']).status, 0);
-  writeFileSync(join(home, '.config/second-brain/config.json'), JSON.stringify({ vault: '~/brain' }));
+  writeFileSync(join(home, '.config/cvault/config.json'), JSON.stringify({ vault: '~/brain' }));
   const vault = join(home, 'brain');
   const planFile = join(home, 'plan.json');
   const daily = (command: 'duplicates' | 'transcripts') => cvaultRun(['daily', command]);
   const apply = (plan: unknown) => {
     writeFileSync(planFile, JSON.stringify(plan));
-    return cvaultRun(['daily', 'apply', planFile, '--dir', plugin]);
+    return cvaultRun(['daily', 'apply', planFile]);
   };
   const at = (p: string) => join(vault, p);
   const readNote = (p: string) => bare(readFileSync(at(p), 'utf8'));
-  return { home, vault, plugin, at, readNote, apply, daily };
+  return { home, vault, at, readNote, apply, daily };
 }
 
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -132,9 +129,9 @@ test('two mails and a session pointer give project notes, a meeting, a fix, arch
     '- [projects/web-shop.md](<../projects/web-shop.md>): Customer data stays out of notes (source: rules.md)', '',
     '### Duplicates', '', '- None', '',
   ].join('\n');
-  const health = '\n### Health\n\n- Ok: 7 notes checked, inbox 2 files, 4 findings (cvault check lists them).\n';
+  const health = '\n### Health\n\n- Ok: 7 notes checked, inbox 2 files, 6 findings (cvault check lists them).\n';
   // A later run checks the review note too.
-  const ok = '\n### Health\n\n- Ok: 8 notes checked, inbox 2 files, 4 findings (cvault check lists them).\n';
+  const ok = '\n### Health\n\n- Ok: 8 notes checked, inbox 2 files, 6 findings (cvault check lists them).\n';
   assert.equal(readNote(`daily/${day}.md`), `# ${day}\n\n${review}${health}`);
 
   // A conflict line that breaks a rule is left out of the review, and the run says so and goes on; a later run's audit
@@ -446,7 +443,7 @@ test('the Health step makes only its fix, never over a file, reports the other f
   const moved = `- Done H-893b9c55: moved "inbox/notes.txt" to "archive/${day}/notes-1.txt"`;
   const block = after[`daily/${day}.md`].split('### Health\n\n')[1].split('\n');
   assert.deepEqual(block.slice(0, 2), [
-    '- Ok: 9 notes checked, inbox 1 files, 10 findings (cvault check lists them).', moved,
+    '- Ok: 9 notes checked, inbox 1 files, 4 findings (cvault check lists them).', moved,
   ]);
 
   // The next run changes no note either.
@@ -602,7 +599,7 @@ test('a sync conflict copy stays in the inbox, unfiled and counted, and every He
 test('a file whose content was filed before, or that another file of the run holds, is listed and archived unread and counted', () => {
   const { home, at, apply, readNote, daily } = scratch();
   const day = today();
-  const hashes = join(home, '.config/second-brain/filed-hashes.txt');
+  const hashes = join(home, '.config/cvault/filed-hashes.txt');
   writeFileSync(at('inbox/export-2026-12-01.txt'), 'Call Sam.\r\nBook the room.  \r\n\r\n');
   assert.equal(apply({ files: [{ file: 'export-2026-12-01.txt', source: 'file export-2026-12-01.txt 2026-12-01' }] }).status, 0);
   const first = readFileSync(hashes, 'utf8');
@@ -662,7 +659,7 @@ test('a file whose content was filed before, or that another file of the run hol
   ].join('\n')));
   assert.equal(apply({ files: [] }).status, 0);
   assert.deepEqual(readdirSync(at('inbox')).sort(), ['contract.pdf', 'm1.msg', 'm2.msg', 'n1.txt', 'n2.txt', 'web-shop']);
-  assert.equal(readdirSync(join(home, '.config/second-brain')).includes('filed-hashes.txt'), true);
+  assert.equal(readdirSync(join(home, '.config/cvault')).includes('filed-hashes.txt'), true);
   assert.equal(existsSync(at('filed-hashes.txt')), false);
   assert.equal(statSync(hashes).mode & 0o777, 0o600);
 });
@@ -670,7 +667,7 @@ test('a file whose content was filed before, or that another file of the run hol
 test('the duplicates list goes on past an unreadable file, leaves out sync conflict copies and their originals, and names the first stored row', () => {
   const { home, at, daily } = scratch();
   const same = '2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42';
-  writeFileSync(join(home, '.config/second-brain/filed-hashes.txt'), `${same}\tarchive/2026-12-01/first.txt\n${same}\tarchive/2026-12-02/second.txt\n`);
+  writeFileSync(join(home, '.config/cvault/filed-hashes.txt'), `${same}\tarchive/2026-12-01/first.txt\n${same}\tarchive/2026-12-02/second.txt\n`);
   for (const d of ['2026-12-01', '2026-12-02']) mkdirSync(at(`archive/${d}`), { recursive: true });
   writeFileSync(at('archive/2026-12-01/first.txt'), 'Same');
   writeFileSync(at('archive/2026-12-02/second.txt'), 'Same');
@@ -697,7 +694,7 @@ test('a row whose archived file left the vault, as after a restore, counts no mo
   assert.equal(listed.stdout, '');
   const r = apply({ files: [{ file: 'again.txt', source: 'file again.txt 2026-12-09' }] });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(readFileSync(join(home, '.config/second-brain/filed-hashes.txt'), 'utf8').split('\n')[3], `2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tarchive/${day}/again.txt`);
+  assert.equal(readFileSync(join(home, '.config/cvault/filed-hashes.txt'), 'utf8').split('\n')[3], `2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tarchive/${day}/again.txt`);
 });
 
 test('a long run of blanks or line breaks in an inbox file is hashed in linear time', () => {
@@ -713,7 +710,7 @@ test('a long run of blanks or line breaks in an inbox file is hashed in linear t
 
 test('a plan that files known content, files one content twice or names a duplicate it cannot back changes nothing', () => {
   const { home, at, apply } = scratch();
-  const hashes = join(home, '.config/second-brain/filed-hashes.txt');
+  const hashes = join(home, '.config/cvault/filed-hashes.txt');
   writeFileSync(at('inbox/old.txt'), 'Same\n');
   assert.equal(apply({ files: [{ file: 'old.txt', source: 'file old.txt 2026-12-01' }] }).status, 0);
   const stored = readFileSync(hashes, 'utf8');
@@ -752,12 +749,12 @@ test('a file whose move fails stays in the inbox with its duplicate, and its sto
   assert.match(r.stderr, /EACCES/);
   assert.doesNotMatch(r.stdout, /archived/);
   assert.deepEqual(readdirSync(at('inbox')).sort(), ['d.txt', 'w']);
-  assert.equal(readFileSync(join(home, '.config/second-brain/filed-hashes.txt'), 'utf8'), '2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tinbox/w/a.txt\n');
+  assert.equal(readFileSync(join(home, '.config/cvault/filed-hashes.txt'), 'utf8'), '2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tinbox/w/a.txt\n');
   assert.equal(daily('duplicates').stdout, '["d.txt","inbox/w/a.txt"]\n["w/a.txt","inbox/w/a.txt"]\n');
   // Archived as a duplicate of its own inbox row, the file gets its archived row, which the review names.
   const again = apply({ files: [{ file: 'd.txt', duplicate: true }, { file: 'w/a.txt', duplicate: true }] });
   assert.equal(again.status, 0, again.stderr);
-  assert.equal(readFileSync(join(home, '.config/second-brain/filed-hashes.txt'), 'utf8'), '2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tinbox/w/a.txt\n' +
+  assert.equal(readFileSync(join(home, '.config/cvault/filed-hashes.txt'), 'utf8'), '2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tinbox/w/a.txt\n' +
     `2a98b1deb68c7223d1367ad0671045f6835d960785aa24ebf18a69d64900cd42\tarchive/${day}/w/a.txt\n`);
   assert.ok(readNote(`daily/${day}.md`).includes(`- 2 inbox files held content filed before, archived unread: d.txt, same as archive/${day}/w/a.txt; w/a.txt, same as archive/${day}/w/a.txt.`));
 });
@@ -914,7 +911,7 @@ test('cvault daily refuses a config with a bad value', () => {
     ['vault', 'brain', /vault: Invalid string/], ['vault', '~', /a folder of its own/],
   ]) {
     const { home, daily } = scratch();
-    const file = join(home, '.config/second-brain/config.json');
+    const file = join(home, '.config/cvault/config.json');
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), [key]: value }));
     const r = daily('transcripts');
     assert.equal(r.status, 2, key);
@@ -927,7 +924,7 @@ test('on macOS cvault daily runs in a vault under ~/Documents, also through a sy
     const { home, daily } = scratch();
     cpSync(join(home, 'brain'), join(home, 'Documents/brain'), { recursive: true });
     symlinkSync(join(home, 'Documents'), join(home, 'docs'));
-    const file = join(home, '.config/second-brain/config.json');
+    const file = join(home, '.config/cvault/config.json');
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), vault }));
     const r = daily('transcripts');
     assert.equal(r.status, 0, `${vault}: ${r.stderr}`);

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { ConflictError, read } from '../src/index.ts';
+import { ConflictError, parseSchema, read } from '../src/index.ts';
 
 // A test sets `fault.afterOpen` to run right after the gateway opens a file, as another writer's rename would.
 const fault = vi.hoisted(() => ({ afterOpen: undefined as ((path: string) => void) | undefined }));
@@ -43,4 +43,18 @@ test('a note another writer replaces while it is read is a ConflictError, not a 
   };
   expect(() => read(vault, 'projects/billing.md')).toThrow(ConflictError);
   expect(readFileSync(join(vault, 'projects/billing.md'), 'utf8')).toBe('# Billing\n\n## Log\n');
+});
+
+// A minimal schema.json of version 2 with what `more` gives.
+const schemaText = (more: object) => JSON.stringify({ type: 'test', version: 2, kinds: {}, views: {}, ...more });
+
+test('schema.json version 1 is refused, naming version', () => {
+  expect(() => parseSchema(schemaText({ version: 1 }), 'schema.json')).toThrow('schema.json: version: Invalid input: expected 2');
+});
+
+test('schema.json files path: a root file with .., a slash or a leading dot is refused; a plain name loads', () => {
+  for (const name of ['..', 'notes/index.md', '.hidden.md', 'a\\b.md']) {
+    expect(() => parseSchema(schemaText({ files: { [name]: '# x\n' } }), 'schema.json'), name).toThrow(/^schema\.json: files\./);
+  }
+  expect(parseSchema(schemaText({ files: { 'index.md': '# Index\n' } }), 'schema.json').files).toEqual({ 'index.md': '# Index\n' });
 });

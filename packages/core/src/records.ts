@@ -1,11 +1,12 @@
-// The line records of a note by templates/core.md and packages/schema: the list lines without indent under a record heading
-// and the meeting headings of a daily note, each with its line number and its record in the input shape of
-// packages/schema's LineRecord. The kinds, their headings and line forms come from the schema the caller passes.
+// The line records of a note: the list lines without indent under a record heading and the meeting headings of a daily
+// note, each with its line number and its record. The kinds, their headings, line forms and fields come from the schema
+// the caller passes, and recordIssues checks a record against its kind.
 import { type Line, parseLine } from './line.ts';
 import type { Note } from './note.ts';
-import { checkSchema, type LineForm, meetingOf, type Schema } from './schema.ts';
+import { checkSchema, type KindSpec, type LineForm, meetingOf, type Schema } from './schema.ts';
+import { isDate } from './values.ts';
 
-// A record as read, for LineRecord of packages/schema. A key the line lacks stays out, so the schema names what is missing.
+// A record as read. A key the line lacks stays out, so recordIssues names what is missing.
 export type Shape = {
   kind: string; id?: string; source?: string; state?: string; date?: string; text?: string; time?: string; title?: string;
   fields?: Record<string, string | string[]>;
@@ -114,13 +115,13 @@ function withSource(line: Line): Line {
   return { ...line, text: moved.text, source: moved.source, fields: moved.fields, author: moved.author };
 }
 
-// `listFields` are the fields a line may repeat: a list also with one value.
-function listItem(kind: string, form: LineForm, listFields: readonly string[], heading: string, line: number, parts: Line): Item {
+// A field of the kind typed `list` is a list also with one value.
+function listItem(kind: string, form: LineForm, types: KindSpec['fields'], heading: string, line: number, parts: Line): Item {
   // No prototype: a field named `__proto__` is a key like any other.
   const fields: Record<string, string | string[]> = Object.create(null);
   for (const [key, values] of Object.entries(parts.fields)) {
     const first = values[0];
-    if (listFields.includes(key) || values.length > 1) fields[key] = values;
+    if (types?.[key] === 'list' || values.length > 1) fields[key] = values;
     else if (first !== undefined) fields[key] = first;
   }
   const text = parts.text.trim();
@@ -153,7 +154,7 @@ export function records(schema: Schema, note: Note, path: string): Item[] {
   const items: Item[] = [];
   const meeting = meetingOf(schema);
   // The `##` headings whose list lines are records, by heading. A meeting is a heading, not a list line.
-  const listKinds = new Map(Object.entries(schema.kinds).flatMap(([kind, { heading, form }]) => form === undefined ? [] : [[heading, { kind, form }]]));
+  const listKinds = new Map(Object.entries(schema.kinds).flatMap(([kind, { heading, form, fields }]) => form === undefined ? [] : [[heading, { kind, form, fields }]]));
   const day = meeting && path.startsWith(`${meeting.folder}/`) ? leadingDate.exec(path.slice(meeting.folder.length + 1))?.[1] : undefined;
   let line = (note.front?.lines.length ?? 0) + note.lines.length;
   let meetings = false;
@@ -175,9 +176,44 @@ export function records(schema: Schema, note: Note, path: string): Item[] {
     unfenced(section.lines).forEach((text, i) => {
       const parts = text === undefined ? undefined : parseLine(text);
       if (parts !== undefined && parts.indent === '') {
-        items.push(listItem(list.kind, list.form, schema.listFields, section.title, at + 1 + i, withSource(parts)));
+        items.push(listItem(list.kind, list.form, list.fields, section.title, at + 1 + i, withSource(parts)));
       }
     });
   }
   return items;
+}
+
+// What breaks the record's kind in the schema, one text each: its block id without the kind's prefix, a date that is
+// no calendar date, a list line without text, a field the kind does not declare or whose value breaks its type, and a
+// required field the line lacks. A meeting is checked by its kind's read form alone.
+export function recordIssues(schema: Schema, { kind, record }: Pick<Item, 'kind' | 'record'>) {
+  const spec = Object.hasOwn(schema.kinds, kind) ? schema.kinds[kind] : undefined;
+  if (spec === undefined) return [`the schema has no kind ${kind}`];
+  const issues: string[] = [];
+  if (record.id !== undefined && !new RegExp(`^${spec.prefix}[0-9a-z]+$`).test(record.id)) {
+    issues.push(`the block id ^${record.id} does not start with the prefix ${spec.prefix} of a ${kind}`);
+  }
+  if (record.date !== undefined && !isDate(record.date)) issues.push(`the date ${record.date} is no calendar date`);
+  if (spec.form === undefined) return issues;
+  if (spec.form !== 'fields' && !record.text) issues.push(`a ${kind} line has no text`);
+  if (record.source === '') issues.push('the source is empty');
+  const fields = record.fields ?? {};
+  for (const [key, value] of Object.entries(fields)) {
+    const type = Object.hasOwn(spec.fields, key) ? spec.fields[key] : undefined;
+    const values = [value].flat();
+    if (type === undefined) issues.push(`the field ${key} is none of the fields of a ${kind}`);
+    else if (type !== 'list' && values.length > 1) issues.push(`the field ${key} stands more than once`);
+    else if (values.some((one) => one === '')) issues.push(`the field ${key} is empty`);
+    else if (type === 'date' && !values.every((one) => isDate(one))) issues.push(`the field ${key} is no date YYYY-MM-DD: ${values.join(', ')}`);
+    else if (typeof type === 'object' && !values.every((one) => type.includes(one))) {
+      issues.push(`the field ${key} is none of ${type.join(', ')}: ${values.join(', ')}`);
+    }
+  }
+  for (const need of spec.required) {
+    const any = [need].flat();
+    if (!any.some((key) => Object.hasOwn(fields, key))) {
+      issues.push(any.length === 1 ? `a ${kind} needs the field ${any[0]}` : `a ${kind} needs one of the fields ${any.join(', ')}`);
+    }
+  }
+  return issues;
 }

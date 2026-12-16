@@ -37,7 +37,7 @@ test('addAchievement writes the line under ## Wins, creating the heading when mi
   }, { client: 'test' });
   const a = id(result.text);
   expect(a).toMatch(/^a[0-9a-z]{6}$/);
-  const line = '- 2026-12-09 Shipped new billing page [type:: win] [kind:: delivery] [effect:: support tickets down a third] ' +
+  const line = '- 2026-12-09 Shipped new billing page [kind:: delivery] [effect:: support tickets down a third] ' +
     '[part:: built the page and the migration] [seen:: Riya Patel] [seen:: [[Sam Lee]]] [criterion:: Customer impact] ' +
     `[criterion:: Delivery] [goal:: ^g-cust] [project:: billing] (source: mail 2026-12-05 "Billing page") ^${a}`;
   expect(result).toEqual({ note: path, id: a, line: 7, text: line });
@@ -48,9 +48,9 @@ test('addAchievement refuses a record its schema refuses or a line that would re
   writeFileSync(join(vault, path), '# Billing\n');
   const options = { client: 'test' };
   const win = { date: '2026-12-09', text: 'Shipped', kind: 'delivery', source: 'chat' };
-  await expect(addAchievement(home, read(vault, path), { ...win, date: '2026-12-32' }, options)).rejects.toThrow('an achievement date:');
-  await expect(addAchievement(home, read(vault, path), { ...win, kind: 'heroics' }, options)).rejects.toThrow('an achievement fields: kind:');
-  await expect(addAchievement(home, read(vault, path), { ...win, goal: 'cust' }, options)).rejects.toThrow('an achievement fields: goal:');
+  await expect(addAchievement(home, read(vault, path), { ...win, date: '2026-12-32' }, options)).rejects.toThrow('the date 2026-12-32 is no calendar date');
+  await expect(addAchievement(home, read(vault, path), { ...win, kind: 'heroics' }, options)).rejects.toThrow('the field kind is none of delivery, collaboration, docs, company, learned: heroics');
+  await expect(addAchievement(home, read(vault, path), { ...win, goal: 'a [b]' }, options)).rejects.toThrow("an achievement's goal is a goal id or name without [, ] or a colon: a [b]");
   for (const text of ['Shipped [effect:: x]', 'Shipped\n## Notes', ' Shipped']) {
     await expect(addAchievement(home, read(vault, path), { ...win, text }, options)).rejects.toThrow('an achievement');
   }
@@ -82,36 +82,36 @@ test('addAchievement refuses a note in inbox/ through a symbolic link', async ()
 test('a duplicate of a line of the same normalized text is skipped, and the file is unchanged', async () => {
   const text = [
     '# Billing', '', '## Wins', '',
-    '- 2026-12-09  Shipped   billing page [type:: win] [kind:: delivery] (source: mail) ^a8f2k1',
-    '- 2026-12-10 Fixed the export [type:: win] [kind:: delivery] (source: chat)', '',
+    '- 2026-12-09  Shipped   billing page [kind:: delivery] (source: mail) ^a8f2k1',
+    '- 2026-12-10 Fixed the export [kind:: delivery] (source: chat)', '',
   ].join('\r\n');
   writeFileSync(join(vault, path), text);
   const options = { client: 'test' };
   expect(await addAchievement(home, read(vault, path), { date: '2026-12-09', text: 'Shipped billing page', kind: 'delivery', source: 'mail' }, options))
     .toEqual({
       note: path, skipped: 'duplicate', id: 'a8f2k1', line: 5,
-      text: '- 2026-12-09  Shipped   billing page [type:: win] [kind:: delivery] (source: mail) ^a8f2k1',
+      text: '- 2026-12-09  Shipped   billing page [kind:: delivery] (source: mail) ^a8f2k1',
     });
   expect(await addAchievement(home, read(vault, path), { date: '2026-12-10', text: 'Fixed the export', kind: 'delivery', source: 'chat' }, options))
-    .toEqual({ note: path, skipped: 'duplicate', line: 6, text: '- 2026-12-10 Fixed the export [type:: win] [kind:: delivery] (source: chat)' });
+    .toEqual({ note: path, skipped: 'duplicate', line: 6, text: '- 2026-12-10 Fixed the export [kind:: delivery] (source: chat)' });
   expect(note()).toBe(text);
   expect(readdirSync(home)).toEqual([]);
 });
 
 test('a duplicate check passes over another kind\'s twin and another source', async () => {
   writeFileSync(join(vault, path), [
-    '# Billing', '', '## Wins', '', '- 2026-12-09 Shipped [type:: win] [kind:: delivery] (source: chat)', '',
-    '## Log', '', '- 2026-12-09 Shipped [type:: win] [kind:: delivery] (source: mail)', '',
+    '# Billing', '', '## Wins', '', '- 2026-12-09 Shipped [kind:: delivery] (source: chat)', '',
+    '## Log', '', '- 2026-12-09 Shipped [kind:: delivery] (source: mail)', '',
   ].join('\n'));
   const result = await addAchievement(home, read(vault, path), { date: '2026-12-09', text: 'Shipped', kind: 'delivery', source: 'mail' }, { client: 'test' });
   expect(result).toEqual({
-    note: path, id: id(result.text), line: 6, text: `- 2026-12-09 Shipped [type:: win] [kind:: delivery] (source: mail) ^${id(result.text)}`,
+    note: path, id: id(result.text), line: 6, text: `- 2026-12-09 Shipped [kind:: delivery] (source: mail) ^${id(result.text)}`,
   });
 });
 
 test('an add refuses a line of a rule by the rule only, also with a twin or a broken shape', async () => {
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n### Health\n\nSkip: diagnosis\n');
-  const text = '# Billing\n\n## Wins\n\n- 2026-12-09 Booked diagnosis call [type:: win] [kind:: delivery] (source: chat)\n';
+  const text = '# Billing\n\n## Wins\n\n- 2026-12-09 Booked diagnosis call [kind:: delivery] (source: chat)\n';
   writeFileSync(join(vault, path), text);
   const win = { date: '2026-12-09', text: 'Booked diagnosis call', kind: 'delivery', source: 'chat' };
   const twin = await addAchievement(home, read(vault, path), win, { client: 'test' }).catch((error: unknown) => error);
@@ -126,7 +126,7 @@ test('an add refuses a line of a rule by the rule only, also with a twin or a br
 });
 
 test('a duplicate check refuses a note that changed after it was read', async () => {
-  const win = '- 2026-12-09 Shipped [type:: win] [kind:: delivery] (source: chat)';
+  const win = '- 2026-12-09 Shipped [kind:: delivery] (source: chat)';
   writeFileSync(join(vault, path), `# Billing\n\n## Wins\n\n${win}\n`);
   const snapshot = read(vault, path);
   writeFileSync(join(vault, path), `# Billing\n\n## Wins\n\n${win}\nA line of the user.\n`);
@@ -147,7 +147,7 @@ test('a dry run returns the line it would write and writes nothing', async () =>
     date: '2026-12-09', text: 'Shipped the billing page', kind: 'delivery', seen: ['my manager'], source: 'chat',
   }, options)).toEqual({
     note: path, dryRun: true, line: 6,
-    text: '- 2026-12-09 Shipped the billing page [type:: win] [kind:: delivery] [seen:: my manager] (source: chat)',
+    text: '- 2026-12-09 Shipped the billing page [kind:: delivery] [seen:: my manager] (source: chat)',
   });
   await expect(addAchievement(home, read(vault, path), { ...win, text: 'Booked diagnosis' }, options)).rejects.toThrow(RuleError);
   await expect(addAchievement(home, read(vault, path), { ...win, date: '2026-12-32' }, options)).rejects.toThrow(ShapeError);

@@ -1,23 +1,27 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { check } from '../src/index.ts';
+import { check, parseSchema } from '../src/index.ts';
 
-// A scratch vault with its own repository, a templates folder with core.md, and a git identity and config of their own.
-const repo = fileURLToPath(new URL('../../../', import.meta.url));
+// A scratch vault with its own repository, and a git identity and config of their own. Its schema gives project, org
+// and research notes staleDays 90, and person notes none.
+const kind = (folder: string, staleDays?: number) => ({ path: `^${folder}/[^/]+\\.md$`, ...(staleDays && { staleDays }) });
+const schemaOf = (days?: number) => parseSchema(JSON.stringify({
+  type: 'test',
+  version: 2,
+  kinds: {},
+  views: {},
+  notes: { project: kind('projects', days), org: kind('orgs', days), research: kind('research', days), person: kind('people') },
+}), 'schema.json');
+const schema = schemaOf(90);
 let dir: string;
 let vault: string;
-let templates: string;
 
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'stale-')));
   vault = join(dir, 'vault');
-  templates = join(dir, 'templates');
-  mkdirSync(templates);
-  cpSync(join(repo, 'test/fixtures/product/templates/core.md'), join(templates, 'core.md'));
   for (const folder of ['projects', 'orgs', 'research', 'people']) mkdirSync(join(vault, folder), { recursive: true });
   writeFileSync(join(dir, 'gitconfig'), '');
   vi.stubEnv('HOME', dir);
@@ -46,9 +50,9 @@ function commitAt(date: string, ...paths: string[]) {
   vi.stubEnv('GIT_AUTHOR_DATE', `${date}T12:00:00`);
   git('commit', '-q', '-m', `notes of ${date}`);
 }
-// The note-stale findings of a check on 2026-12-16 in a vault of `profile`.
-const stale = (profile?: 'personal' | 'shared' | 'team') =>
-  check(vault, templates, { date: '2026-12-16', all: true, ...(profile && { profile }) }).findings
+// The note-stale findings of a check on 2026-12-16.
+const stale = (one = schema) =>
+  check(vault, one, { date: '2026-12-16' }).findings
     .filter((f) => f.check === 'note-stale').map((f) => `${f.path} ${f.check} ${f.detail}`);
 
 function vaultOfDates() {
@@ -63,9 +67,9 @@ function vaultOfDates() {
   writeFileSync(join(vault, 'projects/new.md'), '# new\n');
 }
 
-test('stale report: a team vault reports each project, org and research note last committed 90 days ago or more', () => {
+test('stale report: staleDays reports each note of its kind last committed that many days ago or more', () => {
   vaultOfDates();
-  expect(stale('team').sort()).toEqual([
+  expect(stale().sort()).toEqual([
     'orgs/acme.md note-stale 2026-08-01',
     'projects/edge.md note-stale 2026-09-17',
     'projects/old.md note-stale 2026-08-01',
@@ -73,22 +77,23 @@ test('stale report: a team vault reports each project, org and research note las
   ]);
 });
 
-test('stale report personal: personal and shared vaults, and a vault without a profile, get no stale finding', () => {
+test('stale report: a schema without staleDays gets no stale finding and runs no note-stale check', () => {
   vaultOfDates();
-  expect([stale('personal'), stale('shared'), stale()]).toEqual([[], [], []]);
+  const report = check(vault, schemaOf(), { date: '2026-12-16' });
+  expect([stale(schemaOf()), report.counts['note-stale'], report.notChecked]).toEqual([[], undefined, []]);
 });
 
-test('stale report: a team vault without a repository says the check did not run', () => {
+test('stale report: a vault without a repository, as git is optional, runs no note-stale check', () => {
   rmSync(join(vault, '.git'), { recursive: true });
   writeFileSync(join(vault, 'projects/old.md'), '# old\n');
-  const report = check(vault, templates, { date: '2026-12-16', all: true, profile: 'team' });
+  const report = check(vault, schema, { date: '2026-12-16' });
   expect(report.findings.filter((f) => f.check === 'note-stale')).toEqual([]);
-  expect(report.notChecked).toContain('note-stale (not a git repository)');
+  expect(report.notChecked).toEqual([]);
   expect(report.counts['note-stale']).toBeUndefined();
 });
 
 test('stale report: a note taken out of git and ignored, and a branch without a commit, give no stale finding', () => {
-  const team = () => check(vault, templates, { date: '2026-12-16', all: true, profile: 'team' });
+  const team = () => check(vault, schema, { date: '2026-12-16' });
   writeFileSync(join(vault, 'projects/kept.md'), '# kept\n');
   expect([team().findings.filter((f) => f.check === 'note-stale'), team().counts['note-stale'], team().notChecked]).toEqual([[], 0, []]);
   commitAt('2026-08-01', 'projects/gone.md');

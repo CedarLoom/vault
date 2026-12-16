@@ -19,7 +19,7 @@ function setup() {
   const identity = { GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
   const run = (args: string[], env: Record<string, string> = {}) =>
     spawnSync(process.execPath, [cvault, ...args], { env: { PATH: process.env.PATH ?? '', HOME: home, ...identity, ...env }, encoding: 'utf8' });
-  const file = join(home, '.config/second-brain/config.json');
+  const file = join(home, '.config/cvault/config.json');
   const config = () => JSON.parse(readFileSync(file, 'utf8'));
   return { home, run, file, config };
 }
@@ -59,6 +59,28 @@ test('setup commands: init and ensure create the vault and keep other config key
   expect(readFileSync(file, 'utf8')).toBe(before);
 });
 
+test('schema folders: init creates the folders and root files the schema names, and keeps an existing root file byte for byte', () => {
+  const { home, run } = setup();
+  const vault = join(home, 'wiki');
+  mkdirSync(vault);
+  writeFileSync(join(vault, 'index.md'), 'mine\r\n');
+  const schema = join(home, 'schema.json');
+  writeFileSync(schema, JSON.stringify({ type: 'test', version: 2, kinds: {}, views: {}, folders: { topics: {} }, files: { 'index.md': '# Index\n', 'log.md': '# Log\n' } }));
+  expect(run(['init', '--schema', schema, '--vault', vault]).status).toBe(0);
+  expect(readdirSync(vault).sort()).toEqual(['.git', 'index.md', 'log.md', 'schema.json', 'topics']);
+  expect([readFileSync(join(vault, 'index.md'), 'utf8'), readFileSync(join(vault, 'log.md'), 'utf8')]).toEqual(['mine\r\n', '# Log\n']);
+});
+
+test('CVAULT_HOME: init writes its config into the folder CVAULT_HOME names, and ensure reads it from there', () => {
+  const { home, run } = setup();
+  const vault = join(home, 'brain');
+  const env = { CVAULT_HOME: join(home, 'other') };
+  expect(run(['init', '--schema', schemaFile, '--vault', vault], env).status).toBe(0);
+  expect(JSON.parse(readFileSync(join(home, 'other/config.json'), 'utf8'))).toEqual({ vault, profile: 'personal' });
+  expect(existsSync(join(home, '.config/cvault'))).toBe(false);
+  expect(run(['ensure'], env)).toMatchObject({ status: 0, stdout: `${vault}\n` });
+});
+
 test('on macOS cvault init prints the privacy warning and sets up the vault', { skip: process.platform !== 'darwin' }, () => {
   const { home, run, config } = setup();
   const vault = join(home, 'Documents/brain');
@@ -74,21 +96,21 @@ test('init takes no second vault and leaves no config behind a vault it cannot c
   const { home, run, file } = setup();
   const other = join(home, 'private-config');
   expect(run(['init', '--schema', schemaFile, '--vault', '~/work']).status).toBe(0);
-  expect(run(['init', '--schema', schemaFile, '--vault', '~/private'], { SECOND_BRAIN_HOME: other }).status).toBe(0);
-  expect(run(['ensure'], { SECOND_BRAIN_HOME: other }).stdout).toBe(`${join(home, 'private')}\n`);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/private'], { CVAULT_HOME: other }).status).toBe(0);
+  expect(run(['ensure'], { CVAULT_HOME: other }).stdout).toBe(`${join(home, 'private')}\n`);
   const second = run(['init', '--schema', schemaFile, '--vault', '~/private']);
   expect(second.status).toBe(2);
-  expect(second.stderr).toBe(`cvault init: ${file} already names the vault ${join(home, 'work')}; set SECOND_BRAIN_HOME to another folder for a second brain\n`);
+  expect(second.stderr).toBe(`cvault init: ${file} already names the vault ${join(home, 'work')}; set CVAULT_HOME to another folder for a second vault\n`);
   expect(existsSync(join(home, 'private/inbox'))).toBe(true);
 
   const fresh = join(home, 'fresh-config');
-  expect(run(['init', '--schema', schemaFile, '--vault', 'brain'], { SECOND_BRAIN_HOME: fresh }).stderr).toBe('cvault init: the vault path must be absolute or start with ~/: brain\n');
-  for (const vault of ['~', '~/', '/']) expect(run(['init', '--schema', schemaFile, '--vault', vault], { SECOND_BRAIN_HOME: fresh }).stderr, vault).toMatch(/a folder of its own/);
-  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain'], { SECOND_BRAIN_HOME: 'conf' }).stderr).toBe('cvault init: SECOND_BRAIN_HOME must be an absolute path: conf\n');
+  expect(run(['init', '--schema', schemaFile, '--vault', 'brain'], { CVAULT_HOME: fresh }).stderr).toBe('cvault init: the vault path must be absolute or start with ~/: brain\n');
+  for (const vault of ['~', '~/', '/']) expect(run(['init', '--schema', schemaFile, '--vault', vault], { CVAULT_HOME: fresh }).stderr, vault).toMatch(/a folder of its own/);
+  expect(run(['init', '--schema', schemaFile, '--vault', '~/brain'], { CVAULT_HOME: 'conf' }).stderr).toBe('cvault init: CVAULT_HOME must be an absolute path: conf\n');
   mkdirSync(join(home, 'locked'));
   chmodSync(join(home, 'locked'), 0o500);
   try {
-    expect(run(['init', '--schema', schemaFile, '--vault', '~/locked/brain'], { SECOND_BRAIN_HOME: fresh }).status).toBe(2);
+    expect(run(['init', '--schema', schemaFile, '--vault', '~/locked/brain'], { CVAULT_HOME: fresh }).status).toBe(2);
   } finally {
     chmodSync(join(home, 'locked'), 0o700);
   }
@@ -96,7 +118,7 @@ test('init takes no second vault and leaves no config behind a vault it cannot c
 
   for (const [key, value] of [['sessions', 'on']] as const) {
     writeFileSync(join(other, 'config.json'), JSON.stringify({ vault: '~/private', [key]: value }));
-    const result = run(['ensure'], { SECOND_BRAIN_HOME: other });
+    const result = run(['ensure'], { CVAULT_HOME: other });
     expect(result.status, key).toBe(2);
     expect(result.stderr, key).toContain(`cvault ensure: ${join(other, 'config.json')}: ${key}`);
   }
@@ -106,7 +128,7 @@ test('init --profile: a new config takes it; a rerun changes only the profile, a
   const { home, run, file, config } = setup();
   const vault = join(home, 'brain');
   const usage = 'usage: cvault init --vault <path> [--schema <file>] [--git] [--profile personal|shared|team]\n';
-  const team = run(['init', '--schema', schemaFile, '--vault', '~/team', '--profile', 'team'], { SECOND_BRAIN_HOME: join(home, 'team-config') });
+  const team = run(['init', '--schema', schemaFile, '--vault', '~/team', '--profile', 'team'], { CVAULT_HOME: join(home, 'team-config') });
   expect([team.status, team.stdout]).toEqual([0, `${join(home, 'team')}\n`]);
   expect(JSON.parse(readFileSync(join(home, 'team-config/config.json'), 'utf8'))).toEqual({ vault: join(home, 'team'), profile: 'team' });
   for (const args of [['--profile', 'x'], ['--profile', 'shared', '--profile', 'team'], ['--vault', '~/other']]) {
@@ -139,13 +161,13 @@ test('init --profile keeps a symlinked config a symlink, with its mode', () => {
   mkdirSync(join(home, 'brain'));
   mkdirSync(join(home, 'dotfiles'));
   writeFileSync(join(home, 'dotfiles/config.json'), JSON.stringify({ vault: '~/brain' }), { mode: 0o600 });
-  mkdirSync(join(home, '.config/second-brain'), { recursive: true });
+  mkdirSync(join(home, '.config/cvault'), { recursive: true });
   symlinkSync(join(home, 'dotfiles/config.json'), file);
   expect(run(['init', '--schema', schemaFile, '--vault', '~/brain', '--profile', 'team']).status).toBe(0);
   expect(lstatSync(file).isSymbolicLink()).toBe(true);
   expect(statSync(file).mode & 0o777).toBe(0o600);
   expect(JSON.parse(readFileSync(join(home, 'dotfiles/config.json'), 'utf8'))).toEqual({ vault: '~/brain', profile: 'team' });
-  expect(readdirSync(join(home, '.config/second-brain'))).toEqual(['config.json']);
+  expect(readdirSync(join(home, '.config/cvault'))).toEqual(['config.json']);
 });
 
 test('init starts git: a first commit of the vault\'s notes, or why none, and the config either way', () => {
@@ -190,7 +212,7 @@ test('schema.json init: init --schema writes a missing schema.json and keeps one
   const schema = join(vault, 'schema.json');
   const shipped = readFileSync(schemaFile, 'utf8');
   const bare = run(['init', '--vault', '~/brain']);
-  expect([bare.status, bare.stderr]).toEqual([2, `cvault init: no schema.json in the vault ${vault}: run the brain-setup skill, or cvault init --vault ${vault} --schema <file>\n`]);
+  expect([bare.status, bare.stderr]).toEqual([2, `cvault init: no schema.json in the vault ${vault}: run cvault init --vault ${vault} --schema <file>\n`]);
   expect([existsSync(vault), existsSync(file)]).toEqual([false, false]);
 
   expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
@@ -221,14 +243,14 @@ test('schema.json init: init --schema writes a missing schema.json and keeps one
   // A file that is no valid schema writes nothing on ensure or init.
   rmSync(schema);
   git('commit', '-qam', 'gone again');
-  writeFileSync(join(home, 'bad.json'), '{"type": "x", "version": 1}');
+  writeFileSync(join(home, 'bad.json'), '{"type": "x", "version": 2}');
   const bad = run(['ensure', '--schema', join(home, 'bad.json')]);
   expect([bad.status, bad.stderr]).toEqual([2, `cvault ensure: ${join(home, 'bad.json')}: kinds: Invalid input: expected record, received undefined\n`]);
   expect([existsSync(schema), git('log', '-1', '--format=%s')]).toEqual([false, 'gone again']);
 
   const badHome = join(home, 'bad-config');
   const badVault = join(home, 'bad-vault');
-  const badInit = run(['init', '--schema', join(home, 'bad.json'), '--vault', badVault], { SECOND_BRAIN_HOME: badHome });
+  const badInit = run(['init', '--schema', join(home, 'bad.json'), '--vault', badVault], { CVAULT_HOME: badHome });
   expect([badInit.status, badInit.stderr]).toEqual([2, `cvault init: ${join(home, 'bad.json')}: kinds: Invalid input: expected record, received undefined\n`]);
   expect([existsSync(badVault), existsSync(badHome)]).toEqual([false, false]);
 
@@ -244,7 +266,7 @@ test('schema.json init: init --schema writes a missing schema.json and keeps one
     const cHome = join(home, `pre-${label}-config`);
     mkdirSync(cVault);
     make(join(cVault, 'schema.json'));
-    const res = run(['init', '--schema', schemaFile, '--vault', cVault], { SECOND_BRAIN_HOME: cHome });
+    const res = run(['init', '--schema', schemaFile, '--vault', cVault], { CVAULT_HOME: cHome });
     expect(res.status, label).toBe(2);
     expect(res.stderr, label).toMatch(expected);
     expect([existsSync(join(cVault, '.git')), existsSync(cHome)], label).toEqual([false, false]);

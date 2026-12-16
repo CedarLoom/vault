@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test, vi } from 'vitest';
-import { ensureVault, prepareVault } from '../src/index.ts';
+import { prepareVault } from '../src/index.ts';
+import { newVault } from './shipped.ts';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const dirs: string[] = [];
@@ -30,7 +31,7 @@ function setup() {
   vi.stubEnv('XDG_CONFIG_HOME', '');
   const plugin = join(home, 'plugin');
   cpSync(join(root, 'test/fixtures/product/obsidian'), join(plugin, 'obsidian'), { recursive: true });
-  const vaultAt = (path: string) => ensureVault(path.replace(/^~/, home), 'config.json', true);
+  const vaultAt = (path: string) => newVault(path.replace(/^~/, home));
   const vault = join(home, 'brain');
   return { home, vault, plugin, vaultAt };
 }

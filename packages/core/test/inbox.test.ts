@@ -5,7 +5,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { ensureVault, saveInbox } from '../src/index.ts';
+import { saveInbox } from '../src/index.ts';
+import { newVault } from './shipped.ts';
 
 // A scratch HOME per test with the vault at ~/brain, so ~ and the home folder checks never reach the real ones.
 let home: string;
@@ -13,7 +14,7 @@ let vault: string;
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'inbox-')));
   vi.stubEnv('HOME', home);
-  vault = ensureVault(join(home, 'brain'), 'config.json', true);
+  vault = newVault(join(home, 'brain'));
 });
 afterEach(() => {
   vi.unstubAllEnvs();

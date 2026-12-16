@@ -1,11 +1,16 @@
 // A note split into its front matter and heading sections. Every part keeps its lines with their line endings, so
 // serialize(parse(text)) returns the text byte for byte, CRLF and a missing final newline included.
-import { parseDocument } from 'yaml';
+import { isMap, isScalar, parseDocument, visit } from 'yaml';
 
 // The block from the `---` line that opens a note to the next `---` line, both included. A block whose YAML fails or
 // holds no mapping carries the error instead of data. A block that never closes takes the whole note: a write must
-// not guess where the user meant it to end.
-export type FrontMatter = { lines: string[] } & ({ data: Record<string, unknown> } | { error: string });
+// not guess where the user meant it to end. `raw` holds each key's value as the block writes it, on one line, and
+// `links` the keys whose value holds an unquoted [[link]], which YAML reads as a nested list and Obsidian shows as no
+// link.
+export type FrontMatter = { lines: string[] } & (
+  | { data: Record<string, unknown>; raw: Record<string, string>; links: string[] }
+  | { error: string }
+);
 // A heading line and the lines up to the next heading of any level.
 export type Section = { level: number; title: string; heading: string; lines: string[] };
 // `lines` holds the lines between the front matter and the first heading. `fence` is the opening marker of a code block
@@ -38,7 +43,25 @@ function frontMatter(lines: string[]): FrontMatter | undefined {
   if (data === null || Object.getPrototypeOf(data) !== Object.prototype) {
     return { lines: block, error: 'the front matter is not a mapping' };
   }
-  return { lines: block, data: data as Record<string, unknown> };
+  const source = block.slice(1, -1).join('');
+  // No prototype: a key named `__proto__` is a key like any other.
+  const raw: Record<string, string> = Object.create(null);
+  const links: string[] = [];
+  for (const pair of isMap(doc.contents) ? doc.contents.items : []) {
+    // A property is named by text; a list or map as a key, such as `[[k]]: x`, names none.
+    if (!isScalar(pair.key)) return { lines: block, error: 'a key is not a name' };
+    const key = String(pair.key.value);
+    const range = (pair.value as { range?: [number, number, number] } | null)?.range;
+    raw[key] = range ? source.slice(range[0], range[1]).replace(/\s*\n\s*/g, ' ').trim() : '';
+    let linked = false;
+    visit(pair.value as Parameters<typeof visit>[0], {
+      Seq(_, node) {
+        if (node.flow && node.range && source.startsWith('[[', node.range[0])) linked = true;
+      },
+    });
+    if (linked) links.push(key);
+  }
+  return { lines: block, data: data as Record<string, unknown>, raw, links };
 }
 
 // The heading text without a closing run of `#`, as in `## Log ##`. A loop, as a regex here backtracks

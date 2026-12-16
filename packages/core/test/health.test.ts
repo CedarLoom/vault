@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'vitest';
 import { healthStep } from '../src/health.ts';
-import { check, ensureVault, parseSchema, summary } from '../src/index.ts';
-import { schemaFile } from './shipped.ts';
+import { check, parseSchema, summary } from '../src/index.ts';
+import { brain, newVault } from './shipped.ts';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const dirs: string[] = [];
@@ -16,14 +16,11 @@ const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000
 // Noon local time, so the day is 2020-01-01 in every time zone.
 const old = new Date(2020, 0, 1, 12);
 
-// A scratch vault and a templates folder with core.md.
+// A scratch vault with the shipped schema.
 function scratch() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'second-brain-')));
   dirs.push(home);
-  const templates = join(home, 'templates');
-  mkdirSync(templates);
-  cpSync(join(repo, 'test/fixtures/product/templates/core.md'), join(templates, 'core.md'));
-  const vault = ensureVault(join(home, 'brain'), 'config.json', true);
+  const vault = newVault(join(home, 'brain'));
   // The poc/ folder of an older vault, which the checks still read.
   mkdirSync(join(vault, 'poc'));
   const at = (p: string) => join(vault, p);
@@ -32,10 +29,10 @@ function scratch() {
     utimesSync(at(p), time, time);
   };
   const health = () => {
-    const r = check(vault, templates);
+    const r = check(vault, brain);
     return { ...r, summary: summary(r) };
   };
-  return { home, vault, templates, at, write, health };
+  return { home, vault, at, write, health };
 }
 
 // Path, size, mode, modification time and text of every entry, to show that the check writes nothing.
@@ -76,7 +73,7 @@ function fixture() {
   // A --- rule at the top of a note is no front matter block, so the note is not touched.
   write('poc/rule.md', '---\nA thought.\n---\n');
   write('poc/list.md', '---\n- Buy milk\n---\n');
-  // A flow list over two rows: its key's raw rows would miss the second, so the block counts as broken.
+  // A flow list over two rows is valid YAML: no finding.
   write('research/flow.md', '---\naliases: [a,\n  b]\n---\n');
   write('research/long.md', `# long\n\n${'- line\n'.repeat(1005)}`);
   return s;
@@ -97,18 +94,11 @@ test('the check finds each kind of decay, changes nothing and prints JSON and a 
     ['front-matter-broken', 'poc/list.md', ''],
     ['front-matter-broken', 'poc/rule.md', ''],
     ['front-matter-broken', 'research/broken.md', ''],
-    ['front-matter-broken', 'research/flow.md', ''],
-    ['front-matter-missing', 'daily/2020-01-05.md', 'date'],
-    ['front-matter-missing', 'projects/billing.md', 'project'],
     ['front-matter-value', 'people/Riya.md', 'relation: Peer'],
     ['front-matter-value', 'projects/billing.md', 'status: Active'],
     ['inbox-old', 'inbox/scan.pdf', '2020-01-01'],
     ['note-long', 'research/long.md', ''],
-    ['person-quiet', 'people/Riya.md', ''],
-    ['person-quiet', 'people/Sam Lee.md', ''],
-    ['person-quiet', 'people/sam-lee.md', ''],
     ['person-unknown', 'people/Sam Lee.md', 'Sam'],
-    ['project-stale', 'projects/web-shop.md', ''],
     ['task-overdue', 'projects/billing.md', 'Send the draft'],
     ['task-twice', 'projects/billing.md', 'Call Sam projects/web-shop.md'],
     ['task-undated', 'daily/2020-01-05.md', 'Pay it back'],
@@ -116,8 +106,7 @@ test('the check finds each kind of decay, changes nothing and prints JSON and a 
   ]);
   const by = (check, path) => r.findings.find((f) => f.check === check && f.path === path);
   assert.equal(by('inbox-old', 'inbox/scan.pdf').id, 'H-bf621042');
-  assert.deepEqual(by('front-matter-missing', 'daily/2020-01-05.md'), { id: 'H-e08afbaa', check: 'front-matter-missing', path: 'daily/2020-01-05.md', detail: 'date' });
-  assert.equal(r.summary, '13 notes checked, 21 findings.');
+  assert.equal(r.summary, '13 notes checked, 14 findings.');
   assert.equal(health().findings.map((f) => f.id).join(), r.findings.map((f) => f.id).join());
 });
 
@@ -134,10 +123,9 @@ test('duplicates and a value off the list are found, and a Log line counts befor
     ['duplicate', 'people/sam-lee.md', 'people/Sam Lee.md'],
     ['front-matter-value', 'people/sam-lee.md', 'relation: Peer'],
   ]);
-  assert.deepEqual(strip(r).filter(([check]) => check === 'person-quiet').map(([, path]) => path), ['people/Riya Rao.md', 'people/riya-rao.md', 'people/Sam Lee.md', 'people/sam-lee.md']);
 });
 
-test('an unquoted [[link]] in front matter is a finding, and the quoted form names the person', () => {
+test('an unquoted [[link]] in front matter is a finding, link text inside a string is none, and the quoted form names the person', () => {
   const { write, health } = scratch();
   write('projects/demo.md', [
     '---',
@@ -146,13 +134,11 @@ test('an unquoted [[link]] in front matter is a finding, and the quoted form nam
     'title: Paid $& for [[Sam]]',
     'repos: {a: [[x]]}',
     'keywords: [[[a]], [b, [[c]]]]',
-    'pair: [[Anna Lee]], [[Bob]]',
     'price: Paid [EUR] for [[Sam]]',
     'roles: [role: [[a]], b]',
     'maps: [{a: 1, b: [[x]], c: 2}]',
     'done: {a: "[[Riya]]"}',
     'tagged: !!str [[a]]',
-    '[[k]]: [[x]]',
     'members:',
     '  - name: [[Bob]]',
     'aliases:',
@@ -164,22 +150,25 @@ test('an unquoted [[link]] in front matter is a finding, and the quoted form nam
   ].join('\n'));
   // A quoted link in people counts, so Riya, with no person note, is unknown.
   write('daily/2020-01-06.md', '---\ndate: 2020-01-06\npeople: ["[[Riya]]"]\nproject: demo\nsource: chat\n---\n');
+  // A block YAML cannot read, or a list as a key, is broken front matter.
+  write('projects/pair.md', '---\npair: [[Anna Lee]], [[Bob]]\n---\n');
+  write('projects/key.md', '---\n[[k]]: [[x]]\n---\n');
   const r = health();
   assert.deepEqual(r.findings.filter((f) => f.check === 'front-matter-value' || f.check === 'person-unknown'), [
-    { id: 'H-0c0dfe40', check: 'front-matter-value', path: 'projects/demo.md', detail: 'status: [[active]]' },
     { id: 'H-aaed5afe', check: 'front-matter-value', path: 'projects/demo.md', detail: 'project: [[billing]]' },
-    { id: 'H-dc477c7b', check: 'front-matter-value', path: 'projects/demo.md', detail: `team: [O'Neil, [[Riya]], "[[Kim]]", '[[Al]]', [[Doe, Jane]]] # met` },
-    { id: 'H-37049ff2', check: 'front-matter-value', path: 'projects/demo.md', detail: 'title: Paid $& for [[Sam]]' },
+    { id: 'H-63ad7b86', check: 'front-matter-value', path: 'projects/demo.md', detail: `team: [O'Neil, [[Riya]], "[[Kim]]", '[[Al]]', [[Doe, Jane]]]` },
     { id: 'H-a5f6031a', check: 'front-matter-value', path: 'projects/demo.md', detail: 'repos: {a: [[x]]}' },
     { id: 'H-0bab25bb', check: 'front-matter-value', path: 'projects/demo.md', detail: 'keywords: [[[a]], [b, [[c]]]]' },
-    { id: 'H-2e4e3935', check: 'front-matter-value', path: 'projects/demo.md', detail: 'pair: [[Anna Lee]], [[Bob]]' },
-    { id: 'H-8668208c', check: 'front-matter-value', path: 'projects/demo.md', detail: 'price: Paid [EUR] for [[Sam]]' },
     { id: 'H-6236650b', check: 'front-matter-value', path: 'projects/demo.md', detail: 'roles: [role: [[a]], b]' },
     { id: 'H-5047307f', check: 'front-matter-value', path: 'projects/demo.md', detail: 'maps: [{a: 1, b: [[x]], c: 2}]' },
-    { id: 'H-0fcd5bad', check: 'front-matter-value', path: 'projects/demo.md', detail: 'tagged: !!str [[a]]' },
-    { id: 'H-2dcd1404', check: 'front-matter-value', path: 'projects/demo.md', detail: '[[k]]: [[x]]' },
+    { id: 'H-e9ea0ca7', check: 'front-matter-value', path: 'projects/demo.md', detail: 'tagged: [[a]]' },
     { id: 'H-ca5b7047', check: 'front-matter-value', path: 'projects/demo.md', detail: 'members: - name: [[Bob]]' },
+    { id: 'H-0c0dfe40', check: 'front-matter-value', path: 'projects/demo.md', detail: 'status: [[active]]' },
     { id: 'H-fd842830', check: 'person-unknown', path: 'daily/2020-01-06.md', detail: 'Riya' },
+  ]);
+  assert.deepEqual(strip(r).filter(([c]) => c === 'front-matter-broken'), [
+    ['front-matter-broken', 'projects/key.md', ''],
+    ['front-matter-broken', 'projects/pair.md', ''],
   ]);
 });
 
@@ -223,8 +212,6 @@ test('each sync conflict copy is named with its note on every run, gets no fix, 
   assert.equal(r.counts['conflict-copy'], 10);
   assert.deepEqual(strip(r).filter(([, p]) => p.startsWith('inbox/')), copies.slice(1, 4));
   assert.deepEqual(strip(r).filter(([c]) => c === 'duplicate'), [['duplicate', 'people/Lee.md', 'people/Lee.sync-conflict-20261209-101500-ABCDEFG.md']]);
-  const missing = r.findings.find((f) => f.check === 'front-matter-missing' && f.path === 'projects/a.sync-conflict-20261209-101500-ABCDEFG.md');
-  assert.equal(missing.detail, 'project');
   assert.deepEqual(r.findings.filter((f) => f.fix), []);
   assert.deepEqual(strip(health()).filter(([c]) => c === 'conflict-copy'), copies);
 });
@@ -237,12 +224,12 @@ test('every check runs on each run, also after a run today, with fixed defaults;
   const r = quiet.health();
   assert.deepEqual(strip(r), [['task-overdue', 'projects/billing.md', 'Send the draft']]);
   assert.equal(existsSync(quiet.at('poc')), false);
-  assert.deepEqual(Object.keys(r.counts), ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'duplicate',
-    'alias-twice', 'person-unknown', 'project-stale', 'task-undated', 'task-overdue', 'task-twice', 'note-long', 'person-quiet']);
+  assert.deepEqual(Object.keys(r.counts), ['inbox-processed', 'inbox-old', 'conflict-copy', 'front-matter-broken', 'front-matter-missing', 'front-matter-value', 'record',
+    'duplicate', 'alias-twice', 'task-undated', 'task-overdue', 'task-twice', 'note-long', 'person-unknown']);
   assert.deepEqual(r.notChecked, []);
   const config = quiet.at('../config');
   mkdirSync(config);
-  const step = await healthStep(parseSchema(readFileSync(schemaFile, 'utf8'), 'schema.json'), config, quiet.vault, quiet.templates, today(), [], { client: 'cli' });
+  const step = await healthStep(brain, config, quiet.vault, today(), [], { client: 'cli' });
   assert.deepEqual(step.lines, ['- Ok: 4 notes checked, inbox empty, 1 finding (cvault check lists them).']);
 });
 
@@ -268,13 +255,12 @@ test('two open tasks with one ref are the same task, a ref tells tasks of one te
   ]);
 });
 
-test('a folder project note lacks its project key, and duplicate names across folders are reported', () => {
+test('duplicate notes of one kind across folders are reported', () => {
   const { at, write, health } = scratch();
   for (const d of ['projects/flat', 'projects/big', 'projects/small', 'people/team', 'people/customer']) mkdirSync(at(d));
   write('projects/flat.md', '---\nproject: flat\n---\n# flat\n\nMore.\n');
   write('projects/flat/flat.md', '---\nproject: flat\n---\n# flat\n');
   write('projects/big/big.md', '---\ndate: 2020-01-01\nstatus: active\n---\n# big\n');
-  // Another note of the folder is the user's to key: it is reported, not changed.
   write('projects/big/notes.md', '---\ndate: 2020-01-01\n---\n# notes\n');
   write('projects/small/small.md', '---\nproject: small\n---\n# small\n');
   write('projects/small/notes.md', '---\nproject: small\n---\n# notes\n');
@@ -283,32 +269,13 @@ test('a folder project note lacks its project key, and duplicate names across fo
   mkdirSync(at('people/team#1'));
   write('people/team#1/Kim.md', '# Kim\n\nWorks on billing.\n');
   write('people/Kim.md', '# Kim\n');
-  // An active folder project is stale only when no note of its folder has a recent dated line; another note's status counts not.
-  mkdirSync(at('projects/live'));
-  write('projects/live/live.md', '---\nproject: live\nstatus: active\n---\n# live\n');
-  write('projects/live/log.md', `---\nproject: live\nstatus: active\n---\n- ${today()} Shipped\n`);
-  write('projects/small/plan.md', '---\nproject: small\nstatus: active\n---\n# plan\n');
   const r = health();
   const pick = (check, detail) => r.findings.filter((f) => f.check === check && (!detail || f.detail === detail)).map(({ path, detail: d }) => [path, d]);
-  assert.deepEqual(pick('project-stale').map(([p]) => p), ['projects/big/big.md']);
-  assert.deepEqual(pick('front-matter-missing', 'project'), [
-    ['projects/big/big.md', 'project'],
-    ['projects/big/notes.md', 'project'],
-  ]);
-  // notes.md in two folders is no duplicate.
+  // notes.md in two folders is no note of a kind, so no duplicate. Kinds come in the schema's order.
   assert.deepEqual(pick('duplicate'), [
+    ['projects/flat/flat.md', 'projects/flat.md'],
     ['people/Kim.md', 'people/team#1/Kim.md'],
     ['people/customer/Sam.md', 'people/team/Sam.md'],
-    ['projects/flat/flat.md', 'projects/flat.md'],
   ]);
 });
 
-test('a derived note with derived_from in career/, such as a digest, gets no front-matter-missing finding', () => {
-  const { write, health, vault } = scratch();
-  mkdirSync(join(vault, 'career/digests'), { recursive: true });
-  write('career/digests/2026-10.md', '---\nderived_from: wins 2026-10\n---\n# Update for October 2026\n');
-  // derived_from outside career/ and views/ counts for nothing.
-  write('research/plain.md', '---\nderived_from: wins 2026-10\n---\n# Plain\n');
-  const missing = health().findings.filter((f) => f.check === 'front-matter-missing').map((f) => [f.path, f.detail]);
-  assert.deepEqual(missing, [['research/plain.md', 'date'], ['research/plain.md', 'people'], ['research/plain.md', 'project'], ['research/plain.md', 'source']]);
-});
