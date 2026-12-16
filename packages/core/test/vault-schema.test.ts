@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { forgetPerson, previewForget } from '../src/forget.ts';
@@ -89,6 +89,32 @@ test('schema.json refused folder: a note in it, also through a link or in anothe
   // A note outside it takes the write.
   await append(schema, home, read(vault, 'projects/a.md'), [line], options);
   expect(git('log', '-1', '--format=%s')).toMatch(/^test: append l[0-9a-z]{6} to projects\/a\.md\n$/);
+
+  // A symlinked vault repointed while waiting for the lock is re-fenced against the locked vault root.
+  const vaultA = join(dir, 'vault-a');
+  const vaultB = join(dir, 'vault-b');
+  mkdirSync(join(vaultA, 'link'), { recursive: true });
+  writeFileSync(join(vaultA, 'link/p.md'), '# A\n');
+  mkdirSync(join(vaultB, 'private'), { recursive: true });
+  writeFileSync(join(vaultB, 'private/p.md'), '# B\n');
+  symlinkSync(join(vaultB, 'private'), join(vaultB, 'link'));
+  const vaultLink = join(dir, 'vault-link');
+  symlinkSync(vaultA, vaultLink);
+  const lockFile = join(home, 'vault.lock');
+  writeFileSync(lockFile, `${JSON.stringify({ pid: process.pid, host: hostname() })}\n`);
+  const timer = setTimeout(() => {
+    rmSync(vaultLink);
+    symlinkSync(vaultB, vaultLink);
+    rmSync(lockFile);
+  }, 80);
+  try {
+    await expect(writeNotes(schema, home, vaultLink, 'plan', [{ note: 'link/p.md', kind: 'append', additions: [line] }], { ...options, wait: 2000 }))
+      .rejects.toThrow('link/p.md lands in private/, a folder the vault\'s schema.json refuses writes to');
+  } finally {
+    clearTimeout(timer);
+    rmSync(lockFile, { force: true });
+  }
+  expect(readFileSync(join(vaultB, 'private/p.md'), 'utf8')).toBe('# B\n');
 });
 
 test('schema.json noSymlink: a linked folder of that name in any case refuses every batch; without it a linked people folder passes', async () => {
@@ -101,6 +127,12 @@ test('schema.json noSymlink: a linked folder of that name in any case refuses ev
     .rejects.toThrow('the team folder Team/ of the vault is a symbolic link: make it a folder');
   expect([note('projects/a.md'), head()]).toEqual(['# A\n', before]);
   rmSync(join(vault, 'Team'));
+  // An NFD symlink matches an NFC noSymlink (and forgettable) folder name on macOS and Linux alike.
+  symlinkSync(join(dir, 'elsewhere'), join(vault, 'e\u0301quipe'));
+  schemaFile({ kinds: log, folders: { '\u00e9quipe': { noSymlink: true, forgettable: true } } });
+  await expect(append(loadSchema(vault), home, read(vault, 'projects/a.md'), [line], options))
+    .rejects.toThrow(/^the \u00e9quipe folder (?:e\u0301quipe|\u00e9quipe)\/ of the vault is a symbolic link: make it a folder$/);
+  rmSync(join(vault, 'e\u0301quipe'));
   symlinkSync(join(dir, 'elsewhere'), join(vault, 'people'));
   schemaFile({ kinds: log });
   const [added] = await append(loadSchema(vault), home, read(vault, 'projects/a.md'), [line], options);
@@ -129,6 +161,11 @@ test('schema.json missing or invalid: a command stops with its message and write
       `${file}: more than one forgettable folder: a, b`,
     ],
     [() => schemaFile({ kinds, folders: { 'a/b': { refuse: true } } }), `${file}: folders.a/b: Invalid key in record`],
+    [() => schemaFile({ kinds, folders: { '.': { refuse: true } } }), `${file}: folders..: Invalid key in record`],
+    [() => schemaFile({ kinds, folders: { '..': { refuse: true } } }), `${file}: folders...: Invalid key in record`],
+    [() => schemaFile({ kinds, folders: { 'a\nb': { refuse: true } } }), `${file}: folders.a\nb: Invalid key in record`],
+    [() => put('schema.json', '{"type":"test","version":1,"kinds":{},"views":{},"fields":[],"folders":{"__proto__":{"refuse":true}}}'), `${file}: forbidden key: "__proto__"`],
+    [() => put('schema.json', '{"type":"test","version":1,"kinds":{"__proto__":123},"views":{},"fields":[],"folders":{}}'), `${file}: forbidden key: "__proto__"`],
     [() => schemaFile({ kinds: { ...kinds, b: { prefix: 'a', heading: 'B', form: 'dated' } } }), `${file}: the kinds achievement and b have one prefix: a`],
     [() => {
       rmSync(file);

@@ -62,7 +62,7 @@ jobs:
           npm install --global --prefix "$T" "$T"/*.tgz
           "$T/bin/sb" --version
           export HOME="$T" SECOND_BRAIN_HOME="$T/config"
-          "$T/bin/sb" init --vault "$T/vault"
+          "$T/bin/sb" init --vault "$T/vault" --schema schema.json
 
   # Required check: passes when every needed job passed.
   checks:

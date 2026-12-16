@@ -100,6 +100,18 @@ export type VaultRules = Schema & { forgettable?: string; hash: string };
 const noSchema = (vault: string) =>
   `no schema.json in the vault ${vault}: run the brain-setup skill, or sb init --vault ${vault} --schema <file>`;
 
+// Zod's z.record drops an own "__proto__" key without checking it; refuse it anywhere in the parsed JSON so no
+// schema rule is silently ignored.
+function checkProto(value: unknown, file: string) {
+  if (!value || typeof value !== 'object') return;
+  if (Array.isArray(value)) {
+    for (const item of value) checkProto(item, file);
+    return;
+  }
+  if (Object.hasOwn(value, '__proto__')) throw new Error(`${file}: forbidden key: "__proto__"`);
+  for (const child of Object.values(value)) checkProto(child, file);
+}
+
 // The schema of the text of a schema.json, as the vault's schema.json or a file setup copies; `file` names it in an
 // error. Throws for text that is no JSON, breaks VaultSchema or holds a regex that does not compile, for a forgettable
 // folder without noSymlink or more than one, and for a schema checkSchema refuses.
@@ -110,6 +122,7 @@ export function parseSchema(text: string, file: string): VaultRules {
   } catch (error) {
     throw new Error(`${file}: ${(error as Error).message}`);
   }
+  checkProto(data, file);
   const parsed = VaultSchema.safeParse(data);
   if (!parsed.success) {
     const first = parsed.error.issues[0];
@@ -144,10 +157,11 @@ export function parseSchema(text: string, file: string): VaultRules {
       ...spec, notes: { ...spec.notes, path: regex(`views.${view}.notes.path`, spec.notes.path) }, line: regex(`views.${view}.line`, spec.line),
     }])),
     listFields: fields,
-    // A folder behind a symbolic link, by its name in any case, as a volume that ignores case finds it.
+    // A folder behind a symbolic link, by its name in any case or Unicode normalization, as macOS finds it.
     guard: (root) => {
+      const fold = (s: string) => s.normalize('NFC').toLowerCase();
       for (const name of readdirSync(root)) {
-        const folder = linked.find((each) => each.toLowerCase() === name.toLowerCase());
+        const folder = linked.find((each) => fold(each) === fold(name));
         if (folder !== undefined && lstatSync(join(root, name)).isSymbolicLink()) {
           throw new Error(`the ${folder} folder ${name}/ of the vault is a symbolic link: make it a folder`);
         }

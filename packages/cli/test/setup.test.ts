@@ -122,11 +122,14 @@ test('init --profile: a new config takes it; a rerun changes only the profile, a
   expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
   expect(config().profile).toBe('team');
 
-  // The vault folder moved away: a profile change refuses, as sb ensure does, and writes nothing.
+  // The vault folder moved away: a profile change refuses, as sb ensure does, and writes nothing, with or without --schema.
   const before = readFileSync(file, 'utf8');
   renameSync(vault, join(home, 'moved'));
-  const moved = run(['init', '--schema', schemaFile, '--vault', '~/brain', '--profile', 'shared']);
-  expect([moved.status, moved.stdout, moved.stderr]).toEqual([2, '', `sb init: the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in ${file}, or run sb init with it to create an empty vault there\n`]);
+  const missingVault = `sb init: the vault folder ${vault} is missing: it may be moved or on a drive that is not mounted. Fix the path in ${file}, or run sb init with it to create an empty vault there\n`;
+  for (const args of [['init', '--schema', schemaFile, '--vault', '~/brain', '--profile', 'shared'], ['init', '--vault', '~/brain', '--profile', 'shared']]) {
+    const moved = run(args);
+    expect([moved.status, moved.stdout, moved.stderr], args.join(' ')).toEqual([2, '', missingVault]);
+  }
   expect(existsSync(vault)).toBe(false);
   expect(readFileSync(file, 'utf8')).toBe(before);
 });
@@ -209,11 +212,35 @@ test('schema.json init: init --schema writes a missing schema.json and keeps one
   expect(readFileSync(schema, 'utf8')).toBe(shipped);
   expect(git('show', '--name-status', '--format=%s', 'HEAD')).toBe('sb: schema.json\n\nA\tschema.json');
 
-  // A file that is no valid schema writes nothing.
+  // A file that is no valid schema writes nothing on ensure or init.
   rmSync(schema);
   git('commit', '-qam', 'gone again');
   writeFileSync(join(home, 'bad.json'), '{"type": "x", "version": 1}');
   const bad = run(['ensure', '--schema', join(home, 'bad.json')]);
   expect([bad.status, bad.stderr]).toEqual([2, `sb ensure: ${join(home, 'bad.json')}: kinds: Invalid input: expected record, received undefined\n`]);
   expect([existsSync(schema), git('log', '-1', '--format=%s')]).toEqual([false, 'gone again']);
+
+  const badHome = join(home, 'bad-config');
+  const badVault = join(home, 'bad-vault');
+  const badInit = run(['init', '--schema', join(home, 'bad.json'), '--vault', badVault], { SECOND_BRAIN_HOME: badHome });
+  expect([badInit.status, badInit.stderr]).toEqual([2, `sb init: ${join(home, 'bad.json')}: kinds: Invalid input: expected record, received undefined\n`]);
+  expect([existsSync(badVault), existsSync(badHome)]).toEqual([false, false]);
+
+  // A pre-existing symlinked or corrupt schema.json in the vault refuses init --schema before git or config creation.
+  for (const [label, make, expected] of [
+    ['corrupt', (p: string) => writeFileSync(p, '{bad'), /not valid JSON|Expected property name/],
+    ['symlink', (p: string) => {
+      writeFileSync(join(home, 'real.json'), shipped);
+      symlinkSync(join(home, 'real.json'), p);
+    }, /is a symbolic link: make it a file/],
+  ] as const) {
+    const cVault = join(home, `pre-${label}`);
+    const cHome = join(home, `pre-${label}-config`);
+    mkdirSync(cVault);
+    make(join(cVault, 'schema.json'));
+    const res = run(['init', '--schema', schemaFile, '--vault', cVault], { SECOND_BRAIN_HOME: cHome });
+    expect(res.status, label).toBe(2);
+    expect(res.stderr, label).toMatch(expected);
+    expect([existsSync(join(cVault, '.git')), existsSync(cHome)], label).toEqual([false, false]);
+  }
 });

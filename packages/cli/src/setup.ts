@@ -14,12 +14,12 @@
 //                                        or creates the missing notes of one in the vault, a note or folder renamed by
 //                                        each <from>=<to>
 // Each prints its result. Exit 0, 2 on a bad call or an error.
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  checkVaultPath, createSchema, createStarter, ensureVault, gitStatus, loadSchema, notePaths, privacyWarning, read,
-  type Snapshot, startRepository, starters,
+  checkVaultPath, createSchema, createStarter, ensureVault, gitStatus, loadSchema, notePaths, parseSchema,
+  privacyWarning, read, type Snapshot, startRepository, starters,
 } from '@second-brain/core';
 import { Profile } from '@second-brain/schema';
 import { configFile, configHome, configJson, loadConfig, updateConfig } from './config.ts';
@@ -91,14 +91,22 @@ const init = command('init', 'usage: sb init --vault <path> [--schema <file>] [-
   if (config !== null && config.vault !== vault) {
     throw new Error(`${configFile()} already names the vault ${config.vault}; set SECOND_BRAIN_HOME to another folder for a second brain`);
   }
-  // A vault that gets no schema.json from --schema must hold one already.
-  if (values.schema === undefined) loadSchema(vault);
+  // Validate --schema before creating any vault or config folder. Without --schema, a non-profile-change init checks
+  // schema.json before creating the vault; a profile change checks that the configured vault still exists first.
+  if (values.schema !== undefined) {
+    parseSchema(readFileSync(values.schema, 'utf8'), values.schema);
+    if (lstatSync(join(vault, 'schema.json'), { throwIfNoEntry: false }) !== undefined) loadSchema(vault);
+  } else if (config === null || profile === undefined) loadSchema(vault);
   // The vault and its repository first: a vault that cannot be created leaves no config behind that names it. A
   // profile change of a configured vault creates no vault: its folder may be moved or on a drive that is not mounted.
   ensureVault(vault, configFile(), config === null || profile === undefined);
+  if (values.schema === undefined) loadSchema(vault);
   mkdirSync(configHome(), { recursive: true });
-  // Before the repository, so its first commit holds it.
-  if (values.schema !== undefined) await createSchema(configHome(), vault, values.schema, { client: 'sb' });
+  // Before the repository, so its first commit holds it; loadSchema confirms a pre-existing schema.json is valid too.
+  if (values.schema !== undefined) {
+    await createSchema(configHome(), vault, values.schema, { client: 'sb' });
+    loadSchema(vault);
+  }
   // On stderr: stdout stays the vault path.
   console.error(await repository(vault, values.git === true));
   if (config === null) {
@@ -116,6 +124,7 @@ const init = command('init', 'usage: sb init --vault <path> [--schema <file>] [-
 const ensure = command('ensure', 'usage: sb ensure [--schema <file>]', async (args) => {
   const [flag, file, ...rest] = args;
   if (args.length > 0 && (flag !== '--schema' || file === undefined || rest.length > 0)) return undefined;
+  if (file !== undefined) parseSchema(readFileSync(file, 'utf8'), file);
   const vault = ensureVault(configured().vault, configFile());
   if (file !== undefined) await createSchema(configHome(), vault, file, { client: 'sb' });
   return vault;

@@ -208,7 +208,7 @@ export const VaultSchema = z.strictObject({
     ]),
   })),
   fields: z.array(z.string()),
-  folders: z.record(z.string().regex(/^[^/\\]+$/), z.strictObject({
+  folders: z.record(z.string().regex(/^(?!\.\.?$)[^/\\\0-\x1f\x7f]+$/), z.strictObject({
     refuse: z.boolean().optional(), forgettable: z.boolean().optional(), noSymlink: z.boolean().optional(),
   })),
 });

@@ -15,7 +15,7 @@ export {
   type Result, ShapeError, type SupersedePreview, supersedeDecision, type SupersedeResult,
 } from './ops.ts';
 export { noteKind, notePaths } from './paths.ts';
-export { checkSchema, loadSchema, type Schema, type VaultRules } from './schema.ts';
+export { checkSchema, loadSchema, parseSchema, type Schema, type VaultRules } from './schema.ts';
 export { audit, screenInbox } from './rules.ts';
 export { type Item, normalized, outsideFields, records, type Shape, unfenced } from './records.ts';
 export { coreFields, type Field } from './templates.ts';

@@ -118,7 +118,8 @@ export function locateNew(vault: string, path: string) {
     if (missing.length === 0 && lstatSync(join(folder, part), { throwIfNoEntry: false }) !== undefined) {
       const names = readdirSync(folder);
       const fold = (name: string) => name.normalize('NFC').toLowerCase();
-      const onDisk = names.find((name) => name.normalize('NFC') === part.normalize('NFC')) ??
+      const onDisk = names.find((name) => name === part) ??
+        names.find((name) => name.normalize('NFC') === part.normalize('NFC')) ??
         names.find((name) => fold(name) === fold(part)) ?? part;
       folder = realpathSync(join(folder, onDisk));
       if (folder !== root && !folder.startsWith(root + sep)) throw new Error(`${path} lies outside the vault`);
@@ -476,13 +477,13 @@ function recordOf(op: Op, client: string, steps: Step[]): Batch {
 // The schema's guard of a batch, given the vault's real path `root`, then the refused folders: a note whose path, as it
 // lands through the real folders, starts with a refused folder in any case takes no write, such as through a link or
 // in another case.
-function fence(schema: Schema, vault: string, root: string, notes: string[]) {
+function fence(schema: Schema, root: string, notes: string[]) {
   schema.guard(root);
   if (schema.refused.length === 0) return;
   const fold = (name: string) => name.normalize('NFC').toLowerCase();
   const refused = new Set(schema.refused.map(fold));
   for (const note of notes) {
-    const { folder, missing, name } = locateNew(vault, note);
+    const { folder, missing, name } = locateNew(root, note);
     const top = relative(root, join(folder, ...missing, name)).split(sep)[0] ?? '';
     if (refused.has(fold(top))) throw new Error(`${note} lands in ${top}/, a folder the vault's schema.json refuses writes to`);
   }
@@ -512,12 +513,12 @@ function fence(schema: Schema, vault: string, root: string, notes: string[]) {
 async function batch(
   schema: Schema, home: string, vault: string, note: string, targets: string[], op: Op, texts: (root: string) => string[],
   { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS, onEvent, dryRun }: Options,
-  validate: () => void, steps: (write: boolean) => Step[], eventsOf: (added: Added[], at: string) => VaultEvent[],
-  drop?: (found: Map<string, string>) => { removed: number; left: boolean },
+  validate: () => void, steps: (write: boolean, root: string) => Step[], eventsOf: (added: Added[], at: string) => VaultEvent[],
+  drop?: (found: Map<string, string>, root: string) => { removed: number; left: boolean },
 ) {
   checkSchema(schema);
   const root = outsideVault(home, vault);
-  fence(schema, vault, root, targets);
+  fence(schema, root, targets);
   // Before the validation, whose errors quote the text.
   const left = new Set<string>();
   let found;
@@ -525,7 +526,7 @@ async function batch(
     const all = breaking(rules(root), texts(root));
     found = all.values().next().value;
     if (found && drop) {
-      const { removed, left: more } = drop(new Map([...all].map(([text, { rule }]) => [text, rule])));
+      const { removed, left: more } = drop(new Map([...all].map(([text, { rule }]) => [text, rule])), root);
       if (removed > 0) {
         for (const { rule } of all.values()) left.add(rule);
         if (more) continue;
@@ -546,16 +547,17 @@ async function batch(
     if (failures.length > 0) throw new Error(`${note} stayed as it was: ${failures.join('; ')}`);
   }
   validate();
-  if (dryRun) return steps(false).flatMap((step) => step.added);
+  if (dryRun) return steps(false, root).flatMap((step) => step.added);
   const release = await lock(home, wait);
   let result;
   try {
-    // Again under the lock: a change, such as a link, made while the batch waited for it.
-    fence(schema, vault, root, targets);
-    const list = steps(true);
+    // Again under the lock: a change, such as a repointed vault or folder link, made while the batch waited for it.
+    const locked = outsideVault(home, vault);
+    fence(schema, locked, targets);
+    const list = steps(true, locked);
     if (list.length === 0) return [];
     // Before the write, so an error of git writes nothing.
-    const prepared = list.some((step) => step.keep) ? undefined : prepare(root, list.map((step) => step.path), client, op, gitTimeout);
+    const prepared = list.some((step) => step.keep) ? undefined : prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
     const at = new Date().toISOString();
     let done = 0;
     let stopped: unknown;
@@ -627,15 +629,16 @@ export async function append(schema: Schema, home: string, snapshot: Snapshot, a
   const given = additions.map(({ kind, text }): Addition => ({ kind, text }));
   const note = snapshot.path;
   if (given.length === 0) return [];
-  const file = locate(snapshot.vault, note);
+  locate(snapshot.vault, note);
   return batch(schema, home, snapshot.vault, note, [note], 'append',
     () => given.map((item) => item.text),
     options,
     () => given.forEach((item) => validate(schema, item)),
-    (write) => {
+    (write, root) => {
+      const file = locate(root, note);
       const now = current(file, snapshot, write);
       const { text, added } = insert(schema, now.text, note, given);
-      const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
+      const path = relative(root, file).split(sep).join('/');
       return [{ path, text, added, put: () => replace(file, note, text, now.stat) }];
     },
     (added, at) => added.map(({ id }, i): VaultEvent => ({ type: 'item.added', id, kind: given[i]?.kind ?? '', note, client: options.client, at })));
@@ -703,7 +706,7 @@ export async function supersede(
 ): Promise<[Added, Added]> {
   checkClient(options.client);
   const note = snapshot.path;
-  const file = locate(snapshot.vault, note);
+  locate(snapshot.vault, note);
   const { kind, id, line, before, after, text, check } = change;
   const edited = after.replace(/\r?\n$/, '');
   const item: Addition = { kind, text };
@@ -719,7 +722,8 @@ export async function supersede(
       }
       validate(schema, item);
     },
-    (write) => {
+    (write, root) => {
+      const file = locate(root, note);
       const now = current(file, snapshot, write);
       const lines: string[] = now.text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
       if (lines[line - 1] !== before) throw new ConflictError(`${note}:${line} is not the line to supersede; read it again`);
@@ -729,7 +733,7 @@ export async function supersede(
       if (next === undefined) throw new Error(`${note}: insert returned no line`);
       // The old line's number after the new line above it, when insert put it there.
       const old = { id, line: next.line <= line ? line + 1 : line, text: edited };
-      const path = relative(realpathSync(snapshot.vault), file).split(sep).join('/');
+      const path = relative(root, file).split(sep).join('/');
       return [{
         path, text: final, added: [old, next], put: () => replace(file, note, final, now.stat),
       }];
@@ -755,11 +759,12 @@ function remove(file: string, path: string, read: Stat) {
 // (ConflictError) and writes nothing. The rest is the batch's (batch).
 export async function forget(schema: Schema, home: string, vault: string, snapshot: Snapshot, options: Options) {
   checkClient(options.client);
-  const file = locate(vault, snapshot.path);
+  locate(vault, snapshot.path);
   return batch(schema, home, vault, 'the forget', [snapshot.path], 'forget', () => [], options, () => {},
-    (write) => {
+    (write, root) => {
+      const file = locate(root, snapshot.path);
       const now = current(file, snapshot, write);
-      const path = relative(realpathSync(vault), file).split(sep).join('/');
+      const path = relative(root, file).split(sep).join('/');
       return [{ path, text: '', added: [], put: () => remove(file, snapshot.path, now.stat) }];
     },
     (_, at) => [{ type: 'person.forgotten', at }]);
@@ -892,18 +897,18 @@ export async function writeNotes(
   const skipped: string[] = [];
   const changed: string[] = [];
   const out: (Added & { note: string })[] = [];
-  const place = (note: string) => {
-    const { folder, missing, name } = locateNew(vault, note);
+  const place = (root: string, note: string) => {
+    const { folder, missing, name } = locateNew(root, note);
     const file = join(folder, ...missing, name);
     return { file, exists: missing.length === 0 && lstatSync(file, { throwIfNoEntry: false }) !== undefined };
   };
-  const texts = () => {
+  const texts = (root: string) => {
     notes = [...new Set(writes.map((write) => write.note))];
     const screened: string[] = [];
     for (const note of notes) {
       // A note this batch creates takes its first line from the caller, such as `# <name>`: the screen reads it.
       const fresh = writes.find((write) => write.note === note && write.fresh !== undefined)?.fresh?.replace(/\n$/, '');
-      if (fresh !== undefined && !place(note).exists) screened.push(fresh);
+      if (fresh !== undefined && !place(root, note).exists) screened.push(fresh);
       for (const write of writes) {
         if (write.note !== note) continue;
         // A view's screen names the lines the agent supplied: only they are screened; the others, copies of vault lines
@@ -914,8 +919,7 @@ export async function writeNotes(
     }
     return screened;
   };
-  const steps = (write: boolean) => {
-    const root = realpathSync(vault);
+  const steps = (write: boolean, root: string) => {
     const list: Step[] = [];
     out.length = 0;
     skipped.length = 0;
@@ -925,10 +929,10 @@ export async function writeNotes(
       // Home.md is a view of the project notes: one that cannot be read or written leaves out its entries, and the
       // batch goes on; a missing one stays missing.
       const homeOnly = mine.every((entry) => entry.kind === 'home');
-      const { file, exists } = place(note);
+      const { file, exists } = place(root, note);
       let now;
       try {
-        now = exists ? load(locate(vault, note), note) : undefined;
+        now = exists ? load(locate(root, note), note) : undefined;
         if (now && write) {
           try {
             accessSync(file, constants.W_OK);
@@ -998,7 +1002,7 @@ export async function writeNotes(
       if (now) {
         list.push({ path: relative(root, file).split(sep).join('/'), text: bytes, added, put: () => replace(file, note, bytes, now.stat) });
       } else {
-        const where = locateNew(vault, note);
+        const where = locateNew(root, note);
         const path = relative(where.root, file).split(sep).join('/');
         list.push({ path, text: bytes, added, put: () => putNew(where.folder, where.missing, file, bytes, 0o644, note) });
       }
@@ -1006,7 +1010,7 @@ export async function writeNotes(
     return list;
   };
   // Leaves out each line of `writes` whose text the screen found.
-  const drop = (found: Map<string, string>) => {
+  const drop = (found: Map<string, string>, root: string) => {
     let removed = 0;
     const hit = (...texts: (string | undefined)[]) => texts.map((text) => (text === undefined ? undefined : found.get(text))).find(Boolean);
     const gone = new Set<number>();
@@ -1015,7 +1019,7 @@ export async function writeNotes(
       // names no note: its path may hold the term.
       const fresh = writes.find((write) => write.note === note && write.fresh !== undefined)?.fresh?.replace(/\n$/, '');
       const entry = (write: NoteWrite) => write.kind === 'home' && `projects/${write.project}.md` === note;
-      const rule = place(note).exists ? undefined : hit(fresh, ...writes.filter(entry).map((write) => write.kind === 'home' ? write.project : undefined));
+      const rule = place(root, note).exists ? undefined : hit(fresh, ...writes.filter(entry).map((write) => write.kind === 'home' ? write.project : undefined));
       if (rule) {
         writes.forEach((write, i) => (write.note === note || entry(write)) && gone.add(i));
         dropped.push(`a new note was left out by the rule ${JSON.stringify(rule)}`);
@@ -1068,7 +1072,7 @@ export async function writeNotes(
     const kept = writes.filter((_, i) => !gone.has(i));
     for (const [i, write] of writes.entries()) {
       if (write.kind === 'home' && !gone.has(i) && !kept.some((other) => other.note === `projects/${write.project}.md`) &&
-        !place(`projects/${write.project}.md`).exists) gone.add(i);
+        !place(root, `projects/${write.project}.md`).exists) gone.add(i);
     }
     const rest = writes.filter((_, i) => !gone.has(i));
     writes.length = 0;
@@ -1113,8 +1117,7 @@ export async function moveFile(schema: Schema, home: string, vault: string, move
   await batch(schema, home, vault, from, [], 'move', () => [], options, () => {
     if (inboxFolder(from) === undefined) throw new Error(`${from} is not a file in inbox/ or one of its folders`);
     if (!isDate(date)) throw new Error(`an archive date is YYYY-MM-DD: ${date}`);
-  }, () => {
-    const root = realpathSync(vault);
+  }, (_, root) => {
     const first = from.split('/')[0] ?? '';
     const top = realpathSync(join(root, first));
     const folder = realpathSync(join(root, dirname(from)));
@@ -1223,15 +1226,16 @@ export async function createSchema(
   const text = readFileSync(from, 'utf8');
   parseSchema(text, from);
   const root = outsideVault(home, vault);
-  const file = join(root, 'schema.json');
-  const missing = () => lstatSync(file, { throwIfNoEntry: false }) === undefined;
-  if (!missing()) return false;
+  const missing = (at: string) => lstatSync(join(at, 'schema.json'), { throwIfNoEntry: false }) === undefined;
+  if (!missing(root)) return false;
   const release = await lock(home, wait);
   try {
-    if (!missing()) return false;
+    const locked = outsideVault(home, vault);
+    const file = join(locked, 'schema.json');
+    if (!missing(locked)) return false;
     // Before the write, so an error of git writes nothing.
-    const prepared = prepare(root, ['schema.json'], client, 'schema.json', gitTimeout);
-    putNew(root, [], file, text, 0o644, 'schema.json');
+    const prepared = prepare(locked, ['schema.json'], client, 'schema.json', gitTimeout);
+    putNew(locked, [], file, text, 0o644, 'schema.json');
     if (prepared && prepared.kept.length > 0) {
       try {
         commit(prepared, `${client}: schema.json`);
