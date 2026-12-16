@@ -10,10 +10,9 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ConflictError, forgetPerson, previewForget, ShapeError } from '@vault/core';
 import { sync } from '@vault/index';
-import { configHome, configuredVault } from './config.ts';
+import { configHome, configuredVault, writer } from './config.ts';
 
 const usage = 'usage: cvault forget <people note> [--yes]';
-const client = 'cvault';
 
 async function forget(args: string[]): Promise<number> {
   let parsed;
@@ -34,7 +33,7 @@ async function forget(args: string[]): Promise<number> {
   try {
     home = configHome();
     vault = configuredVault();
-    result = yes ? await forgetPerson(home, vault, person, { client }) : await previewForget(home, vault, person, { client });
+    result = yes ? await forgetPerson(home, vault, person, writer) : await previewForget(home, vault, person, writer);
   } catch (error) {
     console.error(`cvault forget: ${(error as Error).message}`);
     synced(yes, home, vault);

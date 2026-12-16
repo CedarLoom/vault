@@ -28,6 +28,13 @@ Commands register in `packages/cli/src/index.ts`:
 - `cvault daily apply`, `cvault daily duplicates`, `cvault daily transcripts`, `cvault daily msg`
 - `cvault session start`, `cvault session end`, `cvault obsidian open`, `cvault obsidian prepare`
 
+## Profiles
+
+`cvault init --profile personal|shared|team` records who uses the vault in `$SECOND_BRAIN_HOME/config.json`; a missing key means `personal`.
+
+- `personal` and `team`: each batch commits to the vault's local repository only.
+- `shared`: under the vault lock, each batch fetches the upstream of the current branch and merges it, with no editor, after it commits the user's own edits and before it writes; after its commit it pushes the branch. A merge conflict aborts the merge, names the conflicting files and writes nothing. A failed fetch or push goes to stderr: the batch's commits stay local and the next batch's push takes them along.
+
 ## Development
 
 ```sh

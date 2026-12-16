@@ -14,10 +14,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { applyPlan, duplicates, ensureVault, localDate, msgText, RuleError, transcripts } from '@vault/core';
-import { configFile, configHome, configuredVault } from './config.ts';
+import { configFile, configHome, configuredVault, writer } from './config.ts';
 import { print } from './inbox.ts';
 
-const client = 'cvault';
 const usage = 'usage: cvault daily apply <plan.json> --dir <plugin folder> | cvault daily duplicates | ' +
   'cvault daily transcripts | cvault daily msg <file>';
 
@@ -53,7 +52,7 @@ async function daily(args: string[]) {
     try {
       const vault = ensureVault(configuredVault(), configFile());
       const plan = readPlan(file);
-      for await (const line of applyPlan(configHome(), vault, join(dir, 'templates'), plan, localDate(), { client })) {
+      for await (const line of applyPlan(configHome(), vault, join(dir, 'templates'), plan, localDate(), writer)) {
         if (line instanceof Error) console.error(`cvault daily: ${line.message}`);
         else console.log(line);
       }

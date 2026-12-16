@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { checkVaultPath } from '@vault/core';
+import { checkVaultPath, type Options, readConfig as readCoreConfig } from '@vault/core';
 import { Config, issueText } from '@vault/schema';
 
 // $SECOND_BRAIN_HOME, else ~/.config/second-brain. A relative config folder is refused.
@@ -16,22 +16,16 @@ export function configHome() {
 export const configFile = () => join(configHome(), 'config.json');
 
 // $SECOND_BRAIN_HOME/config.json as the schema checks it, without checking the vault path on disk, or null when missing.
-export function readConfig(): Config | null {
-  const file = configFile();
-  let data;
-  try {
-    data = JSON.parse(readFileSync(file, 'utf8'));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw new Error(`${file}: ${(error as Error).message}`);
-  }
-  const config = Config.safeParse(data);
-  if (!config.success) {
-    const first = config.error.issues[0];
-    throw new Error(`${file}: ${first ? issueText('', first) : config.error.message}`);
-  }
-  return config.data;
-}
+export const readConfig = () => readCoreConfig(configHome());
+
+// The options of a write by cvault. A shared vault's pull or push the gateway could not make goes to stderr; the write
+// stands, its commits stay local and the next write's push takes them along.
+export const writer: Options = {
+  client: 'cvault',
+  onEvent: (event) => {
+    if (event.type === 'sync.failed') process.stderr.write(`cvault: the ${event.step} of the shared vault failed, so its commits stay local: ${event.reason}\n`);
+  },
+};
 
 // Checks the vault path of a parsed config and returns the config with its resolved vault path.
 export function resolveVault(config: Config): Config {

@@ -1,0 +1,137 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { writeNotes } from '../src/gateway.ts';
+import { type Addition, append, ConflictError, read, type VaultEvent } from '../src/index.ts';
+import { brain } from './shipped.ts';
+
+// A scratch config folder, vault, bare remote and second clone per test, with a git identity and config of their own.
+let dir: string;
+let vault: string;
+let home: string;
+let remote: string;
+let other: string;
+const path = 'projects/billing.md';
+const plain = '# Billing\n\n## Log\n\n- 2026-12-01 Started (source: chat)\n';
+const log: Addition = { kind: 'log', text: '- 2026-12-12 Sent the invoices (source: chat)' };
+
+function git(cwd: string, ...args: string[]) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
+  return result.stdout.trim();
+}
+const profile = (name: string) => writeFileSync(join(home, 'config.json'), JSON.stringify({ vault, profile: name }));
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'shared-'));
+  vault = join(dir, 'vault');
+  home = join(dir, 'home');
+  remote = join(dir, 'remote.git');
+  other = join(dir, 'other');
+  mkdirSync(join(vault, 'projects'), { recursive: true });
+  mkdirSync(home);
+  writeFileSync(join(vault, path), plain);
+  writeFileSync(join(vault, 'other.md'), 'other\n');
+  writeFileSync(join(dir, 'gitconfig'), '');
+  vi.stubEnv('HOME', dir);
+  vi.stubEnv('GIT_CONFIG_GLOBAL', join(dir, 'gitconfig'));
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+  for (const role of ['AUTHOR', 'COMMITTER']) {
+    vi.stubEnv(`GIT_${role}_NAME`, 'Test');
+    vi.stubEnv(`GIT_${role}_EMAIL`, 'test@example.com');
+  }
+  git(dir, 'init', '-q', '--bare', '-b', 'main', remote);
+  git(vault, 'init', '-q', '-b', 'main');
+  git(vault, 'add', '.');
+  git(vault, 'commit', '-q', '-m', 'start');
+  git(vault, 'remote', 'add', 'origin', remote);
+  git(vault, 'push', '-q', '-u', 'origin', 'main');
+  git(dir, 'clone', '-q', remote, other);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// A commit of `text` to `file` in the second clone, pushed to the remote.
+function theirs(file: string, text: string) {
+  git(other, 'pull', '-q', '--no-rebase');
+  writeFileSync(join(other, file), text);
+  git(other, 'commit', '-q', '-am', `their ${file}`);
+  git(other, 'push', '-q');
+}
+async function write() {
+  const events: VaultEvent[] = [];
+  const [added] = await append(brain, home, read(vault, path), [log], { client: 'cli', onEvent: (event) => events.push(event) });
+  return { id: added!.id, events };
+}
+
+test('shared batch pulls and pushes: their commit is merged first, the batch commit reaches the remote; a personal batch stays local', async () => {
+  profile('shared');
+  theirs('other.md', 'their other\n');
+  const { id, events } = await write();
+  expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('their other\n');
+  expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cli: append ${id} to projects/billing.md`);
+  expect(git(remote, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'HEAD'));
+  expect(git(remote, 'show', `main:${path}`)).toBe(`${plain}- 2026-12-12 Sent the invoices (source: chat) ^${id}`.trim());
+  expect(events.map((event) => event.type)).toEqual(['item.added']);
+  expect(git(vault, 'status', '--porcelain')).toBe('');
+
+  profile('personal');
+  theirs('other.md', 'their second\n');
+  await write();
+  expect(readFileSync(join(vault, 'other.md'), 'utf8')).toBe('their other\n');
+  expect(git(remote, 'rev-parse', 'main')).toBe(git(other, 'rev-parse', 'HEAD'));
+  expect(git(vault, 'rev-list', '--count', 'origin/main..HEAD')).toBe('1');
+});
+
+test('shared batch pulls and pushes a plan: their change to its note is merged first, and the plan line lands beside it', async () => {
+  profile('shared');
+  theirs(path, `# Billing\n\nTheir intro.\n${plain.slice('# Billing\n'.length)}`);
+  await writeNotes(brain, home, vault, 'plan', [{ note: path, kind: 'append', additions: [log] }], { client: 'cli' });
+  expect(git(remote, 'show', `main:${path}`)).toMatch(/^# Billing\n\nTheir intro\.\n\n## Log\n\n- 2026-12-01 Started \(source: chat\)\n- 2026-12-12 Sent the invoices \(source: chat\) \^l[0-9a-z]+$/);
+  expect(git(remote, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'HEAD'));
+});
+
+test('shared batch stops on a merge conflict: the merge is aborted, the conflicting file named and the line unwritten', async () => {
+  profile('shared');
+  theirs(path, plain.replace('Started', 'Begun'));
+  writeFileSync(join(vault, path), plain.replace('Started', 'Opened'));
+  await expect(write()).rejects.toThrow(new ConflictError(
+    'projects/billing.md: merging the upstream branch conflicts in projects/billing.md; the merge was aborted and the batch wrote nothing: merge it by hand and run again',
+  ));
+  expect(readFileSync(join(vault, path), 'utf8')).toBe(plain.replace('Started', 'Opened'));
+  expect(existsSync(join(vault, '.git/MERGE_HEAD'))).toBe(false);
+  expect(git(vault, 'log', '-1', '--format=%s')).toBe("cli: the user's edits to projects/billing.md, before append");
+  expect(git(vault, 'status', '--porcelain')).toBe('');
+  expect(git(remote, 'show', `main:${path}`)).toBe(plain.replace('Started', 'Begun').trim());
+});
+
+test('shared batch keeps its commit when the push fails and pushes it with the next batch', async () => {
+  profile('shared');
+  const hook = join(remote, 'hooks/pre-receive');
+  writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const first = await write();
+  expect(first.events).toEqual([
+    expect.objectContaining({ type: 'item.added' }),
+    { type: 'sync.failed', step: 'push', reason: expect.stringMatching(/^git push failed: .*pre-receive hook declined/s), client: 'cli', at: expect.any(String) },
+  ]);
+  expect(git(vault, 'rev-list', '--count', 'origin/main..HEAD')).toBe('1');
+  rmSync(hook);
+  const second = await write();
+  expect(second.events.map((event) => event.type)).toEqual(['item.added']);
+  expect(git(remote, 'rev-parse', 'main')).toBe(git(vault, 'rev-parse', 'HEAD'));
+  expect(git(remote, 'rev-list', '--count', 'main')).toBe('3');
+});
+
+test('shared batch with an unreachable remote writes locally and reports the pull and the push without the URL credential', async () => {
+  profile('shared');
+  git(vault, 'remote', 'set-url', 'origin', 'https://someone:s3cret-token@127.0.0.1:1/vault.git');
+  const { id, events } = await write();
+  expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cli: append ${id} to projects/billing.md`);
+  expect(events.map((event) => event.type === 'sync.failed' && event.step)).toEqual([false, 'pull', 'push']);
+  expect(JSON.stringify(events)).not.toContain('s3cret-token');
+  expect(JSON.stringify(events)).toContain('127.0.0.1:1');
+});

@@ -18,7 +18,8 @@ import {
 import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { commit, first, GIT_TIMEOUT_MS, prepare } from './git.ts';
+import { profileOf } from './config.ts';
+import { commit, first, GIT_TIMEOUT_MS, prepare, pull, push } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { checkSchema, meetingOf, parseSchema, type Schema } from './schema.ts';
@@ -36,7 +37,8 @@ export type VaultEvent =
   | { type: 'item.added'; id: string; kind: string; note: string; client: string; at: string }
   | { type: `${string}.superseded`; id: string; by: string; note: string; client: string; at: string }
   | { type: 'person.forgotten'; at: string }
-  | { type: 'rule.blocked'; rule: string; client: string; at: string };
+  | { type: 'rule.blocked'; rule: string; client: string; at: string }
+  | { type: 'sync.failed'; step: 'pull' | 'push'; reason: string; client: string; at: string };
 // The writer of a batch, such as `cli` or `hermes-home`: named in the commit and the events.
 // `dryRun` runs every check of the batch and returns its lines without writing anything. `gitTimeout` is how long, in
 // ms, each git call under the vault lock may run before it is stopped and fails.
@@ -497,7 +499,11 @@ function fence(schema: Schema, root: string, notes: string[]) {
 // repository, leaves no record. When a note write fails after earlier ones landed, the batch commits those and throws
 // an error that names the rest; when the first fails, it writes nothing. Known limit: a crash between a note write and
 // the commit leaves the note uncommitted, until the user's-edits commit of the next batch that writes that note takes
-// it in (git.ts). After the lock, `onEvent` gets the events `eventsOf` gives; its error propagates, inside the error
+// it in (git.ts). In a vault whose config names the shared profile, the branch's upstream is merged after git's checks,
+// and the notes read again, before the writes, and the branch pushed after the commit (git.ts pull, push): a merge
+// conflict throws ConflictError and writes nothing; a failed fetch or push gives a `sync.failed` event, and the batch
+// stands. A note the caller read before a merge changed it conflicts. After the lock, `onEvent` gets the events
+// `eventsOf` gives, and the `sync.failed` ones; its error propagates, inside the error
 // below when there is one. Throws RuleError, and writes nothing to the vault, when a line breaks a rule of the screen
 // (refuse); ConflictError, and writes nothing, when a note changed after it was read or, for a create, exists;
 // LockError when the lock stays held for `wait` ms; an error, and writes nothing, when the schema is not valid
@@ -548,17 +554,29 @@ async function batch(
   }
   validate();
   if (dryRun) return steps(false, root).flatMap((step) => step.added);
+  const shared = profileOf(home) === 'shared';
   const release = await lock(home, wait);
   let result;
   try {
     // Again under the lock: a change, such as a repointed vault or folder link, made while the batch waited for it.
     const locked = outsideVault(home, vault);
     fence(schema, locked, targets);
-    const list = steps(true, locked);
+    let list = steps(true, locked);
     if (list.length === 0) return [];
     // Before the write, so an error of git writes nothing.
     const prepared = list.some((step) => step.keep) ? undefined : prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
     const at = new Date().toISOString();
+    const synced = shared && prepared;
+    const unsynced: VaultEvent[] = [];
+    if (synced) {
+      const { merged, failed, conflicts } = pull(prepared);
+      if (conflicts) {
+        throw new ConflictError(`${note}: merging the upstream branch conflicts in ${conflicts.join(', ')}; the merge was aborted and the batch wrote nothing: merge it by hand and run again`);
+      }
+      if (failed !== undefined) unsynced.push({ type: 'sync.failed', step: 'pull', reason: failed, client, at });
+      // The merge may have changed the notes: the steps read them again, and a note read before the batch conflicts.
+      if (merged) list = steps(true, locked);
+    }
     let done = 0;
     let stopped: unknown;
     try {
@@ -587,8 +605,12 @@ async function batch(
         failures.push({ error: error as Error, what: 'not committed' });
       }
     }
+    if (synced) {
+      const failed = push(prepared);
+      if (failed !== undefined) unsynced.push({ type: 'sync.failed', step: 'push', reason: failed, client, at });
+    }
     const added = landed.flatMap((step) => step.added);
-    result = { added, landed, events: eventsOf(added, at), failures };
+    result = { added, landed, events: [...eventsOf(added, at), ...unsynced], failures };
   } finally {
     release();
   }

@@ -173,7 +173,7 @@ export const DailyFront = NoteFront;
 // lie is checked where it is used.
 const path = z.string().regex(/^(\/|~\/|~$)/);
 // Who uses the vault: one person, a few people on one vault, or a team with review. A missing key means personal.
-// Setup writes it; nothing else reads it yet.
+// Setup writes it; a shared vault's batches pull and push (packages/core git.ts).
 export const Profile = z.enum(['personal', 'shared', 'team']);
 export const Config = z.looseObject({
   vault: path,

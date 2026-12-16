@@ -452,10 +452,11 @@ export function sync(vault: string, home: string) {
 
 // Applies a core write event to the index: the rows of the note it names, and of the notes that depend on them, as the
 // note is now. No other note is read unless a block id left the note, when the notes holding a copy of it are found.
-// A `rule.blocked` event changes nothing: its batch wrote nothing to the vault. A `person.forgotten` event names no note,
+// A `rule.blocked` event changes nothing: its batch wrote nothing to the vault, nor does a `sync.failed` event, whose
+// batch's writes have their own events. A `person.forgotten` event names no note,
 // so the whole index is synced, and no row keeps the forgotten text.
 export function apply(vault: string, home: string, event: VaultEvent) {
-  if (event.type === 'rule.blocked') return;
+  if (event.type === 'rule.blocked' || event.type === 'sync.failed') return;
   if (event.type === 'person.forgotten') return sync(vault, home);
   transact(vault, home, (db, schema) => update(db, vault, schema, [onDisk(vault, event.note)], (path) => isNote(vault, path)));
 }
