@@ -155,6 +155,10 @@ test('schema.json missing or invalid: a command stops with its message and write
       () => schemaFile({ kinds, views: { Review: { notes: { path: '^daily/', label: 'a daily note' }, line: '(', place: { at: 'end' } } } }),
       `${file}: views.Review.line is no valid regex: Invalid regular expression: /(/: Unterminated group`,
     ],
+    [
+      () => schemaFile({ kinds, views: { Log: { notes: { path: '^log\\.md$', label: 'the log' }, line: '^- .*$', place: { at: 'middle' } } } }),
+      `${file}: views.Log.place: Invalid input`,
+    ],
     [() => schemaFile({ kinds, folders: { people: { forgettable: true } } }), `${file}: the forgettable folder people needs noSymlink`],
     [
       () => schemaFile({ kinds, folders: { a: { forgettable: true, noSymlink: true }, b: { forgettable: true, noSymlink: true } } }),
