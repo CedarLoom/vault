@@ -172,7 +172,7 @@ test('cvault check exit codes: 1 with findings, 2 on a bad call such as --dir or
   ]);
   expect(found.status).toBe(1);
   for (const args of [[broken], ['--dir', 'x'], ['--yes'], ['--dir']]) {
-    expect(check(broken, args)).toMatchObject({ stderr: 'usage: cvault check [--json]\n', status: 2 });
+    expect(check(broken, args)).toMatchObject({ stderr: 'usage: cvault check [--json] | cvault check --ci <path> [--json]\n', status: 2 });
   }
   expect(check(join(broken, 'missing'))).toMatchObject({ stderr: `cvault check: the vault folder ${join(broken, 'missing')} is missing\n`, status: 2 });
   const env = { PATH: process.env.PATH, HOME: folder(), CVAULT_HOME: 'brain' };
@@ -246,4 +246,49 @@ test('raw files stay ignored: after init, a rules screen and a daily apply, git 
   // A rerun adds nothing.
   expect(run('ensure').status).toBe(0);
   expect(git('status', '--short')).toBe('');
+});
+
+// cvault check --ci on `vault`, with a HOME of its own and a CVAULT_HOME that does not exist.
+function ciCheck(vault: string, ...args: string[]) {
+  const home = folder();
+  const env = { PATH: process.env.PATH, HOME: home, CVAULT_HOME: join(home, 'none'), ...(process.env.TZ && { TZ: process.env.TZ }) };
+  const run = spawnSync(process.execPath, [cvault, 'check', '--ci', vault, ...args], { env, encoding: 'utf8' });
+  expect(readdirSync(home)).toEqual([]);
+  return run;
+}
+
+// Built from parts, so no scanner takes the test's fake for a real token.
+const token = `ghp_${'Zq7Xw3Kp9Rt2Vm5Ny8Lb4Hc6Jd1Fg0SaE'.repeat(2).slice(0, 36)}`;
+
+test('ci fails: cvault check --ci exits 1 on a broken citation, a Skip: rule and a likely secret, and warns of the rest', () => {
+  const { vault } = initialized();
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Your rules\n\n### No payroll\nSkip: #payroll\n');
+  writeFileSync(join(vault, 'projects/billing.md'), '# Billing\n\nSee [[sources/gone]].\n\n## Tasks\n\n- [ ] Send it [due:: 2020-01-02] (source: chat)\n');
+  writeFileSync(join(vault, 'projects/pay.md'), '# Pay\n\nFrom #payroll.\n');
+  writeFileSync(join(vault, 'projects/key.md'), `# Key\n\nThe token ${token} for the build.\n`);
+  const r = ciCheck(vault);
+  expect([r.stderr, r.status]).toEqual(['', 1]);
+  expect(r.stdout.split('\n')).toEqual(expect.arrayContaining([
+    'projects/billing.md link-broken sources/gone',
+    'projects/pay.md rule No payroll',
+    'projects/key.md secret line 3 GitHub token',
+    'warning: projects/billing.md task-overdue Send it',
+  ]));
+  expect(r.stdout).toMatch(/^\d+ notes checked, 3 failures, 1 warning\.$/m);
+  expect(r.stdout).not.toMatch(/^warning: .* (link-broken|rule|secret)/m);
+});
+
+test('ci warns: cvault check --ci exits 0 with warnings only, reads no config folder and prints JSON with --json', () => {
+  const { vault } = initialized();
+  writeFileSync(join(vault, 'projects/billing.md'), '# Billing\n\n## Tasks\n\n- [ ] Send it [due:: 2020-01-02] (source: chat)\n');
+  const r = ciCheck(vault);
+  expect([r.stderr, r.status]).toEqual(['', 0]);
+  expect(r.stdout).toMatch(/^warning: projects\/billing\.md task-overdue Send it$/m);
+  expect(r.stdout).toMatch(/^\d+ notes checked, 0 failures, 1 warning\.$/m);
+  const json = ciCheck(vault, '--json');
+  expect(json.status).toBe(0);
+  expect(JSON.parse(json.stdout)).toEqual({
+    failures: [], warnings: [{ check: 'task-overdue', path: 'projects/billing.md', detail: 'Send it' }], notChecked: [],
+  });
+  expect(ciCheck(join(vault, 'missing')).status).toBe(2);
 });
