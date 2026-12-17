@@ -127,18 +127,19 @@ test('cvault note add refuses a new folder whose name a folder of another case h
   }
 });
 
-// A vault of home() whose schema adds a log view placed at a heading each write names, as a wiki's log.md.
+// A vault of home() whose schema adds a log view placed at a heading each write names, as a wiki's log.md: its heading
+// form judges the heading and its line form only the lines.
 function logged() {
   const dir = home();
   const file = join(dir, 'vault', 'schema.json');
   const schema = JSON.parse(readFileSync(file, 'utf8'));
   schema.views.log = {
-    notes: { path: '^log\\.md$', label: 'the log, log.md' }, line: '^(## \\[\\d{4}-\\d{2}-\\d{2}\\] .+|- .+)$', place: { at: 'heading' },
+    notes: { path: '^log\\.md$', label: 'the log, log.md' }, line: '^- .+$', place: { at: 'heading', title: '^\\[\\d{4}-\\d{2}-\\d{2}\\] .+$' },
   };
   schema.views.board = { notes: { path: '^board\\.md$', label: 'the board' }, line: '^- .+$', place: { at: 'end' } };
   writeFileSync(join(dir, 'vault', 'board.md'), '# Board\n');
   // A view of any line form, and a CRLF note it holds a row of.
-  schema.views.ideas = { notes: { path: '^ideas\\.md$', label: 'the ideas' }, line: '.*', place: { at: 'heading' } };
+  schema.views.ideas = { notes: { path: '^ideas\\.md$', label: 'the ideas' }, line: '.*', place: { at: 'heading', title: '.*' } };
   writeFileSync(join(dir, 'vault', 'ideas.md'), '# Ideas\r\n\r\n## Open\r\n\r\n- row\r\n');
   writeFileSync(file, JSON.stringify(schema));
   writeFileSync(join(dir, 'vault', 'log.md'), '# Log\n');
@@ -216,11 +217,11 @@ test('cvault note append refuses a plan that breaks a rule and writes nothing', 
     ['no record', [{ note: 'projects/shop.md', heading: 'Decisions', lines: ['- just text'] }], 1, /breaks its kind/],
     ['block id', [{ note: 'projects/shop.md', heading: 'Decisions', lines: [`${decision} ^d1a2b3c`] }], 1, /block id/],
     ['no source', [{ note: 'projects/shop.md', heading: 'Decisions', lines: ['- 2026-12-16 Use X [status:: accepted]'] }], 1, /source/],
-    ['view heading', [{ note: 'log.md', heading: 'Shop', lines: ['- x'] }], 1, /writes\[0\]\.heading is no ## heading of the form of the view log/],
+    ['view heading', [{ note: 'log.md', heading: 'Shop', lines: ['- x'] }], 1, /writes\[0\]\.heading is no ## heading whose text has the heading form of the view log/],
     ['view line', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['plain'] }], 1, /lines\[0\] is not of the form/],
     ['core view', [{ note: 'board.md', heading: 'Board', lines: ['- x'] }], 1, /writes\[0\]\.note: the core writes the view board of board\.md itself/],
-    ['heading blank', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ', lines: ['- x'] }], 1, /heading is no ## heading of the form/],
-    ['heading id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ^l1a2b3c', lines: ['- x'] }], 1, /heading is no ## heading of the form/],
+    ['heading blank', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ', lines: ['- x'] }], 1, /heading is no ## heading whose text has the heading form/],
+    ['heading id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ^l1a2b3c', lines: ['- x'] }], 1, /heading is no ## heading whose text has the heading form/],
     ['view line id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- x ^abc123'] }], 1, /lines\[0\] is not of the form/],
     ['view line heading', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['## [2026-12-16] next'] }], 1, /lines\[0\] is not of the form/],
     ['record heading', [{ note: 'ideas.md', heading: 'Decisions', lines: ['- row'] }], 1, /heading of a record kind, whose section holds records: Decisions/],
@@ -230,6 +231,9 @@ test('cvault note append refuses a plan that breaks a rule and writes nothing', 
     ['multi-line', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- a\n- b'] }], 1, /one non-empty line/],
     ['unknown key', [{ note: 'log.md', heading: 'x', lines: ['- x'], extra: 1 }], 1, /writes\[0\] is \{/],
     ['empty plan', [], 1, /at least one write/],
+    // More than 1000 lines over all writes, each write within the cap.
+    ['too many lines', [600, 401].map((n, w) => ({ note: 'log.md', heading: `[2026-12-16] ingest | Part ${w}`, lines: Array.from({ length: n }, (_, i) => `- ${i}`) })),
+      1, /^cvault note append: a plan holds more than 1000 lines: split it into several plans\n$/],
   ];
   // Half valid, half refused: the valid write stays out too.
   cases.push(['partial', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- ok'] }, { note: 'other/x.md', heading: 'Decisions', lines: [decision] }], 1, /no note kind/]);
@@ -249,4 +253,27 @@ test('cvault note append refuses a plan that breaks a rule and writes nothing', 
   writeFileSync(join(dir, 'vault', 'log.md'), '# Log\n');
   expect(tree(dir)).toEqual(before);
   expect(git(dir, ['rev-parse', 'HEAD'])).toBe(head);
+});
+
+test('cvault note append keeps the line endings of a CRLF note and holds a row by its text without trailing blanks or block id', () => {
+  const dir = logged();
+  const ideas = join(dir, 'vault', 'ideas.md');
+  // CRLF, the last row without a line ending; a nested row holds no top-level line.
+  writeFileSync(ideas, '# Ideas\r\n\r\n## Open\r\n\r\n- row\r\n- kept  \r\n- tagged ^u1a2b3\r\n  - nested');
+  for (const args of [['add', '.'], ['commit', '-q', '-m', 'ideas']]) git(dir, args);
+  const result = run(dir, ['note', 'append', '--from', '-'], plan([
+    { note: 'ideas.md', heading: 'Open', lines: ['- kept', '- tagged', '- nested'] },
+    { note: 'ideas.md', heading: 'Later', lines: ['- new'] },
+  ]));
+  expect([result.stdout, result.stderr, result.status]).toEqual(['changed ideas.md\n', '', 0]);
+  expect(readFileSync(ideas, 'utf8')).toBe(
+    '# Ideas\r\n\r\n## Open\r\n\r\n- row\r\n- kept  \r\n- tagged ^u1a2b3\r\n  - nested\r\n- nested\r\n\r\n## Later\r\n\r\n- new\r\n');
+});
+
+test('cvault note append takes a plan of 1000 lines', () => {
+  const dir = logged();
+  const lines = Array.from({ length: 1000 }, (_, i) => `- entry ${i}`);
+  const result = run(dir, ['note', 'append', '--from', '-'], plan([{ note: 'log.md', heading: '[2026-12-16] ingest | Bulk', lines }]));
+  expect([result.stdout, result.stderr, result.status]).toEqual(['changed log.md\n', '', 0]);
+  expect(readFileSync(join(dir, 'vault', 'log.md'), 'utf8')).toBe(`# Log\n\n## [2026-12-16] ingest | Bulk\n\n${lines.join('\n')}\n`);
 });

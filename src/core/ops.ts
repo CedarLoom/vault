@@ -201,18 +201,22 @@ export async function addNote(home: string, vault: string, path: string, text: s
   return { note: path, kind: kind.name, ids: added.map((entry) => entry.id) };
 }
 
-// The most characters of one string of a plan, as for a daily plan.
+// The most characters of one string of a plan, as for a daily plan, and the most lines of a plan: one batch is one
+// commit under the lock, so a larger plan goes in parts.
 const PLAN_MAX = 4000;
+const PLAN_LINES = 1000;
 
 // The name of the existing file `name` in `folder` as the folder lists it: the same name when listed, else the entry
-// that is the same file, as another case or Unicode form on a file system that ignores them.
-function onDisk(folder: string, name: string) {
+// that is the same file, as another case or Unicode form on a file system that ignores them. A file removed during the
+// scan is no match; when it is the note itself, the name stays as given and the write reports the missing note.
+export function onDisk(folder: string, name: string) {
   const entries = readdirSync(folder);
   if (entries.includes(name)) return name;
-  const { dev, ino } = lstatSync(join(folder, name));
+  const self = lstatSync(join(folder, name), { throwIfNoEntry: false });
+  if (self === undefined) return name;
   return entries.find((entry) => {
-    const other = lstatSync(join(folder, entry));
-    return other.dev === dev && other.ino === ino;
+    const other = lstatSync(join(folder, entry), { throwIfNoEntry: false });
+    return other?.dev === self.dev && other.ino === self.ino;
   }) ?? name;
 }
 
@@ -225,7 +229,7 @@ function onDisk(folder: string, name: string) {
 //   kind under it, with its `(source: ...)`, without a block id; the batch gives each a new block id.
 // A line the section holds is skipped, so a rerun adds nothing. A dry run of the batch runs first, so the screen and the
 // path checks refuse before an error here can quote a line. Returns the records added with their notes and the notes
-// changed. Throws ShapeError, and writes nothing, for a plan of another shape, a note of no kind and no such view, a
+// changed. Throws ShapeError, and writes nothing, for a plan of another shape or of more than PLAN_LINES lines, a note of no kind and no such view, a
 // missing note of a kind, a heading of no record kind, or a line that breaks its kind.
 export async function appendLines(home: string, vault: string, plan: unknown, options: Options) {
   const root = outsideVault(home, vault);
@@ -241,6 +245,7 @@ export async function appendLines(home: string, vault: string, plan: unknown, op
     !Array.isArray(given.writes) || given.writes.length === 0) {
     throw new ShapeError('a plan is { "writes": [{ "note": ..., "heading": ..., "lines": [...] }] } with at least one write');
   }
+  let count = 0;
   const checks: (() => void)[] = [];
   const writes = given.writes.map((raw: unknown, i): NoteWrite => {
     const at = `writes[${i}]`;
@@ -249,6 +254,8 @@ export async function appendLines(home: string, vault: string, plan: unknown, op
       !Array.isArray(w.lines) || w.lines.length === 0) {
       throw new ShapeError(`${at} is { "note": ..., "heading": ..., "lines": [...] } with at least one line`);
     }
+    count += w.lines.length;
+    if (count > PLAN_LINES) throw new ShapeError(`a plan holds more than ${PLAN_LINES} lines: split it into several plans`);
     oneLine(w.note, `${at}.note`);
     const heading = oneLine(w.heading, `${at}.heading`);
     const lines = w.lines.map((line: unknown, j) => oneLine(line, `${at}.lines[${j}]`));

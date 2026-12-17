@@ -30,12 +30,12 @@ export type NoteKind = {
 // A view: lines without block ids under its heading, in the notes whose path `notes.path` matches, its first group a
 // valid YYYY-MM-DD date when `notes.date`; `notes.label` names those notes in an error. Each line has the form `line`.
 // It goes at the note's end as a new section of its heading (`at: end`), under a `## ` heading each write names, added at
-// the note's end when missing (`at: heading`), or under the heading path `under`, with `empty` as the line that starts
+// the note's end when missing, whose text has the form `title` (`at: heading`), or under the heading path `under`, with `empty` as the line that starts
 // the section when no line comes, and at most `max.lines` list lines unless the user grew it.
 export type ViewSpec = {
   notes: { path: RegExp; date?: boolean; label: string };
   line: RegExp;
-  place: { at: 'end' | 'heading' } | { under: string[]; empty?: string; max?: { lines: number; why: string } };
+  place: { at: 'end' } | { at: 'heading'; title: RegExp } | { under: string[]; empty?: string; max?: { lines: number; why: string } };
 };
 // `folders` are the top-level folders init and ensure create, `files` the root files they create with their text when
 // missing, `context` the root files a session starts with. `properties` types the front matter keys; `notes` holds the
@@ -116,6 +116,7 @@ export function checkSchema(schema: Schema) {
     if (!oneLine(view)) throw new Error(`the view ${JSON.stringify(view)} has a name that is empty, holds a line break or starts with #`);
     stateless(`the notes of the view ${view}`, notes.path);
     stateless(`the line form of the view ${view}`, line);
+    if ('title' in place) stateless(`the heading form of the view ${view}`, place.title);
     if ('under' in place && [...place.under, place.empty ?? ''].some((text) => /[\r\n]/.test(text))) {
       throw new Error(`the view ${view} has a heading path or empty line with a line break`);
     }
@@ -208,6 +209,7 @@ export function parseSchema(text: string, file: string): VaultRules {
     } : spec])),
     views: Object.fromEntries(Object.entries(views).map(([view, spec]) => [view, {
       ...spec, notes: { ...spec.notes, path: regex(`views.${view}.notes.path`, spec.notes.path) }, line: regex(`views.${view}.line`, spec.line),
+      place: 'title' in spec.place ? { ...spec.place, title: regex(`views.${view}.place.title`, spec.place.title) } : spec.place,
     }])),
     // A folder behind a symbolic link, by its name in any case or Unicode normalization, as macOS finds it.
     guard: (root) => {

@@ -41,7 +41,7 @@ const regex = z.string();
 // - kinds: the record kinds: a line form, or the meeting kind's meeting; per kind its inline fields and the fields a
 //   line needs, a nested list naming fields of which one is enough.
 // - views: lines placed without block ids: at a note's end, under a fixed heading path, or under a `## ` heading that
-//   each write names (`cvault note append`). noPersonalData: the vault keeps no person notes and no contact
+//   each write names (`cvault note append`), whose text has the form `title`. noPersonalData: the vault keeps no person notes and no contact
 //   detail.
 export const VaultSchema = z.strictObject({
   type: z.string(),
@@ -74,7 +74,8 @@ export const VaultSchema = z.strictObject({
     notes: z.strictObject({ path: regex, date: z.boolean().optional(), label: z.string() }),
     line: regex,
     place: z.union([
-      z.strictObject({ at: z.enum(['end', 'heading']) }),
+      z.strictObject({ at: z.literal('end') }),
+      z.strictObject({ at: z.literal('heading'), title: regex }),
       z.strictObject({
         under: z.array(z.string()), empty: z.string().optional(),
         max: z.strictObject({ lines: z.int().positive(), why: z.string() }).optional(),

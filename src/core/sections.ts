@@ -71,15 +71,18 @@ export function sectionRows(text: string, path: string[]): string[] | undefined 
 // Adds the lines at the end of the own text of the section the heading path names, such as ['## Meetings', '### 09:30
 // Sync'], adding each missing heading at the end of its parent. A heading matches with or without a block id. A line
 // the section holds is not added again: by holds, or with `exact` only as a whole row, so a new line that starts like
-// a held one is still added. Lines that would land inside a code fence that never closes are refused: no
+// a held one is still added, and a row with trailing blanks or a block id holds its line. Lines that would land inside a code fence that never closes are refused: no
 // reader would see them as rows. `name` names the note in an error.
 export function addLines(name: string, text: string, path: string[], add: string[], exact = false) {
   const rows = rowsOf(text);
   const level = levels(rows);
+  // A note whose first row ends in CRLF gets CRLF on each row added, and on its last row when that had no line ending.
+  const eol = rows[0]?.endsWith('\r') ? '\r' : '';
   // Inserts the block at the row, with a blank row before a heading that follows it.
   const put = (at: number, block: string[]) => {
     if (fenced(rows.slice(0, at))) throw new Error(`${name}: the new lines would land inside a code fence that never closes; close it and run again`);
-    rows.splice(at, 0, ...block, ...(at < rows.length && (rows[at] ?? '').trim() ? [''] : []));
+    if (eol && !text.endsWith('\n')) rows[rows.length - 1] += eol;
+    rows.splice(at, 0, ...[...block, ...(at < rows.length && (rows[at] ?? '').trim() ? [''] : [])].map((row) => row + eol));
   };
   const back = (end: number, from: number) => {
     while (end > from && !(rows[end - 1] ?? '').trim()) end--;
@@ -99,8 +102,9 @@ export function addLines(name: string, text: string, path: string[], add: string
     to = end < 0 ? rows.length : end;
   }
   const own = rows.filter((_, k) => k >= from && k < to && level[k] === 0);
-  // A row of a CRLF note keeps its \r: only the line ending, not the row, differs.
-  const whole = own.map((row) => row.replace(/\r$/, ''));
+  // A row holds a line as a whole after its trailing blanks, a CR among them, and a block id a user added: as bare,
+  // but an indented row stays indented, so a nested row never holds a top-level line.
+  const whole = own.map((row) => row.trimEnd().replace(/ \^[A-Za-z0-9-]+$/, ''));
   const fresh = exact ? add.filter((line, i) => !whole.includes(line) && add.indexOf(line) === i) : unheld(own, add);
   if (!fresh.length) return text;
   const sub = level.findIndex((l, k) => k >= from && l !== null && l > 0);
