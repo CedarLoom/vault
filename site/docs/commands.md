@@ -34,6 +34,8 @@ Every command works on the vault the config folder names. A bad call prints the 
 | `cvault session end` | Leaves a pointer to the ended session in `inbox/`; copies nothing from the transcript | Stable |
 | `cvault obsidian prepare --dir <product>` | Copies a product's Obsidian presets into the vault where none is | Stable |
 
+The rules screen reads `rules.md`: each `Skip: <term>` line is a rule named by the heading above it. It refuses a batch line, and `cvault rules screen` skips an inbox file, that holds the term as a whole word in any case: `Skip: hr` holds in `met HR today` but not in `three`. A term of several words matches as a phrase across any run of blanks, and a symbol at its start or end, as in `#payroll` or `sk-ant-`, needs no word boundary there. A plural or other form is another word: list each form on its own `Skip:` line.
+
 The `shared` and `team` profiles are Stable: they ran end to end on two clones of one local remote, including merges of each other's commits, a merge conflict and the `team` refusal on the default branch. They have not yet run against a hosted remote such as GitHub, where `cvault` calls the same git fetch, merge and push. See [Config and profiles](git-and-profiles.md#config-and-profiles).
 
 ## cvault obsidian prepare

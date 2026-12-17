@@ -64,6 +64,23 @@ test('a Skip: term matches the text in another Unicode form', async () => {
   expect(note()).toBe(plain);
 });
 
+test('a Skip: term matches a whole word only', () => {
+  const hr = [{ heading: 'HR', terms: ['hr'] }];
+  expect(screen(hr, ['Met HR today'])?.rule).toBe('HR');
+  expect(screen(hr, ['hr-team call'])?.rule).toBe('HR');
+  for (const text of ['three items', 'went through it', 'hr2 build', 'shr', 'hr_x']) expect(screen(hr, [text])).toBeUndefined();
+});
+
+test('a Skip: term of several words matches the phrase across any blanks, and a term with a symbol at its end matches', () => {
+  const band = [{ heading: 'Pay', terms: ['salary band'] }];
+  expect(screen(band, ['the SALARY   band is set'])?.rule).toBe('Pay');
+  for (const text of ['the salary is set', 'band salary', 'salary bands']) expect(screen(band, [text])).toBeUndefined();
+  const symbols = [{ heading: 'Lang', terms: ['c++'] }, { heading: 'Keys', terms: ['sk-ant-'] }];
+  expect(screen(symbols, ['wrote C++ code'])?.rule).toBe('Lang');
+  expect(screen(symbols, ['key sk-ant-abc'])?.rule).toBe('Keys');
+  expect(screen(symbols, ['task-ant-abc'])).toBeUndefined();
+});
+
 test('a byte order mark before the first heading of rules.md keeps that rule', async () => {
   writeFileSync(join(vault, 'rules.md'), '\uFEFF## Your rules\n\nSkip: salary\n');
   const error = await refused([line('Asked about the salary band')]);

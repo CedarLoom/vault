@@ -9,9 +9,23 @@ export type Rule = { heading: string; terms: string[] };
 // Lowercase in one Unicode form, so a term matches a text whatever form each was typed or pasted in.
 const fold = (text: string) => text.toLowerCase().normalize('NFC');
 
-// Whether the text holds the term, both in one Unicode form or both as typed: NFC turns a bare `jose` before a
-// combining accent into `josé`, so the text as typed must match the term as typed too.
-export const holds = (text: string, term: string) => fold(text).includes(fold(term)) || text.toLowerCase().includes(term);
+// A letter, digit or underscore: a term that starts or ends with one matches only where none stands beside it.
+const WORD = /[\p{L}\p{N}_]/u;
+
+// Whether the text holds the term as whole words: no letter, digit or underscore just before or after it where the
+// term starts or ends with one, so `hr` holds in `met hr today` but not in `three`. The term's words match as a phrase,
+// each run of blanks between them as any run of blanks.
+const words = (text: string, term: string) => {
+  const chars = [...term];
+  const phrase = term.split(/\s+/).map((part) => part.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\s+');
+  const before = WORD.test(chars[0] ?? '') ? '(?<![\\p{L}\\p{N}_])' : '';
+  const after = WORD.test(chars.at(-1) ?? '') ? '(?![\\p{L}\\p{N}_])' : '';
+  return new RegExp(`${before}${phrase}${after}`, 'u').test(text);
+};
+
+// Whether the text holds the term as whole words, both in one Unicode form or both as typed: NFC turns a bare `jose`
+// before a combining accent into `josé`, so the text as typed must match the term as typed too.
+export const holds = (text: string, term: string) => words(fold(text), fold(term)) || words(text.toLowerCase(), term);
 
 // The rules under the headings of `rules.md` at the vault's root. No `rules.md` means no rules; any other read error
 // propagates, so nothing is written or filed unscreened.

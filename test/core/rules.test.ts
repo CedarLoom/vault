@@ -228,7 +228,8 @@ test('a term matches text in another Unicode form: a bare term before a combinin
   ].sort());
   assert.deepEqual(readdirSync(at('inbox/skipped')).sort(), ['m.txt', 'n.md']);
   assert.deepEqual(screen(rules(vault), ['met José today']), { rule: 'No Jose', reason: 'refused by the rule "No Jose" in rules.md' });
-  assert.equal(screen(rules(vault), ['met Joseph today'])?.rule, 'No Jose');
+  // A whole word only: Joseph is another name.
+  assert.equal(screen(rules(vault), ['met Joseph today']), undefined);
   assert.equal(screen(rules(vault), ['met Müller'])?.rule, 'No Muller');
   // A decomposed term before a combining accent in the text matches as typed: NFC would compose the text's last letter.
   writeFileSync(at('rules.md'), '# Rules\n\n## No Mulle\nSkip: Mu\u0308lle\n');
