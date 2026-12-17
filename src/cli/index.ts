@@ -10,6 +10,7 @@ import { obsidianCommand } from './obsidian.ts';
 import { rulesCommands } from './rules.ts';
 import { search } from './search.ts';
 import { session } from './session.ts';
+import { sourceCommands } from './source.ts';
 import { setupCommands } from './setup.ts';
 import { decisionCommand } from './supersede.ts';
 
@@ -20,7 +21,7 @@ const { version } = JSON.parse(readFileSync(new URL('../../package.json', import
 
 // The commands of `cvault`, by name: a new command registers here.
 const commands = new Map<string, Command>([
-  ...addCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...dailyCommands, ...forgetCommands, ...noteCommands, ['check', checkCommand], ['decision', decisionCommand], ['get', get],
+  ...addCommands, ...setupCommands, ...inboxCommands, ...rulesCommands, ...dailyCommands, ...forgetCommands, ...noteCommands, ...sourceCommands, ['check', checkCommand], ['decision', decisionCommand], ['get', get],
   ['obsidian', obsidianCommand], ['search', search], ['session', session],
 ]);
 
