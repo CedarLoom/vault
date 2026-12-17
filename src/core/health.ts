@@ -494,10 +494,10 @@ export async function healthStep(
   // A note's name goes into the daily note, which git holds: a parenthesis, bracket or angle bracket could pose as a
   // source, link or comment, and a name may itself hold a secret or, where the vault keeps none, a contact detail.
   const noPersonal = keepsNoPersonalData(schema) !== undefined;
+  // Masked first: a phone number's pattern needs its brackets.
   const name = (path: string) => {
-    const safe = secrets.reduce((out, [, pattern]) => out.replace(new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`), '?'), path)
-      .replace(/[\0-\x1f\x7f()[\]<>]/g, '?');
-    return noPersonal ? masked(safe) : safe;
+    const safe = secrets.reduce((out, [, pattern]) => out.replace(new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`), '?'), path);
+    return (noPersonal ? masked(safe) : safe).replace(/[\0-\x1f\x7f()[\]<>]/g, '?');
   };
   let held: string[];
   try {

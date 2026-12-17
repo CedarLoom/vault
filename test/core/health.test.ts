@@ -373,6 +373,11 @@ test('held back: the Health block names a note the session commit holds back for
       '- Held back: projects/x?y?.md (No payroll); its edits stay uncommitted until the line is fixed.',
       '- Held back: 2 more notes; cvault check lists them.']);
     assert.equal(lines.join('\n').includes('Pay #payroll'), false);
+    // A vault that keeps no personal data masks a phone number in a name, brackets included.
+    s.write('projects/call (212) 555-1234.md', '# Call\n\n#payroll\n');
+    const masked = await healthStep({ ...brain, noPersonalData: true }, config, s.vault, today(), [], { client: 'cli' });
+    assert.deepEqual(masked.lines.filter((line) => line.includes('projects/call')),
+      ['- Held back: projects/call ?.md (No payroll); its edits stay uncommitted until the line is fixed.']);
   } finally {
     vi.unstubAllEnvs();
   }
