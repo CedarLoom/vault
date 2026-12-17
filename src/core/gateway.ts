@@ -798,20 +798,21 @@ export async function commitSession(home: string, vault: string, { client, wait 
   checkClient(client);
   const raw = ['inbox', 'archive'];
   if (changedNotes(outsideVault(home, vault), gitTimeout, raw).length === 0) return [];
-  // Only now: a vault without a change, or without a repository, needs no schema.json. Without a valid one, which
-  // the next batch reports, nothing is committed, as the person folder is not known.
-  let schema;
-  try {
-    schema = loadSchema(vault);
-  } catch {
-    return [];
-  }
-  const noPersonal = keepsNoPersonalData(schema);
-  const people = noPersonal?.folder;
-  const leave = [...raw, ...(people === undefined ? [] : [people.normalize('NFC').toLowerCase()])];
   const release = await lock(home, wait);
   try {
     const root = outsideVault(home, vault);
+    // Only now, from the locked root, so a schema.json changed while the run waited counts: a vault without a change,
+    // or without a repository, needs none. Without a valid one, which the next batch reports, nothing is committed, as
+    // the person folder is not known.
+    let schema;
+    try {
+      schema = loadSchema(root);
+    } catch {
+      return [];
+    }
+    const noPersonal = keepsNoPersonalData(schema);
+    const people = noPersonal?.folder;
+    const leave = [...raw, ...(people === undefined ? [] : [people.normalize('NFC').toLowerCase()])];
     if (profileOf(home) === 'team') {
       try {
         if (review(root, gitTimeout, true) === undefined) return [];
