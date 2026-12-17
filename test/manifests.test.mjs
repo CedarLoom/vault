@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { checkManifests, writeManifests } from '../hosts/manifests.mjs';
+import { checkManifests, generateManifests, loadSource, writeManifests } from '../hosts/manifests.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const requireFromCli = createRequire(new URL('../cli/package.json', import.meta.url));
@@ -198,12 +198,16 @@ describe('manifests and repository contracts', () => {
       ],
     ]);
 
+    const expectedVersion = readJson('.release-please-manifest.json')['.'];
+    expect(expectedVersion).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(readJson('hosts/plugins.json').version).toBe(expectedVersion);
+
     const copilot = readJson('.github/plugin/marketplace.json');
     expect(copilot.name).toBe('cedarloom-knowledge');
     expect(copilot.metadata).toEqual({ description: claude.description });
     expect(copilot.plugins.map((p) => [p.name, p.source, p.version])).toEqual([
-      ['cedarloom-second-brain', './packs/second-brain', '1.0.0'],
-      ['cedarloom-wiki', './packs/wiki', '1.0.0'],
+      ['cedarloom-second-brain', './packs/second-brain', expectedVersion],
+      ['cedarloom-wiki', './packs/wiki', expectedVersion],
     ]);
   });
 
@@ -241,9 +245,35 @@ describe('manifests and repository contracts', () => {
 
   it('keeps yaml as the sole runtime dependency of @cedarloom/vault', () => {
     const cliPkg = readJson('cli/package.json');
+    const expectedVersion = readJson('.release-please-manifest.json')['.'];
     expect(cliPkg.name).toBe('@cedarloom/vault');
-    expect(cliPkg.version).toBe('1.0.0');
+    expect(cliPkg.version).toBe(expectedVersion);
     expect(cliPkg.dependencies).toEqual({ yaml: '2.9.1' });
+  });
+
+  it('lists every versioned generated manifest in release-please-config.json extra-files', () => {
+    const source = loadSource(repoRoot);
+    const v1 = generateManifests({ ...source, version: '0.0.1' });
+    const v2 = generateManifests({ ...source, version: '99.98.97' });
+    const versionedGenerated = Object.keys(v1)
+      .filter((relPath) => v1[relPath] !== v2[relPath])
+      .sort();
+
+    const rpConfig = readJson('release-please-config.json');
+    const extraFiles = rpConfig.packages?.['.']?.['extra-files'] ?? [];
+    const byPath = new Map(extraFiles.map((entry) => [entry.path, entry]));
+
+    expect(versionedGenerated).toHaveLength(9);
+    for (const relPath of ['cli/package.json', 'hosts/plugins.json', ...versionedGenerated]) {
+      const entry = byPath.get(relPath);
+      expect(entry, `missing from release-please-config.json extra-files: ${relPath}`).toBeDefined();
+      expect(entry.type).toBe('json');
+      if (relPath === '.github/plugin/marketplace.json') {
+        expect(entry.jsonpath).toBe('$.plugins[*].version');
+      } else {
+        expect(entry.jsonpath).toBe('$.version');
+      }
+    }
   });
 
   it('syncs hermes/ as real files, prunes stale files, and flags symlinks', () => {
