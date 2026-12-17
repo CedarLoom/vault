@@ -296,8 +296,8 @@ export function commitSessionEdits(
   return commitRead(root, timeout, message, kept) ? names : [];
 }
 
-// The bytes and stat of the note at `file`, read through one descriptor that follows no link, so the file checked is the
-// file read; 'missing' when it is gone, undefined when it is a link or no regular file.
+// The bytes and stat of the note at `file`, read through one descriptor that follows no link at the path's last part, so
+// the file checked is the file read; 'missing' when it is gone, undefined when it is a link or no regular file.
 function readNote(file: string) {
   let fd;
   try {
@@ -305,7 +305,8 @@ function readNote(file: string) {
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing';
-    if (code === 'ELOOP') return undefined;
+    // A socket fails the open with a code Node on macOS gives no name.
+    if (code === 'ELOOP' || lstatSync(file, { throwIfNoEntry: false })?.isFile() === false) return undefined;
     throw error;
   }
   try {
