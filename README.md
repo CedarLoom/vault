@@ -4,6 +4,8 @@
 
 `cvault` is the core CLI and write gateway for Markdown vaults in git. Every write passes through one locked, additive gateway that reads record kinds, views and folder guards from `<vault>/schema.json`, screens lines against `rules.md`, assigns stable block ids, requires sources and records each batch as a git commit.
 
+Docs: [cedarloom.github.io/vault](https://cedarloom.github.io/vault/).
+
 ## Install
 
 Requires Node.js 26 or later on macOS or Linux.
@@ -12,6 +14,8 @@ Requires Node.js 26 or later on macOS or Linux.
 npm install --global @cedarloom/vault
 cvault --version
 ```
+
+`cvault --help` lists the commands.
 
 ## Usage
 

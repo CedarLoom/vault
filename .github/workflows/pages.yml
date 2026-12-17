@@ -1,0 +1,75 @@
+name: Pages
+
+# Builds the Docusaurus site in site/ on pull requests and pushes to main, and deploys to GitHub Pages only from main.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'brand/**'
+      - '.github/workflows/pages.yml'
+      # packageManager: the pnpm version of the site install.
+      - 'package.json'
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'brand/**'
+      - '.github/workflows/pages.yml'
+      - 'package.json'
+  workflow_dispatch:
+
+permissions: {}
+
+# One deploy at a time: a deploy is never cancelled by the next run; pull request builds cancel superseded runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    if: github.repository == 'CedarLoom/vault'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      DEPLOY: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+      # No install scripts: the site needs none.
+      - name: Install
+        working-directory: site
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Types
+        working-directory: site
+        run: pnpm run typecheck
+      # onBrokenLinks, onBrokenAnchors and onBrokenMarkdownLinks are `throw`: a broken link fails the build.
+      - name: Build
+        working-directory: site
+        run: pnpm run build
+      - if: env.DEPLOY == 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/build
+
+  deploy:
+    if: github.repository == 'CedarLoom/vault' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deployment

@@ -1,0 +1,212 @@
+@import '../../../brand/tokens.css';
+
+/* Infima reads the brand tokens. html[data-theme] outranks Infima's own html[data-theme='dark'] values. */
+html[data-theme] {
+  --ifm-color-primary: var(--cl-accent);
+  --ifm-color-primary-dark: color-mix(in srgb, var(--cl-accent), var(--cl-ink) 10%);
+  --ifm-color-primary-darker: color-mix(in srgb, var(--cl-accent), var(--cl-ink) 15%);
+  --ifm-color-primary-darkest: color-mix(in srgb, var(--cl-accent), var(--cl-ink) 25%);
+  --ifm-color-primary-light: color-mix(in srgb, var(--cl-accent), var(--cl-surface) 5%);
+  --ifm-color-primary-lighter: color-mix(in srgb, var(--cl-accent), var(--cl-surface) 8%);
+  --ifm-color-primary-lightest: color-mix(in srgb, var(--cl-accent), var(--cl-surface) 12%);
+  --ifm-color-danger: var(--cl-danger);
+  /* The neutral scale runs from the surface (0) to the ink (1000), so it flips with the theme. */
+  --ifm-color-emphasis-0: var(--cl-surface);
+  --ifm-color-emphasis-100: color-mix(in srgb, var(--cl-ink) 6%, var(--cl-surface));
+  --ifm-color-emphasis-200: color-mix(in srgb, var(--cl-ink) 12%, var(--cl-surface));
+  --ifm-color-emphasis-300: color-mix(in srgb, var(--cl-ink) 22%, var(--cl-surface));
+  --ifm-color-emphasis-400: color-mix(in srgb, var(--cl-ink) 35%, var(--cl-surface));
+  --ifm-color-emphasis-500: color-mix(in srgb, var(--cl-ink) 50%, var(--cl-surface));
+  --ifm-color-emphasis-600: var(--cl-ink-2);
+  --ifm-color-emphasis-700: var(--cl-ink-2);
+  --ifm-color-emphasis-800: color-mix(in srgb, var(--cl-ink) 80%, var(--cl-surface));
+  --ifm-color-emphasis-900: color-mix(in srgb, var(--cl-ink) 90%, var(--cl-surface));
+  --ifm-color-emphasis-1000: var(--cl-ink);
+  --ifm-background-color: var(--cl-surface);
+  --ifm-background-surface-color: var(--cl-surface);
+  --ifm-color-content: var(--cl-ink);
+  --ifm-color-content-secondary: var(--cl-ink-2);
+  --ifm-font-color-base-inverse: var(--cl-on-accent);
+  --ifm-toc-border-color: var(--cl-line);
+  --ifm-table-stripe-background: transparent;
+  /* Links take the text color and keep their underline on hover. */
+  --ifm-link-color: var(--cl-ink);
+  --ifm-link-hover-color: var(--cl-ink);
+  --ifm-link-hover-decoration: underline;
+  --ifm-font-family-base: var(--cl-font-family);
+  --ifm-font-family-monospace: var(--cl-font-mono);
+  --ifm-font-weight-normal: var(--cl-font-weight-body);
+  --ifm-font-weight-semibold: var(--cl-font-weight-strong);
+  --ifm-font-weight-bold: var(--cl-font-weight-strong);
+  --ifm-heading-font-weight: var(--cl-font-weight-strong);
+  --ifm-h1-font-size: var(--cl-type-display-h1-font-size);
+  --ifm-h2-font-size: var(--cl-type-h2-font-size);
+  --ifm-h3-font-size: var(--cl-type-h3-font-size);
+  --ifm-line-height-base: var(--cl-type-body-line-height);
+  --ifm-code-font-size: var(--cl-type-code-font-size);
+  --ifm-pre-line-height: var(--cl-type-code-line-height);
+  --ifm-spacing-vertical: var(--cl-space-md);
+  --ifm-spacing-horizontal: var(--cl-space-md);
+  --ifm-global-radius: var(--cl-radius-md);
+  --ifm-card-border-radius: var(--cl-radius-lg);
+  --ifm-badge-border-radius: var(--cl-radius-sm);
+  --ifm-navbar-height: 3.75rem;
+  --ifm-navbar-shadow: none;
+  --docusaurus-highlighted-code-line-bg: color-mix(in srgb, var(--cl-ink) 10%, transparent);
+}
+
+/* The focus ring: the ink in the light theme, the accent in the dark one. */
+:focus-visible {
+  outline: 2px solid var(--cl-focus);
+  outline-offset: 2px;
+}
+
+body {
+  background: var(--ifm-background-color);
+  text-rendering: optimizeLegibility;
+}
+
+.navbar {
+  border-bottom: 1px solid var(--cl-line);
+  background: color-mix(in srgb, var(--ifm-background-color) 88%, transparent);
+}
+
+/* The blur sits on a layer of its own: on .navbar it would become the containing block of the fixed mobile menu. */
+.navbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  backdrop-filter: blur(8px);
+}
+
+.navbar__title {
+  font-weight: var(--cl-font-weight-strong);
+}
+
+.footer {
+  border-top: 1px solid var(--cl-line);
+  background: var(--cl-surface);
+}
+
+/* Docs: a readable measure, calm headings and tables with a header band. */
+.theme-doc-markdown {
+  max-width: 46rem;
+}
+
+/* Running text keeps a line of about 75 characters; tables and code blocks take the full column. */
+.theme-doc-markdown :is(p, ul, ol, blockquote) {
+  max-width: var(--cl-size-measure);
+}
+
+/* Text inside a table cell or a list follows its box, not the measure. */
+.theme-doc-markdown :is(td, th, li) :is(p, ul, ol, blockquote) {
+  max-width: none;
+}
+
+.theme-doc-markdown h1 {
+  font-size: var(--cl-type-display-h1-font-size);
+  font-weight: var(--cl-type-display-h1-font-weight);
+  letter-spacing: var(--cl-type-display-h1-letter-spacing);
+}
+
+.theme-doc-markdown h2 {
+  /* Infima sets the size again on .markdown > h2 and h3. */
+  font-size: var(--cl-type-h2-font-size);
+  margin-top: 2.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--cl-line);
+  letter-spacing: -0.01em;
+}
+
+.theme-doc-markdown h3 {
+  font-size: var(--cl-type-h3-font-size);
+}
+
+.theme-doc-markdown h1 + p,
+.theme-doc-markdown header + p {
+  color: var(--cl-ink-2);
+  font-size: var(--cl-type-lead-font-size);
+}
+
+.theme-doc-markdown table {
+  display: table;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+  border: 1px solid var(--cl-line);
+  border-radius: var(--ifm-global-radius);
+}
+
+.theme-doc-markdown :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid var(--cl-line);
+}
+
+.theme-doc-markdown tr:last-child td {
+  border-bottom: 0;
+}
+
+.theme-doc-markdown th {
+  background: var(--cl-accent-soft);
+  text-align: left;
+}
+
+/* Wide tables scroll inside themselves on phones instead of widening the page. */
+@media (max-width: 996px) {
+  .theme-doc-markdown table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+:not(pre) > code {
+  border: 1px solid var(--cl-line);
+  border-radius: var(--cl-radius-sm);
+  background: var(--cl-accent-soft);
+}
+
+/* Callouts (:::note, :::warning, :::danger): a full border and the fill of their role. */
+.theme-admonition {
+  --ifm-alert-border-width: 1px;
+  --ifm-alert-border-left-width: 1px;
+  --ifm-alert-shadow: none;
+  --ifm-link-color: var(--cl-ink);
+  --ifm-link-hover-color: var(--cl-ink);
+  color: var(--cl-ink);
+}
+
+/* Inline code keeps its own fill on the note's accent fill. */
+.theme-admonition :not(pre) > code {
+  background: var(--cl-raised);
+}
+
+/* The heading and icon take the role color, the text stays ink. */
+.theme-admonition > :first-child {
+  color: var(--ifm-alert-foreground-color);
+}
+
+.theme-admonition-note {
+  --ifm-alert-background-color: var(--cl-accent-soft);
+  --ifm-alert-border-color: var(--cl-accent);
+  --ifm-alert-foreground-color: var(--cl-accent);
+}
+
+.theme-admonition-warning {
+  --ifm-alert-background-color: var(--cl-warn-fill);
+  --ifm-alert-border-color: var(--cl-warn-line);
+  --ifm-alert-foreground-color: var(--cl-warn-text);
+}
+
+.theme-admonition-danger {
+  --ifm-alert-background-color: var(--cl-danger-fill);
+  --ifm-alert-border-color: var(--cl-danger);
+  --ifm-alert-foreground-color: var(--cl-danger-text);
+}
+
+/* Links in running text have the text color, so the underline marks them (WCAG 2.2 1.4.1). */
+main :is(p, li, td, th, dd, dt, blockquote, figcaption, summary) a:not(.button) {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}

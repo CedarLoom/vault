@@ -1,0 +1,190 @@
+/* Generated from brand/tokens.json by brand/build-tokens.mjs: edit the JSON, then run node brand/build-tokens.mjs. */
+@font-face {
+  font-family: "Albert Sans";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/albert-sans-latin-wght-normal.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Albert Sans";
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/albert-sans-latin-wght-italic.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Albert Sans";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/albert-sans-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Albert Sans";
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/albert-sans-latin-ext-wght-italic.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Albert Sans Fallback";
+  src: local("Arial"), local("Liberation Sans");
+  size-adjust: 103.86%;
+  ascent-override: 91.47%;
+  descent-override: 24.07%;
+  line-gap-override: 0%;
+}
+
+:root {
+  --cl-font-family:
+    "Albert Sans", "Albert Sans Fallback", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  --cl-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --cl-font-weight-display: 300;
+  --cl-font-weight-body: 400;
+  --cl-font-weight-strong: 600;
+  --cl-type-display-h1-font-size: 2.4rem;
+  --cl-type-display-h1-line-height: 1.25;
+  --cl-type-display-h1-font-weight: 300;
+  --cl-type-display-h1-letter-spacing: -0.02em;
+  --cl-type-h2-font-size: 1.75rem;
+  --cl-type-h3-font-size: 1.25rem;
+  --cl-type-lead-font-size: 1.125rem;
+  --cl-type-body-font-size: 1rem;
+  --cl-type-body-line-height: 1.7;
+  --cl-type-small-font-size: 0.875rem;
+  --cl-type-small-line-height: 1.5;
+  --cl-type-caption-font-size: 0.75rem;
+  --cl-type-caption-line-height: 1.4;
+  --cl-type-ui-h1-font-size: 1.5rem;
+  --cl-type-ui-h1-font-weight: 650;
+  --cl-type-ui-h2-font-size: 1.125rem;
+  --cl-type-ui-h2-font-weight: 600;
+  --cl-type-ui-h3-font-size: 1rem;
+  --cl-type-ui-h3-line-height: 1.35;
+  --cl-type-ui-h3-font-weight: 600;
+  --cl-type-ui-body-font-size: 0.9375rem;
+  --cl-type-ui-body-line-height: 1.55;
+  --cl-type-ui-small-font-size: 0.8125rem;
+  --cl-type-ui-small-line-height: 1.45;
+  --cl-type-code-font-size: 0.9em;
+  --cl-type-code-line-height: 1.45;
+  --cl-space-2xs: 0.25rem;
+  --cl-space-xs: 0.5rem;
+  --cl-space-sm: 0.625rem;
+  --cl-space-sm-md: 0.75rem;
+  --cl-space-md: 1rem;
+  --cl-space-lg: 1.25rem;
+  --cl-space-xl: 2rem;
+  --cl-space-2xl: 3.5rem;
+  --cl-space-3xl: 4.5rem;
+  --cl-radius-sm: 4px;
+  --cl-radius-md: 8px;
+  --cl-radius-lg: 12px;
+  --cl-size-target: 1.5rem;
+  --cl-size-target-coarse: 2.75rem;
+  --cl-size-measure: 38rem;
+  --cl-page: #ffffff;
+  --cl-surface: oklch(0.97 0.003 95);
+  --cl-raised: oklch(0.94 0.003 95);
+  --cl-line: oklch(0.88 0.004 250);
+  --cl-control-line: oklch(0.6 0.006 250);
+  --cl-ink: oklch(0.21 0.004 250);
+  --cl-ink-2: oklch(0.45 0.006 250);
+  --cl-accent: #2e5e4e;
+  --cl-accent-hover: #244b3e;
+  --cl-accent-soft: #e2e6e2;
+  --cl-on-accent: #ffffff;
+  --cl-accent-node: #a4472e;
+  --cl-focus: oklch(0.21 0.004 250);
+  --cl-danger: oklch(0.5 0.17 32);
+  --cl-danger-text: #c92a2a;
+  --cl-danger-fill: oklch(0.96 0.02 32);
+  --cl-warn-fill: #fff6db;
+  --cl-warn-line: oklch(0.62 0.12 85);
+  --cl-warn-text: #7a4f00;
+  --cl-success: #1b7a43;
+  --cl-chart-1: #16855a;
+  --cl-chart-2: #3a6fd8;
+  --cl-chart-3: #d1622b;
+  --cl-chart-4: #7a55c7;
+  --cl-chart-5: #9a7400;
+  --cl-chart-6: #c2408a;
+  --cl-shadow-raised: 0px 1px 2px 0px rgb(0 0 0 / 0.06), 0px 4px 12px 0px rgb(0 0 0 / 0.05);
+}
+
+/* The system scheme applies unless the page sets data-theme; a page with a theme toggle sets it. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --cl-page: oklch(0.16 0.004 250);
+    --cl-surface: oklch(0.19 0.004 250);
+    --cl-raised: oklch(0.23 0.004 250);
+    --cl-line: oklch(0.31 0.005 250);
+    --cl-control-line: oklch(0.56 0.006 250);
+    --cl-ink: oklch(0.96 0.003 95);
+    --cl-ink-2: oklch(0.78 0.005 250);
+    --cl-accent: #7fbfa6;
+    --cl-accent-hover: #9fd0bc;
+    --cl-accent-soft: #1d2524;
+    --cl-on-accent: oklch(0.16 0.004 250);
+    --cl-accent-node: #e08566;
+    --cl-focus: #7fbfa6;
+    --cl-danger: oklch(0.78 0.13 35);
+    --cl-danger-text: #ffa8a8;
+    --cl-danger-fill: oklch(0.24 0.035 32);
+    --cl-warn-fill: #1a1a12;
+    --cl-warn-line: oklch(0.55 0.1 92);
+    --cl-warn-text: #f5c518;
+    --cl-success: #5cc58f;
+    --cl-chart-1: #3fae82;
+    --cl-chart-2: #5f93ec;
+    --cl-chart-3: #e07540;
+    --cl-chart-4: #9a80ec;
+    --cl-chart-5: #bf981c;
+    --cl-chart-6: #d9629f;
+    --cl-shadow-raised: 0px 1px 2px 0px rgb(0 0 0 / 0.3);
+  }
+}
+
+[data-theme="dark"] {
+  --cl-page: oklch(0.16 0.004 250);
+  --cl-surface: oklch(0.19 0.004 250);
+  --cl-raised: oklch(0.23 0.004 250);
+  --cl-line: oklch(0.31 0.005 250);
+  --cl-control-line: oklch(0.56 0.006 250);
+  --cl-ink: oklch(0.96 0.003 95);
+  --cl-ink-2: oklch(0.78 0.005 250);
+  --cl-accent: #7fbfa6;
+  --cl-accent-hover: #9fd0bc;
+  --cl-accent-soft: #1d2524;
+  --cl-on-accent: oklch(0.16 0.004 250);
+  --cl-accent-node: #e08566;
+  --cl-focus: #7fbfa6;
+  --cl-danger: oklch(0.78 0.13 35);
+  --cl-danger-text: #ffa8a8;
+  --cl-danger-fill: oklch(0.24 0.035 32);
+  --cl-warn-fill: #1a1a12;
+  --cl-warn-line: oklch(0.55 0.1 92);
+  --cl-warn-text: #f5c518;
+  --cl-success: #5cc58f;
+  --cl-chart-1: #3fae82;
+  --cl-chart-2: #5f93ec;
+  --cl-chart-3: #e07540;
+  --cl-chart-4: #9a80ec;
+  --cl-chart-5: #bf981c;
+  --cl-chart-6: #d9629f;
+  --cl-shadow-raised: 0px 1px 2px 0px rgb(0 0 0 / 0.3);
+}
