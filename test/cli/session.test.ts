@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -91,7 +91,7 @@ function repo(config: Record<string, unknown> = {}, schema: Record<string, unkno
     return spawnSync(process.execPath, [cvault, 'session', 'commit'], { env: { ...env, PATH: `${join(dir, 'bin')}:${process.env.PATH}` }, encoding: 'utf8' });
   };
   const calls = (name: string) => readFileSync(join(dir, 'calls'), 'utf8').split('\n').filter((call) => call.includes(name));
-  return { vault, dir, git, end, commit, wrapped, calls, head: () => git(vault, 'rev-parse', 'HEAD') };
+  return { vault, dir, env, git, end, commit, wrapped, calls, head: () => git(vault, 'rev-parse', 'HEAD') };
 }
 
 test('session edits: session end commits the changed, new and removed notes in one commit and leaves other files and the index as they were', () => {
@@ -177,6 +177,11 @@ test('no commit: session end commits nothing without a change, a repository, on 
   writeFileSync(join(team.vault, 'b.md'), '# b.md\n\nedit\n');
   expect(team.commit().status).toBe(0);
   expect(team.git(team.vault, 'log', '-1', '--format=%s')).toBe('cvault: session edits in b.md');
+  // A push URL apart from the fetch URL: the record names the fetched repository's default, not the pushed one's.
+  team.git(team.vault, 'config', 'remote.origin.pushurl', join(team.dir, 'pushed.git'));
+  writeFileSync(join(team.vault, 'c.md'), '# c.md\n\nedit\n');
+  const reviewed = team.head();
+  expect([team.commit().status, team.head()]).toEqual([0, reviewed]);
 });
 
 
@@ -251,6 +256,80 @@ test('session edits through a clean filter on a git before 2.42: the commit hold
   expect(wrapped('case " $* " in *" -Z "*) exit 129 ;; esac')).toMatchObject({ stdout: 'secret/s.md\n', status: 0 });
   expect(git(vault, 'cat-file', '-p', 'HEAD:secret/s.md')).toBe('# cyna\n\narj');
   expect(git(vault, 'status', '--porcelain')).toBe('');
+});
+
+test('session edits through a smudge filter: a line HEAD holds counts as held, as the note shows it', () => {
+  const { vault, git, commit } = repo();
+  git(vault, 'config', 'filter.rot.clean', 'tr a-z n-za-m');
+  git(vault, 'config', 'filter.rot.smudge', 'tr a-z n-za-m');
+  mkdirSync(join(vault, 'secret'));
+  writeFileSync(join(vault, '.gitattributes'), 'secret/** filter=rot\n');
+  writeFileSync(join(vault, 'secret/s.md'), '# plan\n\n#payroll call\n');
+  git(vault, 'add', '.');
+  git(vault, 'commit', '-q', '-m', 'secret');
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
+  git(vault, 'add', 'rules.md');
+  git(vault, 'commit', '-q', '-m', 'rules');
+  writeFileSync(join(vault, 'secret/s.md'), '# plan\n\n#payroll call\n\nnew\n');
+  expect(commit()).toMatchObject({ stdout: 'secret/s.md\n', stderr: '', status: 0 });
+});
+
+test('session edits in odd places: a staged removal, a colon name, a file where a folder was, a folder where a file was, a mode and a hook', () => {
+  const { vault, git, commit } = repo();
+  mkdirSync(join(vault, 'f/sub'), { recursive: true });
+  writeFileSync(join(vault, 'f/sub/g.md'), '# g\n');
+  writeFileSync(join(vault, 'x.txt'), 'x\n');
+  git(vault, 'add', '.');
+  git(vault, 'commit', '-q', '-m', 'more');
+  // The user untracks b.md and keeps the file: its index differs from HEAD and the working tree.
+  git(vault, 'rm', '-q', '--cached', 'b.md');
+  // A name git would read as pathspec magic.
+  writeFileSync(join(vault, ':(exclude)x.md'), '# x\n');
+  // A folder that became a file: its note is a removal.
+  rmSync(join(vault, 'f'), { recursive: true });
+  writeFileSync(join(vault, 'f'), 'now a file\n');
+  // A file that became a folder: its note would remove x.txt from the commit and the index.
+  rmSync(join(vault, 'x.txt'));
+  mkdirSync(join(vault, 'x.txt'));
+  writeFileSync(join(vault, 'x.txt/n.md'), '# n\n');
+  // Executable by group and others only: git stores 100644.
+  writeFileSync(join(vault, 'a.md'), '# a.md\n\nedit\n');
+  chmodSync(join(vault, 'a.md'), 0o645);
+  writeFileSync(join(vault, '.git/hooks/reference-transaction'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  expect(commit()).toMatchObject({ stdout: ':(exclude)x.md\na.md\nf/sub/g.md\n', stderr: '', status: 0 });
+  expect(git(vault, 'ls-tree', 'HEAD', 'a.md').split(' ')[0]).toBe('100644');
+  expect([git(vault, 'ls-tree', '--name-only', 'HEAD', 'x.txt'), git(vault, 'ls-files', 'x.txt')]).toEqual(['x.txt', 'x.txt']);
+  expect(git(vault, 'status', '--porcelain=v1', '--', 'b.md')).toBe('D  b.md\n?? b.md');
+});
+
+test('session edits on a failed ref update: the index is as it was, an intent-to-add entry as one', () => {
+  const { vault, git, wrapped, head } = repo();
+  writeFileSync(join(vault, 'd.md'), '# d\n');
+  git(vault, 'add', '-N', 'd.md');
+  writeFileSync(join(vault, 'a.md'), '# a.md\n\nedit\n');
+  const before = head();
+  expect(wrapped('case "$*" in *update-ref*) exit 1 ;; esac').status).toBe(2);
+  expect(head()).toBe(before);
+  // The helper trims the blank the first line starts with.
+  expect(git(vault, 'status', '--porcelain=v1', '--', 'a.md', 'd.md')).toBe('M a.md\n A d.md');
+});
+
+test('session edits on a switched branch: a switch after the screen commits on no branch', () => {
+  const { vault, git, wrapped, head } = repo();
+  git(vault, 'branch', 'other');
+  writeFileSync(join(vault, 'a.md'), '# a.md\n\nedit\n');
+  const before = head();
+  expect(wrapped(`case "$*" in *commit-tree*) git -C '${vault}' symbolic-ref HEAD refs/heads/other ;; esac`).status).toBe(2);
+  expect([git(vault, 'rev-parse', 'main'), git(vault, 'rev-parse', 'other')]).toEqual([before, before]);
+  expect(git(vault, 'status', '--porcelain=v1', '--', 'a.md')).toBe('M a.md');
+});
+
+test('session commit of an ended session: it commits nothing when the config names another vault than the end wrote to', () => {
+  const { vault, dir, env, head } = repo();
+  writeFileSync(join(vault, 'a.md'), '# a.md\n\nedit\n');
+  const before = head();
+  const run = spawnSync(process.execPath, [cvault, 'session', 'commit'], { env: { ...env, CVAULT_ENDED_VAULT: join(dir, 'other') }, encoding: 'utf8' });
+  expect([run.status, run.stderr.includes(`the session ended in the vault ${join(dir, 'other')}, and the config now names ${vault}`), head()]).toEqual([2, true, before]);
 });
 
 test('session edits of links, rules and renames: rules.md takes its new rule, a link stays out, a rename names both paths', () => {

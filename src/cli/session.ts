@@ -106,16 +106,24 @@ async function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once
     vaultFolder(config.vault, configFile());
     pointer(config.vault, mark, { host, sessionId, transcriptPath, cwd });
   } else if (!existsSync(config.vault)) return;
-  // A spawn that fails, such as for want of processes, leaves the commit to the next end.
-  spawn(process.execPath, [...process.execArgv, process.argv[1] as string, 'session', 'commit'], { detached: true, stdio: 'ignore' })
-    .on('error', () => {}).unref();
+  // A spawn that fails, such as for want of processes, leaves the commit to the next end. The commit gets the vault
+  // this end wrote to, and commits nothing when the config names another by the time it reads it.
+  spawn(process.execPath, [...process.execArgv, process.argv[1] as string, 'session', 'commit'], {
+    detached: true, stdio: 'ignore', env: { ...process.env, [ENDED_VAULT]: config.vault },
+  }).on('error', () => {}).unref();
 }
+
+// The environment variable through which an end names its vault to the commit it starts.
+const ENDED_VAULT = 'CVAULT_ENDED_VAULT';
 
 // Commits the configured vault's changed notes and prints each path committed.
 async function commit() {
   const parsed = readConfig();
   if (parsed === null) throw new Error(`no config at ${configFile()}; run: cvault init --vault <path>`);
-  const vault = vaultFolder(resolveVault(parsed).vault, configFile());
+  const { vault: named } = resolveVault(parsed);
+  const ended = process.env[ENDED_VAULT];
+  if (ended !== undefined && ended !== named) throw new Error(`the session ended in the vault ${ended}, and the config now names ${named}`);
+  const vault = vaultFolder(named, configFile());
   for (const path of await commitSession(configHome(), vault, { client: 'cvault' })) console.log(path);
 }
 

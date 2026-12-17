@@ -92,11 +92,21 @@ function uncommittable(root: string, timeout: number) {
   return run(root, ['symbolic-ref', '-q', 'HEAD'], { timeout }).status !== 0;
 }
 
+// The lstat of `file`, or undefined when it is gone, also when a folder above it became a file (ENOTDIR).
+function lstatOf(file: string) {
+  try {
+    return lstatSync(file, { throwIfNoEntry: false });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
+    throw error;
+  }
+}
+
 // Whether the note at `path` stays out of the commits: private, a case variant of another path, inside a nested
 // repository or skip-worktree. `index` maps the index's paths to their mode and tag, `cases` maps each lower-cased path
 // of the index and HEAD to those paths, in NFC.
 function leftOut(root: string, path: string, index: Map<string, { mode: string; tag: string }>, cases: Map<string, Set<string>>) {
-  const file = lstatSync(join(root, path), { throwIfNoEntry: false });
+  const file = lstatOf(join(root, path));
   // Git stores its objects readable by others.
   if (file && (file.mode & 0o044) !== 0o044) return true;
   const name = nfc(path);
@@ -114,8 +124,8 @@ function leftOut(root: string, path: string, index: Map<string, { mode: string; 
 // mode and tag and HEAD's paths with their object ids, in NFC, and `out`, whether a path stays out of the commits: behind a symbolic link,
 // which git refuses to read through, ignored by a .gitignore rule, or left out (leftOut). The ignore rules are read in
 // one git call for all paths, given as git on macOS composes the names it takes as arguments (core.precomposeunicode),
-// so they match as a call per path did.
-function tree(root: string, timeout: number, paths: string[]) {
+// so they match as a call per path did. `rev` names the commit whose paths `head` holds, HEAD by default.
+function tree(root: string, timeout: number, paths: string[], rev = 'HEAD') {
   const born = run(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], { timeout });
   if (born.status !== 0 && born.status !== 1) throw new Error(`git rev-parse failed in ${root}: ${born.stderr.trim()}`);
   const index = new Map<string, { mode: string; tag: string }>();
@@ -130,7 +140,7 @@ function tree(root: string, timeout: number, paths: string[]) {
     if (known && tag !== undefined) known.tag = tag;
   }
   const head = new Map<string, string>();
-  for (const entry of born.status === 0 ? entries(git(root, ['ls-tree', '-r', '-z', 'HEAD'], timeout)) : []) {
+  for (const entry of born.status === 0 ? entries(git(root, ['ls-tree', '-r', '-z', rev], timeout)) : []) {
     const match = /^\d+ \w+ ([0-9a-f]+)\t(.*)$/s.exec(entry);
     if (match?.[1] !== undefined && match[2] !== undefined) head.set(nfc(match[2]), match[1]);
   }
@@ -139,21 +149,21 @@ function tree(root: string, timeout: number, paths: string[]) {
     const folded = name.toLowerCase();
     cases.set(folded, (cases.get(folded) ?? new Set()).add(name));
   }
-  const linked = (path: string) => path.split('/').slice(0, -1).some((_, i, parts) =>
-    lstatSync(join(root, ...parts.slice(0, i + 1)), { throwIfNoEntry: false })?.isSymbolicLink() === true);
+  const linked = (path: string) => path.split('/').slice(0, -1).some((_, i, parts) => lstatOf(join(root, ...parts.slice(0, i + 1)))?.isSymbolicLink() === true);
   const composes = run(root, ['config', '--bool', 'core.precomposeunicode'], { timeout }).stdout.trim() === 'true';
   const form = (path: string) => (composes ? nfc(path) : path);
   const readable = paths.filter((path) => !linked(path));
-  const ignored = readable.length === 0 ? new Set<string>() : new Set(entries(checkIgnore(root, timeout, readable.map(form))));
+  const ignored = readable.length === 0 ? new Set<string>() : new Set(checkIgnore(root, timeout, readable.map(form)));
   const out = (path: string) => linked(path) || ignored.has(form(path)) || leftOut(root, path, index, cases);
   return { born: born.status === 0, index, head, out };
 }
 
-// The paths of `paths` a .gitignore rule matches, NUL-separated, from one git call.
+// The paths of `paths` a .gitignore rule matches, from one git call. Each goes with a ./ before it, so a
+// name such as `:(exclude)a.md` is no pathspec magic, which check-ignore refuses with or without --literal-pathspecs.
 function checkIgnore(root: string, timeout: number, paths: string[]) {
-  const result = run(root, ['check-ignore', '--no-index', '-z', '--stdin'], { input: paths.join('\0'), literal: false, timeout });
+  const result = run(root, ['check-ignore', '--no-index', '-z', '--stdin'], { input: paths.map((path) => `./${path}`).join('\0'), literal: false, timeout });
   if (result.status !== 0 && result.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${result.stderr.trim()}`);
-  return result.stdout;
+  return entries(result.stdout).map((path) => path.slice(2));
 }
 
 // Prepares the commits of a batch that writes `paths` of the vault `root`, its real path, or undefined when it gets none.
@@ -173,13 +183,12 @@ export const prepare = (
 ): Base | undefined =>
   edits(root, paths, client, timeout, op === 'forget' ? undefined : (edited) => `${client}: the user's edits to ${edited.join(', ')}, before ${op}`, screen);
 
-// Gives `screen` each note of `kept` as it is and HEAD's text of it, by `head`'s object ids, read in one git call.
+// Gives `screen` each note of `kept` as it is and HEAD's text of it (headTexts), read in one git call.
 function screenRead(root: string, timeout: number, kept: string[], head: Map<string, string>, screen: (path: string, text: string, held: string | undefined) => void) {
-  const texts = blobTexts(root, timeout, kept.flatMap((path) => head.get(nfc(path)) ?? []));
+  const texts = headTexts(root, timeout, head, kept);
   for (const path of kept) {
     const note = readNote(join(root, path));
-    const was = head.get(nfc(path));
-    if (typeof note === 'object') screen(path, note.bytes.toString('utf8'), was === undefined ? undefined : texts.get(was));
+    if (typeof note === 'object') screen(path, note.bytes.toString('utf8'), texts.get(path));
   }
 }
 
@@ -242,26 +251,35 @@ export function changedNotes(root: string, timeout: number, leave: string[]) {
   if (status.status !== 0) throw new Error(`git status failed in ${root}: ${status.stderr.trim()}`);
   const fields = entries(status.stdout);
   const paths = new Set<string>();
+  // A path git names twice, such as a staged removal (D) or rename source and an untracked file (??) of the same name,
+  // has an index that differs from both HEAD and the working tree: staged in part.
+  const seen = new Map<string, number>();
   for (let i = 0; i < fields.length; i++) {
     const entry = fields[i] as string;
     const [x = ' ', y = ' '] = entry;
     const both = [entry.slice(3), ...(/[RC]/.test(x + y) ? [fields[++i] ?? ''] : [])];
+    for (const path of both) seen.set(path, (seen.get(path) ?? 0) + 1);
     if (x !== ' ' && x !== '?' && y !== ' ') continue;
     for (const path of both) {
       const parts = path.split('/');
       if (path.endsWith('.md') && !leave.includes(nfc(parts[0] ?? '').toLowerCase()) && !parts.some((part) => part.startsWith('.'))) paths.add(path);
     }
   }
-  return [...paths].sort();
+  return [...paths].filter((path) => seen.get(path) === 1).sort();
 }
 
-// The texts of the blobs `ids` name, by id, from one git call; an id of no blob has none. The ids hold no newline, so
-// plain --batch reads them on any git.
-function blobTexts(root: string, timeout: number, ids: string[]) {
+// The texts of `paths` in HEAD, by path, from one git call, by `head`'s object ids, as the working tree holds them:
+// through the smudge filters and line-end conversion git checks the path out with, so a line reads as in the note. A
+// path HEAD does not hold, or with a newline, which --batch cannot name, gets none, so all its lines count as new.
+function headTexts(root: string, timeout: number, head: Map<string, string>, paths: string[]) {
   const texts = new Map<string, string>();
-  if (ids.length === 0) return texts;
-  const result = spawnSync('git', ['-C', root, 'cat-file', '--batch'], {
-    env: { ...scrubbed(), GIT_CEILING_DIRECTORIES: dirname(root) }, input: ids.map((id) => `${id}\n`).join(''),
+  const named = paths.flatMap((path) => {
+    const id = head.get(nfc(path));
+    return id === undefined || path.includes('\n') ? [] : [{ id, path }];
+  });
+  if (named.length === 0) return texts;
+  const result = spawnSync('git', ['-C', root, 'cat-file', '--batch', '--filters'], {
+    env: { ...scrubbed(), GIT_CEILING_DIRECTORIES: dirname(root) }, input: named.map(({ id, path }) => `${id} ${path}\n`).join(''),
     maxBuffer: 1024 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], timeout,
   });
   if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw new Error(`git cat-file timed out after ${timeout / 1000} s in ${root}`);
@@ -269,13 +287,13 @@ function blobTexts(root: string, timeout: number, ids: string[]) {
   if (result.status !== 0) throw new Error(`git cat-file failed in ${root}: ${result.stderr.toString().trim()}`);
   const out = result.stdout;
   let at = 0;
-  for (const id of ids) {
+  for (const { path } of named) {
     const end = out.indexOf(10, at);
     if (end === -1) break;
     const header = /^[0-9a-f]+ (\w+) (\d+)$/.exec(out.subarray(at, end).toString());
     at = end + 1;
     if (header?.[1] === undefined || header[2] === undefined) continue;
-    if (header[1] === 'blob') texts.set(id, out.subarray(at, at + Number(header[2])).toString('utf8'));
+    if (header[1] === 'blob') texts.set(path, out.subarray(at, at + Number(header[2])).toString('utf8'));
     at += Number(header[2]) + 1;
   }
   return texts;
@@ -296,31 +314,44 @@ export function commitSessionEdits(
   if (uncommittable(root, timeout)) return [];
   const paths = changedNotes(root, timeout, leave);
   if (paths.length === 0) return [];
-  const { born, index, head, out } = tree(root, timeout, paths);
+  // The branch and commit the run screens against and commits on: a switch or a commit before it commits fails it.
+  const ref = git(root, ['symbolic-ref', '-q', 'HEAD'], timeout);
+  const tip = run(root, ['rev-parse', '--verify', '-q', `${ref}^{commit}`], { timeout }).stdout.trim() || undefined;
+  const { born, index, head, out } = tree(root, timeout, paths, tip);
   const candidates = paths.filter((path) => !out(path));
-  const held = blobTexts(root, timeout, candidates.flatMap((path) => head.get(nfc(path)) ?? []));
+  // A note where the index or HEAD holds a file above it, or entries below it, would replace them in the commit and the
+  // index (a file/folder conflict), so it waits until they are gone.
+  const files = new Set([...index.keys(), ...head.keys()]);
+  const above = (path: string) => path.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'));
+  const folders = new Set([...files].flatMap(above));
+  const clashes = (path: string) => folders.has(nfc(path)) || above(nfc(path)).some((folder) => files.has(folder));
   // Without core.fileMode, as on exFAT, every file looks executable: git add keeps the index's mode.
   const fileMode = run(root, ['config', '--bool', 'core.fileMode'], { timeout }).stdout.trim() !== 'false';
   const kept: Read[] = [];
-  for (const path of candidates) {
-    if (kept.length === SESSION_NOTES) break;
-    const note = readNote(join(root, path));
-    if (note === 'missing') {
-      if (head.has(nfc(path))) kept.push({ path });
-      continue;
+  // HEAD's texts are read a chunk of notes at a time, so a backlog of large notes never needs them all at once.
+  for (let at = 0; at < candidates.length && kept.length < SESSION_NOTES; at += SESSION_NOTES) {
+    const chunk = candidates.slice(at, at + SESSION_NOTES);
+    const held = headTexts(root, timeout, head, chunk);
+    for (const path of chunk) {
+      if (kept.length === SESSION_NOTES) break;
+      const note = readNote(join(root, path));
+      if (note === 'missing') {
+        if (head.has(nfc(path))) kept.push({ path });
+        continue;
+      }
+      if (note === undefined || clashes(path)) continue;
+      const { stat, bytes } = note;
+      // Git keeps a file executable by the owner's execute bit alone.
+      const exec = fileMode ? (stat.mode & 0o100) !== 0 : index.get(nfc(path))?.mode === '100755';
+      if (screen(path, bytes.toString('utf8'), held.get(path))) kept.push({ path, bytes, mode: exec ? '100755' : '100644' });
     }
-    if (note === undefined) continue;
-    const { stat, bytes } = note;
-    const exec = fileMode ? (stat.mode & 0o111) !== 0 : index.get(nfc(path))?.mode === '100755';
-    const was = head.get(nfc(path));
-    if (screen(path, bytes.toString('utf8'), was === undefined ? undefined : held.get(was))) kept.push({ path, bytes, mode: exec ? '100755' : '100644' });
   }
   if (kept.length === 0) return [];
   if (!born) commitOnly(root, timeout, `${client}: start the history`, [], true);
   const names = kept.map(({ path }) => path);
   const more = names.length - SESSION_NAMED;
   const message = `${client}: session edits in ${names.slice(0, SESSION_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
-  return commitRead(root, timeout, message, kept) ? names : [];
+  return commitRead(root, timeout, message, kept, ref, tip ?? git(root, ['rev-parse', '--verify', `${ref}^{commit}`], timeout)) ? names : [];
 }
 
 // The bytes and stat of the note at `file`, read through one descriptor that follows no link at the path's last part, so
@@ -347,34 +378,65 @@ function readNote(file: string) {
 // A note as read: its bytes and file mode, or none for a removed note.
 type Read = { path: string; bytes?: Buffer; mode?: string };
 
-// Commits `notes` as read on top of HEAD through a temporary index, so the commit holds those bytes and no later
-// change, and gives the real index the same entries, its others staying as they were. No hook runs and nothing is
-// signed, as for commitOnly. Each note's bytes pass the clean filters git add would run (--path), such as git-crypt's,
-// LFS's or core.autocrlf. False when the tree stays HEAD's. Throws when HEAD moved during the commit, after setting the
-// notes' index entries back to what they were.
-function commitRead(root: string, timeout: number, message: string, notes: Read[]) {
-  const parent = git(root, ['rev-parse', '--verify', 'HEAD^{commit}'], timeout);
-  const info = notes.map(({ path, bytes, mode }) => (bytes === undefined ? `0 ${'0'.repeat(parent.length)}\t${path}\0` :
+// Commits `notes` as read on top of `parent`, the tip of the branch `ref` the notes were screened against, through a
+// temporary index, so the commit holds those bytes and no later change, and gives the real index the same entries, its
+// others staying as they were. No hook runs and nothing is signed, as for commitOnly. Each note's bytes pass the clean
+// filters git add would run (--path), such as git-crypt's, LFS's or core.autocrlf. False when the tree stays the
+// parent's. Throws, with the real index as it was, when HEAD no longer names `ref` or `ref` moved: the commit then
+// lands on no other branch; and when the ref update fails or throws without moving `ref`, after setting the notes'
+// index entries back to what they were, an intent-to-add entry (git add -N) as one.
+function commitRead(root: string, timeout: number, message: string, notes: Read[], ref: string, parent: string) {
+  const zero = '0'.repeat(parent.length);
+  const info = notes.map(({ path, bytes, mode }) => (bytes === undefined ? `0 ${zero}\t${path}\0` :
     `${mode} ${git(root, ['hash-object', '-w', `--path=${path}`, '--stdin'], timeout, bytes)}\t${path}\0`)).join('');
   const temp = `${resolve(root, git(root, ['rev-parse', '--git-path', 'index'], timeout))}.cvault-${process.pid}-${randomBytes(4).toString('hex')}`;
   let tree;
   try {
-    git(root, ['read-tree', 'HEAD'], timeout, undefined, temp);
+    git(root, ['read-tree', parent], timeout, undefined, temp);
     git(root, ['update-index', '-z', '--index-info'], timeout, info, temp);
     tree = git(root, ['write-tree'], timeout, undefined, temp);
   } finally {
     rmSync(temp, { force: true });
   }
-  if (tree === git(root, ['rev-parse', 'HEAD^{tree}'], timeout)) return false;
+  if (tree === git(root, ['rev-parse', `${parent}^{tree}`], timeout)) return false;
   const made = git(root, ['-c', 'commit.gpgSign=false', 'commit-tree', tree, '-p', parent, '-F', '-'], timeout, message);
+  const tipOf = () => {
+    try {
+      return run(root, ['rev-parse', '--verify', '-q', `${ref}^{commit}`], { timeout }).stdout.trim();
+    } catch {
+      return undefined;
+    }
+  };
+  const moved = `HEAD moved while the session edits were committed in ${root}; the next run commits them`;
+  if (run(root, ['symbolic-ref', '-q', 'HEAD'], { timeout }).stdout.trim() !== ref || tipOf() !== parent) throw new Error(moved);
   const paths = notes.map(({ path }) => path);
   const listed = new Map(entries(git(root, ['ls-files', '-s', '-z', '--', ...paths], timeout)).map((entry) => [entry.slice(entry.indexOf('\t') + 1), entry]));
-  const earlier = paths.map((path) => listed.get(path) ?? `0 ${'0'.repeat(parent.length)}\t${path}`).join('\0');
-  git(root, ['update-index', '-z', '--index-info'], timeout, info);
-  const moved = run(root, ['update-ref', '-m', message, 'HEAD', made, parent], { timeout });
-  if (moved.status !== 0) {
+  // git status shows an intent-to-add entry as ' A'; ls-files lists it as an empty blob, which update-index would stage.
+  const status = entries(run(root, ['status', '--porcelain=v1', '-z', '--', ...paths], { timeout }).stdout);
+  const intents: string[] = [];
+  for (let i = 0; i < status.length; i++) {
+    const entry = status[i] as string;
+    if (/[RC]/.test(entry.slice(0, 2))) i++;
+    else if (entry.startsWith(' A ')) intents.push(entry.slice(3));
+  }
+  const earlier = paths.map((path) => (intents.includes(path) ? undefined : listed.get(path)) ?? `0 ${zero}\t${path}`).join('\0');
+  const restore = () => {
     git(root, ['update-index', '-z', '--index-info'], timeout, `${earlier}\0`);
-    throw new Error(`HEAD moved while the session edits were committed in ${root}; the next run commits them: ${moved.stderr.trim()}`);
+    if (intents.length > 0) git(root, ['add', '--intent-to-add', '--', ...intents], timeout);
+  };
+  git(root, ['update-index', '-z', '--index-info'], timeout, info);
+  let result;
+  try {
+    result = run(root, ['-c', 'core.hooksPath=/dev/null', 'update-ref', '-m', message, ref, made, parent], { timeout });
+  } catch (error) {
+    // A timeout can come after the ref moved: the commit then stands, and the index holds its entries.
+    if (tipOf() === made) return true;
+    restore();
+    throw error;
+  }
+  if (result.status !== 0) {
+    restore();
+    throw new Error(`${moved}: ${result.stderr.trim()}`);
   }
   return true;
 }
@@ -466,7 +528,9 @@ export type Review = { remote: string; ref: string; upstream: boolean };
 // (uncommittable), when the branch is, or pushes to, the default branch of its remote (the remote's HEAD, compared in
 // NFC and case-insensitively, as a macOS file system stores the branch), when that default is not known, or when the
 // branch has no single remote or push URL to push to. The default is the one the push URL's repository names now, or,
-// when it cannot be reached or `offline` asks for no network call, the one refs/remotes/<remote>/HEAD records; one that answers and names none refuses. Known limit: no fetch updates that record once it exists, so after a
+// when it cannot be reached or `offline` asks for no network call, the one refs/remotes/<remote>/HEAD records, which
+// stands in only when the push URL is the fetch URL, as it records the fetched repository's default; one that answers
+// and names none refuses. Known limit: no fetch updates that record once it exists, so after a
 // rename of the default an offline batch may commit locally on the new default; its push fails offline, and the next
 // batch that reaches the remote refuses before it pushes. git remote set-head <remote> --auto refreshes it.
 export function review(root: string, timeout: number, offline = false): Review | undefined {
@@ -504,6 +568,9 @@ export function review(root: string, timeout: number, offline = false): Review |
   const last = target.startsWith(prefix) && target.length > prefix.length ? target.slice(prefix.length) : undefined;
   if ((known ?? last) === undefined) {
     throw new Error(`the default branch of the remote ${name} is not known: run git remote set-head ${name} --auto`);
+  }
+  if (known === undefined && git(root, ['remote', 'get-url', name], timeout) !== urls[0]) {
+    throw new Error(`the remote ${name} pushes to another repository than it fetches from, and the default branch of that repository is not known without reaching it`);
   }
   const base = `refs/heads/${known ?? last}`;
   const ref = up?.ref ?? branch;
