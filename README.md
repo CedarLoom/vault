@@ -32,13 +32,13 @@ Every command works on the vault the config folder names. A bad call prints the 
 | `cvault init --vault <path> [--schema <file>] [--git] [--profile personal\|shared\|team]` | Writes the config, creates the vault, its `schema.json`, folders and root files, and starts a git repository with a first commit where none exists. Inside another git repository, `--git` creates the vault repository; without it (or without git or an identity), init creates none and later writes stay uncommitted | Stable |
 | `cvault ensure [--schema <file>]` | Creates what is missing of the configured vault and prints its path | Stable |
 | `cvault starter --dir <product> [add <id>]` | Lists a product's starters, or creates the missing notes of one in one commit | Stable |
-| `cvault note add <path> --from <file\|->` | Creates one new note of a kind of `schema.json`, giving each record a block id | Stable |
-| `cvault note append --from <plan.json\|->` | Adds record or view lines under `## ` headings of existing notes in one commit | Stable |
-| `cvault add achievement --note <path> ...` | Adds one achievement line to an existing note | Stable |
+| `cvault note add <path> --from <file\|-> [--json]` | Creates one new note of a kind of `schema.json`, giving each record a block id | Stable |
+| `cvault note append --from <plan.json\|-> [--json]` | Adds record or view lines under `## ` headings of existing notes in one commit | Stable |
+| `cvault add achievement --note <path> ... [--json]` | Adds one achievement line to an existing note | Stable |
 | `cvault decision supersede <id> ... [--yes]` | Previews, then with `--yes` marks a decision superseded and adds its successor | Stable |
 | `cvault forget <people note> [--yes]` | Previews, then with `--yes` deletes a person note; the mentions stay for the user | Stable |
 | `cvault get [--json] <id>` | Prints the line that holds a block id | Stable |
-| `cvault search <query> [--notes]` | Searches line records, or with `--notes` note bodies, by a derived SQLite index | Stable |
+| `cvault search <query> [--kind <kind>]... [--state <state>]... [--since <date>] [--until <date>] [--limit <n>] [--notes] [--json]` | Searches line records, or with `--notes` note bodies, by a derived SQLite index | Stable |
 | `cvault check [--json]` | Checks the vault by its `schema.json` and changes nothing | Stable |
 | `cvault inbox <project\|general> <file\|folder>...` or `cvault inbox <project\|general> --text` | Copies files, or saves standard input, into `inbox/` | Stable |
 | `cvault rules screen` | Moves each inbox file a `Skip:` rule of `rules.md` names to `inbox/skipped/` and logs it | Stable |
@@ -47,7 +47,7 @@ Every command works on the vault the config folder names. A bad call prints the 
 | `cvault daily duplicates` | Prints inbox files whose content was filed before | Stable |
 | `cvault daily transcripts` | Prints session pointers without a transcript path, with the transcript found | Stable |
 | `cvault daily msg <file>` | Prints the strings of an Outlook `.msg` file in `inbox/` (tested on synthetic files only) | Experimental |
-| `cvault session start --schema <file>` | Prints a session's start context: the vault and the root files `schema.json` names | Stable |
+| `cvault session start --schema <file>` | Creates what is missing of the vault, its `schema.json` included, and prints a session's start context: the vault and the root files `schema.json` names | Stable |
 | `cvault session end` | Leaves a pointer to the ended session in `inbox/`; copies nothing from the transcript | Stable |
 | `cvault obsidian prepare --dir <product>` | Copies a product's Obsidian presets into the vault where none is | Stable |
 
