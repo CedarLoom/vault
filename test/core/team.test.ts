@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { type Addition, append, check, read, recordIssues, records, type Schema } from '../../src/core/index.ts';
+import { type Addition, append, check, read, recordIssues, records, rewriteNotes, type Schema } from '../../src/core/index.ts';
 import { parse } from '../../src/core/note.ts';
-import { brain } from './shipped.ts';
+import { brain, withSchema } from './shipped.ts';
 
 // A scratch config folder, team vault, bare remote and second clone per test, with a git identity and config of their own.
 let dir: string;
@@ -185,4 +185,42 @@ test('decision owner: a decision line takes an owner, and a schema that requires
     .filter((f) => f.check === 'record' && f.path === 'projects/shop.md').map((f) => f.detail);
   expect(owners(owner)).toEqual(['line 5: a decision needs the field owner', 'line 11: a decision needs the field owner']);
   expect(owners(brain)).toEqual([]);
+});
+
+test('team rewrite refuses another profile, the default branch, no repository, a record section, a block id, a line that ends the section, a missing or mistyped property and a screen hit', async () => {
+  withSchema(vault);
+  mkdirSync(join(vault, 'research'));
+  const page = '---\nsource: "[[chat]]"\ndate: 2026-12-01\n---\n# Agent\n\n## TL;DR\n\nOld.\n\n## Log\n\n- 2026-12-01 Started (source: chat)\n\n## Refs\n\n- a link ^r1a2b3c\n';
+  writeFileSync(join(vault, 'research/agent.md'), page);
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
+  git(vault, 'add', '.');
+  git(vault, 'commit', '-q', '-m', 'page');
+  git(vault, 'switch', '-q', '-c', 'riya-wiki');
+  const at = git(vault, 'rev-parse', 'HEAD');
+  const refused = async (write: Record<string, unknown>, error: RegExp) => {
+    await expect(rewriteNotes(home, vault, { writes: [{ note: 'research/agent.md', ...write }] }, { client: 'cli' })).rejects.toThrow(error);
+    expect([readFileSync(join(vault, 'research/agent.md'), 'utf8'), git(vault, 'rev-parse', 'HEAD')]).toEqual([page, at]);
+  };
+  await refused({ heading: 'Log', lines: ['x'] }, /## Log is the section of a record kind/);
+  await refused({ heading: 'Refs', lines: ['x'] }, /## Refs holds a line with a block id/);
+  await refused({ heading: 'TL;DR', lines: ['x ^n1a2b3c'] }, /a new line of ## TL;DR holds a block id/);
+  await refused({ heading: 'TL;DR', lines: ['## Next'] }, /would end the section/);
+  await refused({ heading: 'TL;DR', lines: ['```js'] }, /would end the section/);
+  await refused({ heading: 'Missing', lines: ['x'] }, /has no ## Missing section/);
+  await refused({ property: 'project', value: 'x' }, /has no property project/);
+  await refused({ property: 'date', value: 'soon' }, /date takes no such value/);
+  await refused({ heading: 'TL;DR', lines: ['From #payroll.'] }, /No payroll/);
+  await refused({ note: 'research/none.md', heading: 'TL;DR', lines: ['x'] }, /is missing/);
+  git(vault, 'switch', '-q', 'main');
+  await refused({ heading: 'TL;DR', lines: ['x'] }, /the default branch of origin/);
+  git(vault, 'switch', '-q', 'riya-wiki');
+  for (const name of ['personal', 'shared']) {
+    profile(name);
+    await refused({ heading: 'TL;DR', lines: ['x'] }, new RegExp(`this vault's profile is ${name}`));
+  }
+  profile('team');
+  rmSync(join(vault, '.git'), { recursive: true, force: true });
+  await expect(rewriteNotes(home, vault, { writes: [{ note: 'research/agent.md', heading: 'TL;DR', lines: ['x'] }] }, { client: 'cli' }))
+    .rejects.toThrow(/the vault has no repository/);
+  expect(readFileSync(join(vault, 'research/agent.md'), 'utf8')).toBe(page);
 });

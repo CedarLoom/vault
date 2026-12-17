@@ -3,13 +3,15 @@
 // supersede, after its preview and checked again under the vault lock.
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { stringify } from 'yaml';
 import { IsoDate } from '../schema/index.ts';
 import {
-  type Added, append, ConflictError, locateNew, namedViewIssue, type NoteWrite, type Options, outsideVault, read, type Snapshot, supersede, textsOf, writeNotes,
+  type Added, append, ConflictError, locateNew, namedViewIssue, type NoteWrite, type Options, outsideVault, read, rewrite, type Snapshot, supersede, textsOf, writeNotes,
 } from './gateway.ts';
 import { emptyValue, frontMatterIssues } from './health.ts';
 import { parseLine, serializeLine } from './line.ts';
-import { parse } from './note.ts';
+import { parse, serialize } from './note.ts';
 import { notePaths } from './paths.ts';
 import { article, type Item, normalized, recordIssues, records, unfenced } from './records.ts';
 import { keepsNoPersonalData, loadSchema, noteKindOf, type Schema } from './schema.ts';
@@ -460,4 +462,145 @@ export async function supersedeDecision(
   return options.dryRun ?
     { note: snapshot.path, dryRun: true, line: next.line, text: withoutId(next.text), supersedes } :
     { note: snapshot.path, ...next, supersedes };
+}
+
+// One write of a rewrite plan: the lines of a note's `## ` section, or the value of one front matter property.
+export type RewriteWrite = { note: string } & ({ heading: string; lines: string[] } | { property: string; value: unknown });
+// What one write changes: the section's lines or the property's lines before and after.
+export type RewriteChange = { note: string; heading?: string; property?: string; before: string[]; after: string[] };
+
+const lineEnd = (row: string) => /\r?\n$/.exec(row)?.[0] ?? '';
+const untrail = (row: string) => row.replace(/\r?\n$/, '');
+const BLOCK_ID = /[ \t]\^[A-Za-z0-9-]+\s*$/;
+
+// The text of `note` with the lines of its one `## <heading>` section, from the heading to the next heading of level 1
+// or 2, replaced by `lines`: its leading and trailing blank lines, the heading and every other byte stay. Throws
+// ShapeError for a heading of a record kind, a heading the note holds no or several times, a block id in the section or
+// a line, and lines that hold a heading of level 1 or 2 or a code fence that never closes, which would end the section.
+function rewriteSection(schema: Schema, note: string, text: string, heading: string, lines: string[]): { text: string; change: RewriteChange } {
+  if (Object.values(schema.kinds).some((spec) => spec.heading === heading)) {
+    throw new ShapeError(`${note}: ## ${heading} is the section of a record kind, which takes appends and supersedes only`);
+  }
+  const parsed = parse(text);
+  const at = parsed.sections.flatMap((section, i) => (section.level === 2 && section.title === heading ? [i] : []));
+  const start = at[0];
+  if (start === undefined) throw new ShapeError(`${note} has no ## ${heading} section to rewrite`);
+  if (at.length > 1) throw new ShapeError(`${note} has ${at.length} ## ${heading} sections: rewrite one after the user merges them`);
+  let end = start + 1;
+  while (end < parsed.sections.length && (parsed.sections[end]?.level ?? 0) > 2) end++;
+  const own = parsed.sections[start]!;
+  const rows = [...own.lines, ...parsed.sections.slice(start + 1, end).flatMap((section) => [section.heading, ...section.lines])];
+  if (rows.some((row) => BLOCK_ID.test(row))) throw new ShapeError(`${note}: ## ${heading} holds a line with a block id, which a rewrite never changes`);
+  if (lines.some((line) => BLOCK_ID.test(line))) throw new ShapeError(`${note}: a new line of ## ${heading} holds a block id`);
+  const probe = parse(`## ${heading}\n${lines.join('\n')}\n`);
+  if (probe.fence !== undefined || probe.sections.slice(1).some((section) => section.level <= 2)) {
+    throw new ShapeError(`${note}: the new lines of ## ${heading} hold a heading of level 1 or 2 or an open code fence, which would end the section`);
+  }
+  const blank = (row: string) => untrail(row).trim() === '';
+  let lead = 0;
+  while (lead < rows.length && blank(rows[lead]!)) lead++;
+  let trail = rows.length;
+  while (trail > lead && blank(rows[trail - 1]!)) trail--;
+  const eol = lineEnd(own.heading) || lineEnd(rows[0] ?? '') || '\n';
+  const last = rows.at(-1);
+  const added = lines.map((line) => `${line}${eol}`);
+  // A note that ends in the section without a final newline keeps ending without one.
+  if (trail === rows.length && (last === undefined ? lineEnd(own.heading) === '' : lineEnd(last) === '')) {
+    added[added.length - 1] = untrail(added.at(-1) ?? '');
+  }
+  const heads = lineEnd(own.heading) === '' ? `${own.heading}${eol}` : own.heading;
+  parsed.sections.splice(start, end - start, { ...own, heading: heads, lines: [...rows.slice(0, lead), ...added, ...rows.slice(trail)] });
+  return { text: serialize(parsed), change: { note, heading, before: rows.slice(lead, trail).map(untrail), after: lines } };
+}
+
+// The text of `note` with the front matter property `property`, which it holds as a plain `key:` line, set to `value`:
+// its key line and the indented or list lines below it are replaced by the value as YAML writes it, every other line
+// stays. Throws ShapeError for a note without valid front matter, a property it lacks, a key that is no plain line, and
+// a value the property's type or the note's kind refuses.
+function rewriteProperty(schema: Schema, note: string, text: string, property: string, value: unknown): { text: string; change: RewriteChange } {
+  const parsed = parse(text);
+  const front = parsed.front;
+  if (front === undefined || !('data' in front)) throw new ShapeError(`${note} has no valid front matter to set ${property} in`);
+  if (!Object.hasOwn(front.data, property)) throw new ShapeError(`${note} has no property ${property}: a rewrite sets an existing one`);
+  const escaped = property.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+  const from = front.lines.findIndex((row, i) => i > 0 && i < front.lines.length - 1 && new RegExp(`^${escaped}:(?:[ \\t]|$)`).test(untrail(row)));
+  if (from === -1) throw new ShapeError(`${note}: the property ${property} is no plain \`${property}:\` line of its front matter`);
+  let to = from + 1;
+  while (to < front.lines.length - 1 && /^(?:[ \t]|-(?:[ \t]|$))/.test(untrail(front.lines[to]!))) to++;
+  const eol = lineEnd(front.lines[from]!) || '\n';
+  const written = stringify({ [property]: value }, { lineWidth: 0 }).replace(/\n$/, '').split('\n').map((row) => `${row}${eol}`);
+  const lines = [...front.lines.slice(0, from), ...written, ...front.lines.slice(to)];
+  const next = parse([...lines, ...parsed.lines, ...parsed.sections.flatMap((s) => [s.heading, ...s.lines])].join(''));
+  const set = next.front;
+  if (set === undefined || !('data' in set) || !isDeepStrictEqual(set.data, { ...front.data, [property]: value })) {
+    throw new ShapeError(`${note}: setting ${property} would change other front matter; edit it by hand`);
+  }
+  const kind = noteKindOf(schema, note);
+  const issues = frontMatterIssues(schema, kind, set).filter(({ detail }) => detail === property || detail.startsWith(`${property}:`));
+  if (issues.length > 0) throw new ShapeError(`${note}: ${property} takes no such value${kind ? ` in ${article(kind.name)} note` : ''}`);
+  return {
+    text: serialize(next),
+    change: { note, property, before: front.lines.slice(from, to).map(untrail), after: written.map(untrail) },
+  };
+}
+
+// `note rewrite`: rewrites existing notes of a team vault on its review branch in place by `plan`, { "writes": [
+// { "note", "heading", "lines" } | { "note", "property", "value" } ] }, in one batch `rewrite`, one commit, pushed
+// (gateway.ts rewrite). Each write applies, in order, to its note as read under the lock (rewriteSection,
+// rewriteProperty); a note goes by its path as it lands on disk. A dry run is the preview: it runs every check and
+// writes nothing. Returns each write's change, its lines before and after, as the notes were when it ran. Throws
+// ShapeError, and writes nothing, for a plan of another shape or of more than PLAN_LINES lines, a missing note, and a
+// write its note refuses.
+export async function rewriteNotes(home: string, vault: string, plan: unknown, options: Options) {
+  const root = outsideVault(home, vault);
+  const schema = loadSchema(vault);
+  const oneLine = (value: unknown, at: string, empty = false) => {
+    if (typeof value !== 'string' || (!empty && value.trim() === '') || /[\r\n]/.test(value) || value.length > PLAN_MAX || !value.isWellFormed()) {
+      throw new ShapeError(`${at} must be one ${empty ? '' : 'non-empty '}line of at most ${PLAN_MAX} characters`);
+    }
+    return value;
+  };
+  const given = plan as Record<string, unknown> | null;
+  const form = 'a plan is { "writes": [{ "note", "heading", "lines": [...] } or { "note", "property", "value" }] } with at least one write';
+  if (given === null || typeof given !== 'object' || Array.isArray(given) || Object.keys(given).some((key) => key !== 'writes') ||
+    !Array.isArray(given.writes) || given.writes.length === 0) {
+    throw new ShapeError(form);
+  }
+  let count = 0;
+  const writes = given.writes.map((raw: unknown, i): RewriteWrite => {
+    const at = `writes[${i}]`;
+    const w = raw as Record<string, unknown> | null;
+    const keys = w === null || typeof w !== 'object' || Array.isArray(w) ? [] : Object.keys(w).sort().join(',');
+    if (keys !== 'heading,lines,note' && keys !== 'note,property,value') throw new ShapeError(`${at}: ${form}`);
+    const w2 = w as Record<string, unknown>;
+    oneLine(w2.note, `${at}.note`);
+    const { folder, missing, name: wanted } = locateNew(root, w2.note as string);
+    if (missing.length > 0 || !existsSync(join(folder, wanted))) throw new ShapeError(`${at}.note is missing: a rewrite edits an existing note: ${w2.note as string}`);
+    const note = relative(root, join(folder, onDisk(folder, wanted))).split(sep).join('/');
+    if (keys === 'note,property,value') {
+      const property = oneLine(w2.property, `${at}.property`);
+      const plain = (one: unknown) => one === null || ['string', 'number', 'boolean'].includes(typeof one);
+      if (!(plain(w2.value) || (Array.isArray(w2.value) && w2.value.every((one) => one !== null && plain(one))))) {
+        throw new ShapeError(`${at}.value is a string, number, boolean, null or a list of strings, numbers or booleans`);
+      }
+      if (typeof w2.value === 'string') oneLine(w2.value, `${at}.value`, true);
+      return { note, property, value: w2.value };
+    }
+    if (!Array.isArray(w2.lines) || w2.lines.length === 0) throw new ShapeError(`${at}.lines holds at least one line`);
+    count += w2.lines.length;
+    if (count > PLAN_LINES) throw new ShapeError(`a plan holds more than ${PLAN_LINES} lines: split it into several plans`);
+    return { note, heading: oneLine(w2.heading, `${at}.heading`), lines: w2.lines.map((line: unknown, j) => oneLine(line, `${at}.lines[${j}]`, true)) };
+  });
+  const apply = (note: string, text: string, changes?: RewriteChange[]) => writes.filter((write) => write.note === note).reduce((now, write) => {
+    const done = 'heading' in write ? rewriteSection(schema, note, now, write.heading, write.lines) :
+      rewriteProperty(schema, note, now, write.property, write.value);
+    changes?.push(done.change);
+    return done.text;
+  }, text);
+  const texts = () => writes.flatMap((write) => ('heading' in write ? [write.heading, ...write.lines] : [write.property, stringify(write.value)]));
+  const notes = [...new Set(writes.map((write) => write.note))];
+  const changed = await rewrite(schema, home, vault, notes, (note, text) => apply(note, text), texts, options);
+  const changes: RewriteChange[] = [];
+  for (const { note, before } of changed) apply(note, before, changes);
+  return options.dryRun ? { changes, dryRun: true as const } : { changes };
 }
