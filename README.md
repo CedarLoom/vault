@@ -2,19 +2,40 @@
 
 [![Sponsor](https://img.shields.io/badge/Sponsor-eikelandin-db61a2?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/eikelandin)
 
-Monorepo for the `@cedarloom/vault` (`cvault`) CLI, the shared Hermes Agent guard, and the `cedarloom-second-brain` and `cedarloom-wiki` plugin packs for Hermes Agent, Obsidian, and git.
+Unified monorepo for Markdown knowledge vaults built on a fixed stack: **Hermes Agent**, **Obsidian**, and **git** (Linux and macOS; Windows is untested).
 
-Documentation: [cedarloom.github.io/vault](https://cedarloom.github.io/vault/).
+Full documentation: [cedarloom.github.io/vault](https://cedarloom.github.io/vault/).
 
-## Repository layout
+## Contents
 
-- `cli/`: `@cedarloom/vault` (`cvault`) CLI package (Node >= 22, `yaml` sole runtime dependency).
-- `hermes/`: canonical Hermes Agent guard plugin, configurator, and guide (synced into both packs).
-- `hosts/`: single-source manifest generator for Claude Code, Codex, Antigravity, and Copilot CLI.
-- `packs/second-brain/`: personal vault plugin pack.
-- `packs/wiki/`: team wiki plugin pack.
-- `site/`: documentation site (Docusaurus).
-- `test/`: CLI, Hermes, manifest, hook, and pack tests.
+- `cli/`: `@cedarloom/vault` (`cvault`) CLI write gateway (7 commands, Node.js >= 22, `yaml` sole runtime dependency).
+- `packs/second-brain/`: `cedarloom-second-brain` personal vault plugin pack (5 skills, `SessionStart` capture hook, 4 default Hermes jobs).
+- `packs/wiki/`: `cedarloom-wiki` team-only wiki plugin pack (4 skills, zero hooks, 3 default Hermes jobs, PR CI workflow).
+- `hermes/`: canonical `cedarloom-guard` Python plugin, `configure.mjs`, and shared guide (synced into both packs as real files).
+- `hosts/`: single-source generator for Claude Code, Codex, Antigravity, and Copilot CLI catalogs and manifests.
+- `docs/`: architecture decision record (`docs/adr/001-greenfield-architecture.md`) and agent notes (`docs/agents/macos-privacy.md`).
+- `site/`: shared Docusaurus documentation site.
+
+## Quick install
+
+Install the CLI (requires Node.js 22 LTS or later):
+
+```sh
+npm install -g --ignore-scripts @cedarloom/vault@2
+cvault --version
+```
+
+Add the `cedarloom-knowledge` plugin packs for your host (Claude Code, Codex, Antigravity, or Copilot CLI), then run `/brain-setup` or `/wiki-setup`. See the [Get started guide](https://cedarloom.github.io/vault/get-started) for exact commands.
+
+## Documentation
+
+- [Overview and feature status](https://cedarloom.github.io/vault/)
+- [Get started](https://cedarloom.github.io/vault/get-started)
+- [Second brain](https://cedarloom.github.io/vault/second-brain)
+- [Team wiki](https://cedarloom.github.io/vault/wiki)
+- [CLI reference](https://cedarloom.github.io/vault/cli)
+- [Hermes and security](https://cedarloom.github.io/vault/hermes-and-security)
+- [Obsidian](https://cedarloom.github.io/vault/obsidian)
 
 ## Development
 
