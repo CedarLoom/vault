@@ -181,7 +181,7 @@ test('cvault check exit codes: 1 with findings, 2 on a bad call such as --dir or
   expect(files(broken)).toEqual(before);
   for (const name of ['validate', 'doctor', 'health', 'answer', 'undo']) {
     const gone = spawnSync(process.execPath, [cvault, name], { env, encoding: 'utf8' });
-    expect([gone.stderr.split('\n')[0], gone.status], name).toEqual(['usage: cvault --version | cvault <command>', 1]);
+    expect([gone.stderr.split('\n')[0], gone.status], name).toEqual(['usage: cvault --version | cvault --help | cvault <command>', 1]);
   }
 });
 

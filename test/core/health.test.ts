@@ -336,3 +336,10 @@ test('note-orphan: a note of a linked kind that no other note links to, a merged
     ['note-orphan', 'research/only.md', ''],
   ]);
 });
+
+test('the summary of a check counts one note and one finding in the singular', () => {
+  const report = { date: '2026-12-17', notes: 1, inbox: 0, counts: {}, unreadable: [], notChecked: [] };
+  const finding = { id: 'H-00000000', check: 'note-orphan', path: 'research/a.md', detail: '' };
+  assert.equal(summary({ ...report, findings: [finding] }), '1 note checked, 1 finding.');
+  assert.equal(summary({ ...report, notes: 1200, findings: [] }), '1,200 notes checked, 0 findings.');
+});
