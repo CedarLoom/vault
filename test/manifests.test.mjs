@@ -1,15 +1,18 @@
+import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,14 +20,124 @@ import { describe, expect, it } from 'vitest';
 import { checkManifests, writeManifests } from '../hosts/manifests.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const requireFromCli = createRequire(new URL('../cli/package.json', import.meta.url));
+const YAML = requireFromCli('yaml');
+
+const SHA_PIN_RE = /^[^@\s]+@[0-9a-f]{40}$/;
 
 function readJson(relPath) {
   return JSON.parse(readFileSync(join(repoRoot, relPath), 'utf8'));
 }
 
-describe('monorepo scaffold', () => {
-  it('has no manifest drift, stale files, or symlinks', () => {
+function walkEntries(relDir) {
+  const absDir = join(repoRoot, relDir);
+  const out = [];
+  for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+    const rel = `${relDir}/${entry.name}`;
+    out.push({ rel, entry });
+    if (entry.isDirectory()) out.push(...walkEntries(rel));
+  }
+  return out;
+}
+
+describe('manifests and repository contracts', () => {
+  it('exits 0 from node hosts/manifests.mjs --check with zero drift', () => {
+    const res = spawnSync(process.execPath, [join(repoRoot, 'hosts/manifests.mjs'), '--check'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
+    expect(res.status, res.stderr || res.stdout).toBe(0);
     expect(checkManifests(repoRoot)).toEqual([]);
+  });
+
+  it('has zero symlinks anywhere under packs/', () => {
+    const symlinks = walkEntries('packs')
+      .filter(({ entry }) => entry.isSymbolicLink())
+      .map(({ rel }) => rel);
+    expect(symlinks).toEqual([]);
+  });
+
+  it('keeps all skill folder names unique across both packs', () => {
+    const listSkills = (pack) =>
+      readdirSync(join(repoRoot, 'packs', pack, 'skills'), { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort();
+
+    const brainSkills = listSkills('second-brain');
+    const wikiSkills = listSkills('wiki');
+    expect(brainSkills).toEqual(['brain-ask', 'brain-daily', 'brain-ingest', 'brain-setup', 'brain-weekly']);
+    expect(wikiSkills).toEqual(['wiki-ask', 'wiki-ingest', 'wiki-lint', 'wiki-setup']);
+
+    const combined = [...brainSkills, ...wikiSkills];
+    expect(new Set(combined).size).toBe(combined.length);
+  });
+
+  it('has no hooks directory or hooks.json inside packs/wiki/', () => {
+    expect(existsSync(join(repoRoot, 'packs/wiki/hooks'))).toBe(false);
+    expect(existsSync(join(repoRoot, 'packs/wiki/hooks.json'))).toBe(false);
+    const hookFiles = walkEntries('packs/wiki')
+      .map(({ rel }) => rel)
+      .filter((rel) => rel === 'packs/wiki/hooks' || rel.startsWith('packs/wiki/hooks/') || rel.endsWith('/hooks.json'));
+    expect(hookFiles).toEqual([]);
+  });
+
+  it('keeps second-brain hook.mjs under 50 lines and session.md under 600 chars', () => {
+    const hookText = readFileSync(join(repoRoot, 'packs/second-brain/hooks/hook.mjs'), 'utf8');
+    const hookLines = hookText.trimEnd().split(/\r?\n/).length;
+    expect(hookLines).toBeLessThan(50);
+
+    const sessionText = readFileSync(join(repoRoot, 'packs/second-brain/templates/session.md'), 'utf8');
+    expect(sessionText.length).toBeLessThan(600);
+  });
+
+  it('parses Brain.base as valid YAML without kanban or file.mtime', () => {
+    const raw = readFileSync(join(repoRoot, 'packs/second-brain/obsidian/Brain.base'), 'utf8');
+    expect(raw.toLowerCase()).not.toContain('kanban');
+    expect(raw).not.toContain('file.mtime');
+
+    const doc = YAML.parseDocument(raw);
+    expect(doc.errors).toEqual([]);
+    const parsed = doc.toJS();
+    expect(parsed).toBeTypeOf('object');
+    expect(Array.isArray(parsed.views)).toBe(true);
+    expect(parsed.views.length).toBeGreaterThan(0);
+    for (const view of parsed.views) {
+      expect(view.type).not.toBe('kanban');
+    }
+  });
+
+  it('parses wiki-checks.yml as valid YAML with all uses pinned to 40-char SHAs', () => {
+    const raw = readFileSync(join(repoRoot, 'packs/wiki/templates/wiki-checks.yml'), 'utf8');
+    const doc = YAML.parseDocument(raw);
+    expect(doc.errors).toEqual([]);
+    const parsed = doc.toJS();
+    expect(parsed?.jobs).toBeTypeOf('object');
+
+    const uses = [];
+    for (const job of Object.values(parsed.jobs)) {
+      if (typeof job?.uses === 'string') uses.push(job.uses);
+      for (const step of job?.steps ?? []) {
+        if (typeof step?.uses === 'string') uses.push(step.uses);
+      }
+    }
+    expect(uses.length).toBeGreaterThan(0);
+    for (const ref of uses) {
+      expect(ref, `unpinned action: ${ref}`).toMatch(SHA_PIN_RE);
+    }
+  });
+
+  it('contains only valid JSON files under packs/, .claude-plugin/, .agents/, .github/plugin/, and hosts/', () => {
+    const jsonFiles = [];
+    for (const dir of ['packs', '.claude-plugin', '.agents', '.github/plugin', 'hosts']) {
+      for (const { rel, entry } of walkEntries(dir)) {
+        if (entry.isFile() && rel.endsWith('.json')) jsonFiles.push(rel);
+      }
+    }
+    expect(jsonFiles.length).toBeGreaterThan(0);
+    for (const rel of jsonFiles) {
+      expect(() => JSON.parse(readFileSync(join(repoRoot, rel), 'utf8')), rel).not.toThrow();
+    }
   });
 
   it('has no plugin.json at the repository root', () => {
@@ -35,8 +148,28 @@ describe('monorepo scaffold', () => {
       '.antigravity-plugin/plugin.json',
       '.github/plugin/plugin.json',
     ]) {
-      expect(existsSync(join(repoRoot, relPath))).toBe(false);
+      expect(existsSync(join(repoRoot, relPath)), relPath).toBe(false);
     }
+  });
+
+  it('has zero em dashes or private company names across packs/, hermes/, and cli/src/', () => {
+    const forbidden = [
+      ['em dash', /\u2014/],
+      ['private name 1', new RegExp(`\\b${['S', 'A', 'P'].join('')}\\b`)],
+      ['private name 2', new RegExp(['Pi', 'Metry'].join(''), 'i')],
+      ['private name 3', new RegExp(['Sand', 'castle'].join(''), 'i')],
+    ];
+    const hits = [];
+    for (const dir of ['packs', 'hermes', 'cli/src']) {
+      for (const { rel, entry } of walkEntries(dir)) {
+        if (!entry.isFile()) continue;
+        const text = readFileSync(join(repoRoot, rel), 'utf8');
+        for (const [label, re] of forbidden) {
+          if (re.test(text)) hits.push(`${rel}: ${label}`);
+        }
+      }
+    }
+    expect(hits).toEqual([]);
   });
 
   it('generates all three root marketplace catalogs for both packs', () => {
@@ -104,14 +237,6 @@ describe('monorepo scaffold', () => {
     const wikiCopilot = readJson('packs/wiki/.github/plugin/plugin.json');
     expect(wikiCodex.hooks).toBeUndefined();
     expect(wikiCopilot.hooks).toBeUndefined();
-    for (const relPath of [
-      'packs/wiki/hooks.json',
-      'packs/wiki/hooks/hooks.json',
-      'packs/wiki/hooks/codex.json',
-      'packs/wiki/hooks/copilot.json',
-    ]) {
-      expect(existsSync(join(repoRoot, relPath))).toBe(false);
-    }
   });
 
   it('keeps yaml as the sole runtime dependency of @cedarloom/vault', () => {
@@ -135,18 +260,15 @@ describe('monorepo scaffold', () => {
       expect(lstatSync(join(scratch, 'packs/second-brain/hermes/guard/plugin.yaml')).isFile()).toBe(true);
       expect(lstatSync(join(scratch, 'packs/wiki/hermes/guard/plugin.yaml')).isSymbolicLink()).toBe(false);
 
-      // Drift detection on synced file.
       writeFileSync(join(scratch, 'packs/wiki/hermes/guard/plugin.yaml'), 'changed\n');
       expect(checkManifests(scratch)).toContain('drift: packs/wiki/hermes/guard/plugin.yaml');
 
-      // Stale pruning when source file is removed.
       unlinkSync(join(scratch, 'hermes/old.txt'));
       expect(checkManifests(scratch)).toContain('stale: packs/second-brain/hermes/old.txt');
       writeManifests(scratch);
       expect(existsSync(join(scratch, 'packs/second-brain/hermes/old.txt'))).toBe(false);
       expect(checkManifests(scratch)).toEqual([]);
 
-      // Symlink detection inside packs/.
       symlinkSync(join(scratch, 'hosts/plugins.json'), join(scratch, 'packs/wiki/link.json'));
       expect(checkManifests(scratch)).toContain('symlink: packs/wiki/link.json');
     } finally {
