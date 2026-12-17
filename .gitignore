@@ -1,2 +1,8 @@
 node_modules/
 dist/
+cli/dist/
+coverage/
+.DS_Store
+*.tsbuildinfo
+**/__pycache__/
+*.pyc

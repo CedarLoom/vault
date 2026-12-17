@@ -1,0 +1,10 @@
+{
+  "cedarloom-second-brain": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./hooks/hook.mjs --host antigravity start"
+      }
+    ]
+  }
+}

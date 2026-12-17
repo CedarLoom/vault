@@ -1,9 +1,9 @@
 name: Release
 
 # Nothing releases until the owner merges the release pull request. release-please keeps one release pull request open
-# from the Conventional Commits on main (release-please-config.json: one version, in package.json). Its merge creates
-# the tag v<x.y.z> and the GitHub Release, and the job npm publishes the package @cedarloom/vault from the tagged
-# commit. A failed npm job is recovered by re-running it. When release-please fails after it created the Release, a
+# from the Conventional Commits on main (release-please-config.json: lockstep version in cli/package.json and
+# hosts/plugins.json). Its merge creates the tag v<x.y.z> and the GitHub Release, and the job npm publishes the package
+# @cedarloom/vault from the tagged commit. A failed npm job is recovered by re-running it. When release-please fails after it created the Release, a
 # re-run reports no new release and publishes nothing: the next release, such as a patch, publishes then.
 #
 # The release pull request opens with a GitHub App token when one is configured, so that its required checks run without
@@ -84,8 +84,9 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Build
-        run: pnpm build
+        run: pnpm --dir cli build
       - name: Publish @cedarloom/vault
+        working-directory: cli
         run: npm publish --provenance --ignore-scripts
 
   # Names the release "<repository> v<version>" and rewrites its notes as one flat list (LandinHaus/handbook decision
