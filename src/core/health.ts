@@ -453,8 +453,11 @@ export function check(vault: string, schema: Schema, { date = localDate(), filed
   };
 }
 
+// A count with its noun, singular for one.
+const count = (n: number, noun: string) => `${n.toLocaleString('en-US')} ${noun}${n === 1 ? '' : 's'}`;
+
 // The one-line summary of a check.
-export const summary = (r: Report) => `${r.notes} notes checked, ${r.findings.length} findings.`;
+export const summary = (r: Report) => `${count(r.notes, 'note')} checked, ${count(r.findings.length, 'finding')}.`;
 
 const q = JSON.stringify;
 
@@ -487,9 +490,9 @@ export async function healthStep(
   const copies = r.findings.filter((f) => f.check === 'conflict-copy');
   const left = r.inbox - moves;
   const open = r.findings.length - moves;
-  const found = open ? `${open} finding${open === 1 ? '' : 's'} (cvault check lists them)` : 'nothing for you';
+  const found = open ? `${count(open, 'finding')} (cvault check lists them)` : 'nothing for you';
   const lines = [
-    `- Ok: ${r.notes.toLocaleString('en-US')} notes checked, ${left ? `inbox ${left} files` : 'inbox empty'}, ${found}.`,
+    `- Ok: ${count(r.notes, 'note')} checked, ${left ? `inbox ${count(left, 'file')}` : 'inbox empty'}, ${found}.`,
     ...done,
     ...failed.map((f) => `- Not fixed: ${f}.`),
     // A control character in a name would split the line, and a split row could pose as a record.
