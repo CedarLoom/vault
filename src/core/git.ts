@@ -5,7 +5,7 @@
 // is started by `first`, which `cvault init` runs.
 import { type SpawnSyncOptionsWithStringEncoding, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 // Default per-call timeout for git calls against a vault repository.
@@ -277,14 +277,13 @@ export function commitSessionEdits(
   const kept: Read[] = [];
   for (const path of candidates) {
     if (kept.length === SESSION_NOTES) break;
-    const file = join(root, path);
-    const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (stat === undefined) {
+    const note = readNote(join(root, path));
+    if (note === 'missing') {
       if (head.has(nfc(path))) kept.push({ path });
       continue;
     }
-    if (!stat.isFile()) continue;
-    const bytes = readFileSync(file);
+    if (note === undefined) continue;
+    const { stat, bytes } = note;
     const exec = fileMode ? (stat.mode & 0o111) !== 0 : index.get(nfc(path))?.mode === '100755';
     const was = head.get(nfc(path));
     if (screen(path, bytes.toString('utf8'), was === undefined ? undefined : held.get(was))) kept.push({ path, bytes, mode: exec ? '100755' : '100644' });
@@ -295,6 +294,26 @@ export function commitSessionEdits(
   const more = names.length - SESSION_NAMED;
   const message = `${client}: session edits in ${names.slice(0, SESSION_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
   return commitRead(root, timeout, message, kept) ? names : [];
+}
+
+// The bytes and stat of the note at `file`, read through one descriptor that follows no link, so the file checked is the
+// file read; 'missing' when it is gone, undefined when it is a link or no regular file.
+function readNote(file: string) {
+  let fd;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing';
+    if (code === 'ELOOP') return undefined;
+    throw error;
+  }
+  try {
+    const stat = fstatSync(fd);
+    return stat.isFile() ? { stat, bytes: readFileSync(fd) } : undefined;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 // A note as read: its bytes and file mode, or none for a removed note.
