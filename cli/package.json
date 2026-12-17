@@ -25,6 +25,6 @@
     "yaml": "2.9.1"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(f=>f.chmodSync('dist/cvault.js',0o755))\""
   }
 }

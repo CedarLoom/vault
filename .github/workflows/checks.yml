@@ -36,6 +36,15 @@ jobs:
         run: pnpm manifests:check
       - name: Build
         run: pnpm build
+      - name: Packed package smoke test
+        run: |
+          T=$(mktemp -d)
+          trap 'rm -rf "$T"' EXIT
+          pnpm --dir cli pack --pack-destination "$T"
+          npm install --global --ignore-scripts --prefix "$T" "$T"/*.tgz
+          test "$("$T/bin/cvault" --version)" = "$(node -p 'require("./cli/package.json").version')"
+          "$T/bin/cvault" --help >/dev/null
+          HOME="$T" CVAULT_HOME="$T/config" "$T/bin/cvault" init --vault "$T/vault" --mode personal
       - name: Strict TypeScript configs
         run: node .github/scripts/strict-tsconfig.mjs
       - name: Tests

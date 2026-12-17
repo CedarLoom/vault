@@ -1,3 +1,4 @@
 #!/usr/bin/env node
-console.error("cvault stub");
-process.exit(2);
+import { run } from './cli.ts';
+
+process.exitCode = run(process.argv.slice(2));
