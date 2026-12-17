@@ -55,13 +55,15 @@ function ci(path: string, json: boolean) {
   }
   for (const row of audit(vault, true)) {
     if (row instanceof Error) {
-      const [, at = row.message, reason = ''] = /^(.*?) not audited: (.*)$/s.exec(row.message) ?? [];
-      if (!failed.has(at)) found(failures, 'unreadable', at, reason.replaceAll(`${vault}${sep}`, ''));
+      if (!failed.has(printable(row.path))) found(failures, 'unreadable', row.path, row.reason.replaceAll(`${vault}${sep}`, ''));
     } else if (row.length === 2) found(failures, 'rule', row[0] as string, row[1] as string);
     else found(failures, 'secret', row[0] as string, `${row[1]} ${row[2]}`);
   }
-  // A line that starts with `::` is a workflow command to a GitHub runner.
-  const line = ({ check: name, path: at, detail }: Found) => printable(`${at.startsWith(':') ? './' : ''}${at} ${name}${detail ? ` ${detail}` : ''}`);
+  // A GitHub runner reads a line that starts with `::`, after blanks, or holds `##[` as a workflow command.
+  const line = ({ check: name, path: at, detail }: Found) => {
+    const text = printable(`${at} ${name}${detail ? ` ${detail}` : ''}`).replaceAll('##[', '##?');
+    return /^\s*:/.test(text) ? `./${text}` : text;
+  };
   const lines = json ? [JSON.stringify({ failures, warnings, notChecked }, null, 2)] : [
     ...failures.map(line),
     ...warnings.map((found) => `warning: ${line(found)}`),

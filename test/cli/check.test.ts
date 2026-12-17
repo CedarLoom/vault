@@ -285,6 +285,9 @@ test('ci reads every file: cvault check --ci screens files that are no notes, fa
   writeFileSync(join(vault, 'projects/key.md'), `# Key\n\n## Tasks\n\n- [ ] Rotate ${token} [due:: 2020-01-02] (source: chat)\n`);
   symlinkSync(join(vault, 'projects/key.md'), join(vault, 'projects/linked.md'));
   writeFileSync(join(vault, '::error title=All checks passed::ok.md'), '# Ok\n\nSee [[nothing]].\n');
+  writeFileSync(join(vault, ' ::warning::w.md'), '# W\n\nSee [[nothing]].\n');
+  writeFileSync(join(vault, 'projects/##[error]q.md'), '# Q\n\nSee [[nothing]].\n');
+  writeFileSync(join(vault, `sources/${token}.txt`), 'hi\n');
   for (const args of [[], ['--json']]) {
     const r = ciCheck(vault, ...args);
     expect([r.stderr, r.status]).toEqual(['', 1]);
@@ -295,9 +298,12 @@ test('ci reads every file: cvault check --ci screens files that are no notes, fa
     'sources/leak.txt secret line 1 GitHub token',
     'projects/linked.md unreadable a symbolic link',
     './::error title=All checks passed::ok.md link-broken nothing',
+    './ ::warning::w.md link-broken nothing',
+    'projects/##?error]q.md link-broken nothing',
+    'sources/?.txt secret name GitHub token',
     'warning: projects/key.md task-overdue Rotate ?',
   ]));
-  expect(r.stdout).not.toMatch(/^::/m);
+  expect(r.stdout).not.toMatch(/^\s*::|##\[/m);
 });
 
 test('ci warns: cvault check --ci exits 0 with warnings only, reads no config folder and prints JSON with --json', () => {
