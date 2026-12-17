@@ -495,7 +495,11 @@ function rewriteSection(schema: Schema, note: string, text: string, heading: str
   if (rows.some((row) => BLOCK_ID.test(row))) throw new ShapeError(`${note}: ## ${heading} holds a line with a block id, which a rewrite never changes`);
   if (lines.some((line) => BLOCK_ID.test(line))) throw new ShapeError(`${note}: a new line of ## ${heading} holds a block id`);
   const probe = parse(`## ${heading}\n${lines.join('\n')}\n`);
-  const underlined = lines.some((line, i) => i > 0 && UNDERLINE.test(line) && lines[i - 1]!.trim() !== '');
+  let fenced = false;
+  const underlined = lines.some((line, i) => {
+    if (/^ {0,3}(?:`{3,}|~{3,})/.test(line)) fenced = !fenced;
+    return !fenced && i > 0 && UNDERLINE.test(line) && lines[i - 1]!.trim() !== '';
+  });
   if (underlined || probe.fence !== undefined || probe.sections.slice(1).some((section) => section.level <= 2)) {
     throw new ShapeError(`${note}: the new lines of ## ${heading} hold a heading of level 1 or 2 or an open code fence, which would end the section`);
   }
@@ -533,8 +537,11 @@ function rewriteProperty(schema: Schema, note: string, text: string, property: s
   const from = front.lines.findIndex((row, i) => i > 0 && i < front.lines.length - 1 && new RegExp(`^${escaped}:(?:[ \\t]|$)`).test(untrail(row)));
   if (from === -1) throw new ShapeError(`${note}: the property ${property} is no plain \`${property}:\` line of its front matter`);
   let to = from + 1;
-  // An indented comment ends the value's lines, so it stays; a value that goes on after it fails the check below.
-  while (to < front.lines.length - 1 && /^(?:[ \t](?![ \t]*#)|-(?:[ \t]|$))/.test(untrail(front.lines[to]!))) to++;
+  // A block scalar (| or >) takes every indented line. Elsewhere an indented comment ends the value's lines, so it
+  // stays; a value that goes on after it fails the check below.
+  const block = new RegExp(`^${escaped}:[ \\t]*[|>]`).test(untrail(front.lines[from]!));
+  const more = block ? /^[ \t]/ : /^(?:[ \t](?![ \t]*#)|-(?:[ \t]|$))/;
+  while (to < front.lines.length - 1 && more.test(untrail(front.lines[to]!))) to++;
   const eol = lineEnd(front.lines[from]!) || '\n';
   const written = stringify({ [property]: value }, { lineWidth: 0 }).replace(/\n$/, '').split('\n').map((row) => `${row}${eol}`);
   const lines = [...front.lines.slice(0, from), ...written, ...front.lines.slice(to)];

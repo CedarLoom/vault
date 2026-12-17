@@ -250,3 +250,17 @@ test('team rewrite of a note the merge of the review branch changes conflicts an
     .rejects.toThrow(/research\/agent.md changed after it was read/);
   expect(readFileSync(join(vault, 'research/agent.md'), 'utf8')).toBe('# Agent\n\n## TL;DR\n\nOld.\nTheirs.\n');
 });
+
+test('team rewrite takes a fenced --- line and replaces a block scalar with its comment-like lines', async () => {
+  withSchema(vault);
+  mkdirSync(join(vault, 'research'));
+  writeFileSync(join(vault, 'research/agent.md'), '---\nnotes: |\n  a\n  # b\n---\n# Agent\n\n## TL;DR\n\nOld.\n');
+  git(vault, 'add', '.');
+  git(vault, 'commit', '-q', '-m', 'page');
+  git(vault, 'switch', '-q', '-c', 'riya-wiki');
+  await rewriteNotes(home, vault, { writes: [
+    { note: 'research/agent.md', heading: 'TL;DR', lines: ['```yaml', 'a: 1', '---', '```'] },
+    { note: 'research/agent.md', property: 'notes', value: 'x' },
+  ] }, { client: 'cli' });
+  expect(readFileSync(join(vault, 'research/agent.md'), 'utf8')).toBe('---\nnotes: x\n---\n# Agent\n\n## TL;DR\n\n```yaml\na: 1\n---\n```\n');
+});
