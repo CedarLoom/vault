@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { commitMoves, moveFile, type NoteWrite, writeNotes } from '../../src/core/gateway.ts';
 import {
-  type Addition, append, read, startRepository, supersedeDecision, uncommitted,
+  type Addition, append, read, RuleError, startRepository, supersedeDecision, uncommitted,
 } from '../../src/core/index.ts';
 import { brain, withSchema } from './shipped.ts';
 
@@ -150,6 +150,19 @@ test('commits a dirty note: the user\'s edits, then the agent\'s line, and a rev
     .toEqual([`+- 2026-12-12 Sent the invoices (source: chat) ^${id}`]);
   git(vault, 'revert', '--no-edit', 'HEAD');
   expect(readFileSync(note, 'utf8')).toBe(`${plain}- user line\n`);
+});
+
+test('user edits screened: a batch into a note whose uncommitted user line breaks a rule writes nothing and names the note and the rule', async () => {
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
+  const start = repository();
+  const dirty = `${plain}- user line on #payroll\n`;
+  writeFileSync(note, dirty);
+  const refused = await write().catch((error: unknown) => error);
+  expect(refused).toBeInstanceOf(RuleError);
+  expect([(refused as RuleError).rule, (refused as RuleError).message]).toEqual(['No payroll',
+    'projects/billing.md: your own edits there refused by the rule "No payroll" in rules.md; the batch wrote nothing: fix them, or commit them yourself']);
+  expect([git(vault, 'rev-parse', 'HEAD').trim(), readFileSync(note, 'utf8'), git(vault, 'status', '--porcelain', '--', path)])
+    .toEqual([start, dirty, ' M projects/billing.md\n']);
 });
 
 test('commits an untracked note as the user wrote it first, so a revert keeps the file', async () => {

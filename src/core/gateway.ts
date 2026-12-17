@@ -564,7 +564,8 @@ async function batch(
       throw new Error(`${note}: ${(error as Error).message}; the batch wrote nothing`);
     }
     // Before the write, so an error of git writes nothing.
-    let prepared = list.some((step) => step.keep) ? undefined : prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
+    let prepared = list.some((step) => step.keep) ? undefined :
+      prepare(locked, list.map((step) => step.path), client, op, gitTimeout, userEdits(locked, noPersonal !== undefined));
     const synced = (shared || branch !== undefined) && prepared !== undefined;
     // A review branch without an upstream has nothing to merge: its first push makes it.
     if (synced && prepared && (shared || branch?.upstream)) {
@@ -581,7 +582,7 @@ async function batch(
           throw new ConflictError(`${note}: the merged rules.md refuses a line of the batch, which wrote nothing: run it again`);
         }
         list = steps(true, locked);
-        prepared = prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
+        prepared = prepare(locked, list.map((step) => step.path), client, op, gitTimeout, userEdits(locked, noPersonal !== undefined));
         if (!prepared) throw new Error(`${note}: the merge left the repository unable to commit, and the batch wrote nothing: check git status`);
       }
     }
@@ -777,6 +778,28 @@ export async function supersede(
   return [old, next];
 }
 
+// The first rule a user's edit of the note at `path` breaks, given its text and HEAD's, by the rules of the vault `root`:
+// the screen reads the lines HEAD does not hold. rules.md and goals.md at the root, which name the rules, are screened
+// for secrets and contact details only, as the rules audit leaves them out of its rule check.
+function editBreaks(root: string, contacts: boolean) {
+  const ruleSet = rules(root);
+  return (path: string, text: string, head: string | undefined) => {
+    const held = new Set((head ?? '').split(/\r?\n/));
+    const named = path === 'rules.md' || path === 'goals.md';
+    return breaking(named ? [] : ruleSet, text.split(/\r?\n/).filter((line) => !held.has(line)), contacts).values().next().value;
+  };
+}
+
+// The screen of the user's edits a batch commits before its write (git.ts prepare): a note whose new lines break a
+// rule refuses the batch with RuleError, which names the note and the rule, never the line.
+function userEdits(root: string, contacts: boolean) {
+  const breaks = editBreaks(root, contacts);
+  return (path: string, text: string, head: string | undefined) => {
+    const hit = breaks(path, text, head);
+    if (hit) throw new RuleError(hit.rule, `${path}: your own edits there ${hit.reason}; the batch wrote nothing: fix them, or commit them yourself`);
+  };
+}
+
 // Commits the edits of a session that ended, the user's and the agent's, under the vault lock: each changed, new or
 // removed note of the vault that git may hold, in one commit `<client>: session edits in <paths>`, as a batch commits
 // the user's edits before it writes (git.ts commitSessionEdits). Raw notes in inbox/ and archive/, and person notes in
@@ -814,13 +837,9 @@ export async function commitSession(home: string, vault: string, { client, wait 
         return [];
       }
     }
-    const ruleSet = rules(root);
-    // A note whose lines that HEAD does not hold the screen passes.
+    const breaks = editBreaks(root, noPersonal !== undefined);
     const screened = (path: string, text: string, head: string | undefined) => {
-      const held = new Set((head ?? '').split(/\r?\n/));
-      const named = path === 'rules.md' || path === 'goals.md';
-      const found = breaking(named ? [] : ruleSet, text.split(/\r?\n/).filter((line) => !held.has(line)), noPersonal !== undefined);
-      const hit = found.values().next().value;
+      const hit = breaks(path, text, head);
       if (hit) process.stderr.write(`cvault: ${path} stays uncommitted: ${hit.reason}\n`);
       return hit === undefined;
     };
