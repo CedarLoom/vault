@@ -498,21 +498,29 @@ function sectionOf(schema: Schema, note: string, text: string, heading: string) 
 }
 
 // The text of `note` without its one `## <heading>` section, the heading and every line to the next heading of level 1
-// or 2, once the note `keptIn`, whose text is `kept`, holds a `## <heading>` section with each of its non-blank lines.
-// Throws ShapeError as sectionOf does, and when `keptIn` lacks the heading or a line.
+// or 2, once the note `keptIn`, whose text is `kept`, holds `## <heading>` sections with each of its non-blank lines, in
+// order and as often. A note without the section, whose heading keptIn holds, had it removed: it stays as it is, so a
+// rerun changes nothing. Throws ShapeError as sectionOf does, and when `keptIn` lacks the heading or a line.
 function removeSection(schema: Schema, note: string, text: string, heading: string, keptIn: string, kept: string): { text: string; change: RewriteChange } {
-  const { parsed, start, end, own, rows } = sectionOf(schema, note, text, heading);
   const there = parse(kept).sections;
-  const held = new Set(there.flatMap((section, i) => {
-    if (section.level !== 2 || section.title !== heading) return [];
+  const mine = (section: { level: number; title: string }) => section.level === 2 && section.title === heading;
+  const done = { text, change: { note, heading, keptIn, before: [], after: [] } };
+  if (there.some(mine) && !parse(text).sections.some(mine)) return done;
+  const { parsed, start, end, own, rows } = sectionOf(schema, note, text, heading);
+  const filled = (row: string) => row.trim() !== '';
+  const held = there.flatMap((section, i) => {
+    if (!mine(section)) return [];
     let to = i + 1;
     while (to < there.length && (there[to]?.level ?? 0) > 2) to++;
-    return [...section.lines, ...there.slice(i + 1, to).flatMap((one) => [one.heading, ...one.lines])].map(untrail);
-  }));
-  const missing = there.some((section) => section.level === 2 && section.title === heading) ?
-    rows.map(untrail).find((row) => row.trim() !== '' && !held.has(row)) : `## ${heading}`;
+    return [...section.lines, ...there.slice(i + 1, to).flatMap((one) => [one.heading, ...one.lines])].map(untrail).filter(filled);
+  });
+  let at = 0;
+  const missing = !there.some(mine) ? `## ${heading}` : rows.map(untrail).filter(filled).find((row) => {
+    while (at < held.length && held[at] !== row) at++;
+    return at++ >= held.length;
+  });
   if (missing !== undefined) {
-    throw new ShapeError(`${note}: ${keptIn} holds no ## ${heading} section with each of its lines, so the remove would lose the line ${missing}`);
+    throw new ShapeError(`${note}: ${keptIn} holds no ## ${heading} section with each of its lines in order, so the remove would lose the line ${missing}`);
   }
   parsed.sections.splice(start, end - start);
   return { text: serialize(parsed), change: { note, heading, keptIn, before: [own.heading, ...rows].map(untrail), after: [] } };
@@ -634,7 +642,7 @@ export async function rewriteNotes(home: string, vault: string, plan: unknown, o
     const w2 = w as Record<string, unknown>;
     const note = existing(w2.note, `${at}.note`);
     if (keys === 'heading,keptIn,note,remove') {
-      if (w2.remove !== true) throw new ShapeError(`${at}.remove is true`);
+      if (w2.remove !== true) throw new ShapeError(`${at}.remove must be true`);
       const keptIn = existing(w2.keptIn, `${at}.keptIn`);
       if (keptIn === note) throw new ShapeError(`${at}.keptIn names another note than the one it removes from`);
       return { note, heading: oneLine(w2.heading, `${at}.heading`), remove: true, keptIn };

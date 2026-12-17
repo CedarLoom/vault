@@ -331,4 +331,6 @@ test('cvault note rewrite remove previews a section another note keeps and with 
   expect(git(dir, ['log', '--format=%s', '-3'])).toBe(
     'cvault: rewrite research/log.md, research/log-archive.md\ncvault: the user\'s edits to research/log-archive.md, before rewrite\nlog\n');
   expect(git(dir, ['status', '--porcelain'])).toBe('');
+  const again = run(dir, ['note', 'rewrite', '--from', '-', '--yes'], plan);
+  expect([again.stdout, again.stderr, again.status]).toEqual(['no change: the notes hold every write\n', '', 0]);
 });

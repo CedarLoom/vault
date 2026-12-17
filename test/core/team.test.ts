@@ -212,7 +212,7 @@ test('team rewrite refuses another profile, the default branch, no repository, a
   await refused({ heading: 'TL;DR', lines: ['^n1a2b3c'] }, /a new line of ## TL;DR holds a block id/);
   await refused({ heading: 'TL;DR', lines: ['', 'x'] }, /the first and last not blank/);
   await refused({ note: 'rules.md', heading: 'No payroll', lines: ['Skip: nothing'] }, /matches no note kind and no view/);
-  await refused({ note: 'research/drafts/d.md', heading: 'TL;DR', lines: ['x'] }, /edits only notes git commits/);
+  await refused({ note: 'research/drafts/d.md', heading: 'TL;DR', lines: ['x'] }, /research\/drafts\/d.md: a rewrite edits and keeps lines only in notes git commits/);
   expect(readFileSync(join(vault, 'research/drafts/d.md'), 'utf8')).toBe('# D\n\n## TL;DR\n\nOld.\n');
   await refused({ heading: 'Missing', lines: ['x'] }, /has no ## Missing section/);
   await refused({ property: 'project', value: 'x' }, /has no property project/);
@@ -280,10 +280,12 @@ test('team rewrite remove refuses a keptIn note without the heading or a line, t
       .rejects.toThrow(error);
     expect([readFileSync(join(vault, 'research/log.md'), 'utf8'), git(vault, 'rev-parse', 'HEAD')]).toEqual([page, at]);
   };
-  await refused({ heading: '2026-11' }, /research\/archive.md holds no ## 2026-11 section with each of its lines, so the remove would lose the line - calm/);
+  await refused({ heading: '2026-11' }, /research\/archive.md holds no ## 2026-11 section with each of its lines in order, so the remove would lose the line - calm/);
   await refused({ heading: 'Missing', keptIn: 'research/log.md' }, /keptIn names another note/);
   await refused({ heading: 'Log' }, /## Log is the section of a record kind/);
   await refused({ heading: 'Refs' }, /## Refs holds a line with a block id/);
+  writeFileSync(join(vault, 'research/archive.md'), '# Archive\n\n## 2026-11\n\n- calm\n- shipped\n');
+  await refused({ heading: '2026-11' }, /with each of its lines in order, so the remove would lose the line - calm/);
   writeFileSync(join(vault, 'research/archive.md'), '# Archive\n\n## 2026-10\n\n- shipped\n- calm\n');
   await refused({ heading: '2026-11' }, /so the remove would lose the line ## 2026-11/);
   profile('shared');

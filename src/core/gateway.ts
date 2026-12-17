@@ -586,8 +586,9 @@ async function batch(
       }
     }
     // The pull request review is a rewrite's guard: it sees only what git commits.
-    if (op === 'rewrite' && list.some((step) => !prepared?.kept.includes(step.path))) {
-      throw new Error(`${note}: a rewrite edits only notes git commits, for the pull request review to see them; the batch wrote nothing`);
+    const out = op === 'rewrite' ? list.filter((step) => !prepared?.kept.includes(step.path)).map((step) => step.path) : [];
+    if (out.length > 0) {
+      throw new Error(`${out.join(', ')}: a rewrite edits and keeps lines only in notes git commits, for the pull request review to see them; the batch wrote nothing`);
     }
     let done = 0;
     let stopped: unknown;
