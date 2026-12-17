@@ -92,10 +92,18 @@ function noteParts(vault: string, path: string) {
 }
 
 // The absolute path of a note, by noteParts, in a folder whose real path lies inside the vault's.
+// A missing note keeps its code, so callers that pass file system errors on still do, and names the note, not its real path.
+const missing = (path: string) => Object.assign(new Error(`no note at ${path}`), { code: 'ENOENT' });
+
 function locate(vault: string, path: string) {
   noteParts(vault, path);
   const root = realpathSync(vault);
-  const folder = realpathSync(join(root, dirname(path)));
+  let folder;
+  try {
+    folder = realpathSync(join(root, dirname(path)));
+  } catch (error) {
+    throw code(error) === 'ENOENT' ? missing(path) : error;
+  }
   if (folder !== root && !folder.startsWith(root + sep)) throw new Error(`${path} lies outside the vault`);
   return join(folder, basename(path));
 }
@@ -134,7 +142,7 @@ function load(file: string, path: string) {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if (code(error) === 'ELOOP') throw new Error(`${path} is a symbolic link`);
-    throw error;
+    throw code(error) === 'ENOENT' ? missing(path) : error;
   }
   try {
     const before = fstatSync(fd, { bigint: true });
