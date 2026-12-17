@@ -19,7 +19,7 @@ import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { profileOf } from './config.ts';
-import { changedNotes, commit, commitSessionEdits, first, GIT_TIMEOUT_MS, prepare, pull, push, review } from './git.ts';
+import { changedNotes, commit, commitSessionEdits, first, headText, GIT_TIMEOUT_MS, prepare, pull, push, review } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { records } from './records.ts';
@@ -777,19 +777,17 @@ export async function supersede(
   return [old, next];
 }
 
-// How long a session commit waits for the vault lock: a session end must not hold up its host.
-const SESSION_WAIT_MS = 2_000;
-
 // Commits the edits of a session that ended, the user's and the agent's, under the vault lock: each changed, new or
 // removed note of the vault that git may hold, in one commit `<client>: session edits in <paths>`, as a batch commits
 // the user's edits before it writes (git.ts commitSessionEdits). Raw notes in inbox/ and archive/, and person notes in
-// a vault that keeps no personal data, stay out, as no batch commits them. Returns the paths committed: none when no
-// note changed, as then it takes no lock and reads no schema.json; when the lock stays held for `wait` ms, 2 s by
-// default; or when the repository gets no commit, as in a vault without one or without a valid schema.json. A team
-// vault commits only on a review branch (git.ts review, by the remote's default branch as last recorded, with no
-// network call): off it, as on the default branch, the edits stay as they are. It pushes nothing: the next batch's
-// push takes the commit along. The next end commits what stayed.
-export async function commitSession(home: string, vault: string, { client, wait = SESSION_WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Options) {
+// a vault that keeps no personal data, stay out, as no batch commits them. The screen reads each note's lines that
+// HEAD does not hold: a note with a line that breaks a rule stays uncommitted, and stderr names it and the rule.
+// Returns the paths committed: none when no note changed, as then it takes no lock and reads no schema.json; or when
+// the repository gets no commit, as in a vault without one or without a valid schema.json. A team vault commits only
+// on a review branch (git.ts review, by the remote's default branch as last recorded, with no network call): off it,
+// as on the default branch, the edits stay as they are. It pushes nothing: the next batch's push takes the commit
+// along. The next run commits what stayed. Throws LockError when the lock stays held for `wait` ms.
+export async function commitSession(home: string, vault: string, { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Options) {
   checkClient(client);
   const raw = ['inbox', 'archive'];
   if (changedNotes(outsideVault(home, vault), gitTimeout, raw).length === 0) return [];
@@ -801,15 +799,10 @@ export async function commitSession(home: string, vault: string, { client, wait 
   } catch {
     return [];
   }
-  const people = keepsNoPersonalData(schema)?.folder;
+  const noPersonal = keepsNoPersonalData(schema);
+  const people = noPersonal?.folder;
   const leave = [...raw, ...(people === undefined ? [] : [people.normalize('NFC').toLowerCase()])];
-  let release;
-  try {
-    release = await lock(home, wait);
-  } catch (error) {
-    if (error instanceof LockError) return [];
-    throw error;
-  }
+  const release = await lock(home, wait);
   try {
     const root = outsideVault(home, vault);
     if (profileOf(home) === 'team') {
@@ -819,7 +812,18 @@ export async function commitSession(home: string, vault: string, { client, wait 
         return [];
       }
     }
-    return commitSessionEdits(root, client, gitTimeout, leave);
+    const ruleSet = rules(root);
+    // A note whose new lines the screen passes; a removed note or one that is no regular file adds no line.
+    const screened = (path: string) => {
+      const file = join(root, path);
+      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return true;
+      const held = new Set((headText(root, path, gitTimeout) ?? '').split(/\r?\n/));
+      const found = breaking(ruleSet, readFileSync(file, 'utf8').split(/\r?\n/).filter((line) => !held.has(line)), noPersonal !== undefined);
+      const hit = found.values().next().value;
+      if (hit) process.stderr.write(`cvault: ${path} stays uncommitted: ${hit.reason}\n`);
+      return hit === undefined;
+    };
+    return commitSessionEdits(root, client, gitTimeout, leave, screened);
   } finally {
     release();
   }

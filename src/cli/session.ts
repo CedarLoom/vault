@@ -6,11 +6,15 @@
 //                                           error, such as of the vault's schema.json, goes into that text, so the
 //                                           agent can tell the user.
 //   cvault session end                          reads one session as JSON on stdin, {host, sessionId, transcriptPath, cwd,
-//                                           folders, once}, leaves one pointer to it in the vault's inbox/ and commits
-//                                           the vault's changed notes as `cvault: session edits in <paths>`.
+//                                           folders, once}, leaves one pointer to it in the vault's inbox/ and starts
+//                                           `cvault session commit` detached, so the end returns at once: a host gives
+//                                           its session-end hooks a short budget, such as 1.5 s in Claude Code.
+//   cvault session commit                       commits the vault's changed notes as `cvault: session edits in <paths>`
+//                                           (commitSession) and prints each path it committed.
 // The pointer names the session and its transcript; it copies nothing from it. The config's sessions key turns both
 // off, or limits them to sessions in listed folders: a session outside gets no context and leaves
 // no pointer, and touches neither the vault nor the config folder. Exit 0, 2 on a bad call or an error.
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { commitSession, createSchema, ensureVault, expandHome, ignoreRaw, isHost, isSessionId, loadSchema, realPath, vaultFolder, writePointer } from '../core/index.ts';
@@ -85,8 +89,9 @@ function outside(sessions: Config['sessions'], folders: unknown) {
 
 type Ended = { host?: unknown; sessionId?: unknown; transcriptPath?: unknown; cwd?: unknown; folders?: unknown; once?: unknown };
 
-// Leaves one pointer to the session in inbox/, unless the sessions key leaves it out, then commits the vault's changed
-// notes (commitSession), on every end; a later end of a session whose vault is gone does nothing.
+// Leaves one pointer to the session in inbox/, unless the sessions key leaves it out, then starts the commit of the
+// vault's changed notes detached (commit), on every end; a later end of a session whose vault is gone does nothing.
+// The commit outlives the end and the host's hook; its errors go nowhere, and the next end tries again.
 // once: the host ends a session on every turn, so one empty mark per session in <config folder>/<host>/ keeps it to the
 // first pointer. The mark outlives the pointer's move out of inbox/ and keeps the vault untouched.
 async function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = false }: Ended) {
@@ -101,7 +106,15 @@ async function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once
     vaultFolder(config.vault, configFile());
     pointer(config.vault, mark, { host, sessionId, transcriptPath, cwd });
   } else if (!existsSync(config.vault)) return;
-  await commitSession(configHome(), config.vault, { client: 'cvault' });
+  spawn(process.execPath, [...process.execArgv, process.argv[1] as string, 'session', 'commit'], { detached: true, stdio: 'ignore' }).unref();
+}
+
+// Commits the configured vault's changed notes and prints each path committed.
+async function commit() {
+  const parsed = readConfig();
+  if (parsed === null) throw new Error(`no config at ${configFile()}; run: cvault init --vault <path>`);
+  const vault = vaultFolder(resolveVault(parsed).vault, configFile());
+  for (const path of await commitSession(configHome(), vault, { client: 'cvault' })) console.log(path);
 }
 
 // Writes the session's pointer, after its mark when it has one.
@@ -124,7 +137,7 @@ function pointer(vault: string, mark: string | null, session: Parameters<typeof 
   }
 }
 
-const usage = 'usage: cvault session start --schema <file> | cvault session end';
+const usage = 'usage: cvault session start --schema <file> | cvault session end | cvault session commit';
 
 // The session JSON object on stdin.
 function input(): Record<string, unknown> {
@@ -136,7 +149,7 @@ function input(): Record<string, unknown> {
 export async function session(args: string[]): Promise<number> {
   const [step, flag, schema, ...rest] = args;
   const starts = step === 'start' && flag === '--schema' && schema !== undefined && rest.length === 0;
-  if (!starts && (step !== 'end' || args.length !== 1)) {
+  if (!starts && ((step !== 'end' && step !== 'commit') || args.length !== 1)) {
     console.error(usage);
     return 2;
   }
@@ -144,7 +157,8 @@ export async function session(args: string[]): Promise<number> {
     if (starts) {
       const line = await start(schema, input().folders);
       if (line !== '') console.log(line);
-    } else await end(input());
+    } else if (step === 'end') await end(input());
+    else await commit();
   } catch (error) {
     console.error(`cvault session: ${(error as Error).message}`);
     return 2;

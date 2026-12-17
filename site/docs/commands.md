@@ -31,7 +31,8 @@ Every command works on the vault the config folder names. A bad call prints the 
 | `cvault daily transcripts` | Prints session pointers without a transcript path, with the transcript found | Stable |
 | `cvault daily msg <file>` | Prints the strings of an Outlook `.msg` file in `inbox/` (tested on synthetic files only) | Experimental |
 | `cvault session start --schema <file>` | Creates what is missing of the vault, its `schema.json` included, and prints a session's start context: the vault and the root files `schema.json` names | Stable |
-| `cvault session end` | Leaves a pointer to the ended session in `inbox/`, copying nothing from the transcript, and commits the vault's changed notes as `cvault: session edits in <paths>` | Stable |
+| `cvault session end` | Leaves a pointer to the ended session in `inbox/`, copying nothing from the transcript, and starts `cvault session commit` detached | Stable |
+| `cvault session commit` | Commits the vault's changed notes the screen passes as `cvault: session edits in <paths>` | Stable |
 | `cvault obsidian prepare --dir <product>` | Copies a product's Obsidian presets into the vault where none is | Stable |
 
 The `shared` and `team` profiles are Stable: they ran end to end on two clones of one local remote, including merges of each other's commits, a merge conflict and the `team` refusal on the default branch. They have not yet run against a hosted remote such as GitHub, where `cvault` calls the same git fetch, merge and push. See [Config and profiles](git-and-profiles.md#config-and-profiles).
