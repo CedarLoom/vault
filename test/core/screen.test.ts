@@ -64,11 +64,23 @@ test('a Skip: term matches the text in another Unicode form', async () => {
   expect(note()).toBe(plain);
 });
 
-test('a Skip: term matches a whole word only', () => {
+test('a Skip: term matches a whole word only: a digit, `_`, a symbol or a change of case ends a word', () => {
   const hr = [{ heading: 'HR', terms: ['hr'] }];
-  expect(screen(hr, ['Met HR today'])?.rule).toBe('HR');
-  expect(screen(hr, ['hr-team call'])?.rule).toBe('HR');
-  for (const text of ['three items', 'went through it', 'hr2 build', 'shr', 'hr_x']) expect(screen(hr, [text])).toBeUndefined();
+  for (const text of ['Met HR today', 'hr-team call', 'hr2 build', 'hr_x', 'HRPolicy.pdf']) expect(screen(hr, [text])?.rule).toBe('HR');
+  for (const text of ['three items', 'went through it', 'shr', 'Hrs']) expect(screen(hr, [text])).toBeUndefined();
+  const pay = [{ heading: 'Pay', terms: ['payroll'] }];
+  for (const text of ['inbox/Payroll_Q3.pdf', 'payroll2026.pdf', 'JohnPayroll.pdf', 'PAYROLL']) expect(screen(pay, [text])?.rule).toBe('Pay');
+  expect(screen(pay, ['payrolls'])).toBeUndefined();
+  expect(screen([{ heading: 'PayPal', terms: ['paypal'] }], ['paid by PayPal'])?.rule).toBe('PayPal');
+});
+
+test('a Skip: term matches in any accent, and anywhere in a script written without blanks', () => {
+  const jose = [{ heading: 'Jose', terms: ['jose'] }];
+  for (const text of ['met Jos\u00e9', 'met Jose\u0301', 'met JOSE']) expect(screen(jose, [text])?.rule).toBe('Jose');
+  expect(screen([{ heading: 'Jose', terms: ['jos\u00e9'] }], ['met jose'])?.rule).toBe('Jose');
+  for (const [term, text] of [['\u7d66\u4e0e', '\u7d66\u4e0e\u306e\u4ea4\u6e09'], ['\uc5f0\ubd09', '\uc5f0\ubd09\uc740'], ['\u0e40\u0e07\u0e34\u0e19', '\u0e40\u0e07\u0e34\u0e19\u0e40\u0e14\u0e37\u0e2d\u0e19'], ['hr', 'HR\u306e\u62c5\u5f53']]) {
+    expect(screen([{ heading: 'Rule', terms: [term as string] }], [text as string])?.rule).toBe('Rule');
+  }
 });
 
 test('a Skip: term of several words matches the phrase across any blanks, and a term with a symbol at its end matches', () => {

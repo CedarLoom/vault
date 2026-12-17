@@ -231,9 +231,9 @@ test('a term matches text in another Unicode form: a bare term before a combinin
   // A whole word only: Joseph is another name.
   assert.equal(screen(rules(vault), ['met Joseph today']), undefined);
   assert.equal(screen(rules(vault), ['met Müller'])?.rule, 'No Muller');
-  // A decomposed term before a combining accent in the text matches as typed: NFC would compose the text's last letter.
-  writeFileSync(at('rules.md'), '# Rules\n\n## No Mulle\nSkip: Mu\u0308lle\n');
-  assert.equal(screen(rules(vault), ['from Mu\u0308lle\u0301r'])?.rule, 'No Mulle');
+  // Without accents too, composed or not.
+  assert.equal(screen(rules(vault), ['met Jos\u00e9 today'])?.rule, 'No Jose');
+  assert.equal(screen(rules(vault), ['from Muller'])?.rule, 'No Muller');
 });
 
 test('the screen and the audit stop before any change when rules.md is missing', () => {
