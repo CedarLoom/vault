@@ -1322,14 +1322,15 @@ export async function createSchema(
 }
 
 // Creates files of the vault outside a note batch, such as .gitignore lines or Obsidian presets, under the vault lock:
-// `write` creates them and returns the vault paths it created, and those are committed alone as `message(paths)`, after
-// the user's own state of `paths`, the paths it may create (git.ts prepare). A team vault commits only on its review
-// branch (git.ts review): elsewhere this throws before `write` runs, as a batch would. Throws when the commit fails,
-// after the write. Returns the paths created.
+// `paths(root)` names the vault paths it may create, read under the lock; `write` creates them and returns the paths
+// it created, told whether they will be committed; those are committed alone as `message(paths)`, after the user's own
+// state of the named paths (git.ts prepare). A team vault commits only on its review branch (git.ts review): elsewhere
+// this throws before `write` runs, as a batch would. Throws when the commit fails, after the write. Returns the paths
+// created.
 export async function createFiles(
-  home: string, vault: string, paths: string[], op: string, message: (paths: string[]) => string,
+  home: string, vault: string, paths: (root: string) => string[], op: string, message: (paths: string[]) => string,
   { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Pick<Options, 'client' | 'wait' | 'gitTimeout'>,
-  write: (root: string) => string[],
+  write: (root: string, committed: boolean) => string[],
 ) {
   checkClient(client);
   outsideVault(home, vault);
@@ -1338,8 +1339,8 @@ export async function createFiles(
     const locked = outsideVault(home, vault);
     if (profileOf(home) === 'team') review(locked, gitTimeout);
     // Before the write, so an error of git writes nothing.
-    const prepared = prepare(locked, paths, client, op, gitTimeout);
-    const created = write(locked);
+    const prepared = prepare(locked, paths(locked), client, op, gitTimeout);
+    const created = write(locked, prepared !== undefined);
     const kept = prepared?.kept.filter((path) => created.includes(path)) ?? [];
     if (kept.length > 0) {
       try {
@@ -1356,8 +1357,9 @@ export async function createFiles(
 
 // The .gitignore lines that keep raw material out of git: the inbox, its archive and the rules screen's log.
 const RAW = ['/inbox/', '/archive/', '/skipped.log'];
-// A .gitignore line as a path, so `inbox`, `inbox/` and `/inbox/` count as one.
-const ignored = (line: string) => line.trim().replace(/^\/|\/$/g, '');
+// A .gitignore line as a path, so `inbox`, `inbox/` and `/inbox/` count as one, and so does the user's negation
+// `!inbox/`, which a line added after it would override.
+const ignored = (line: string) => line.trim().replace(/^!/, '').replace(/^\/|\/$/g, '');
 const unignored = (text: string) => {
   const have = new Set(text.split('\n').map(ignored));
   return RAW.filter((line) => !have.has(ignored(line)));
@@ -1366,42 +1368,52 @@ const unignored = (text: string) => {
 // Adds the RAW lines the vault's .gitignore lacks at its end, creating it when missing, and commits it alone as
 // `<client>: .gitignore` (createFiles). Every line it has stays. Returns undefined when the file holds them or got
 // them, else a line for the caller to show, so the setup goes on and the next call tries again: for a .gitignore that
-// is no regular file, such as a link, and for a refusal or failure of createFiles.
+// is no regular file with one link, such as a link, one that cannot be read, a repository that cannot commit now, a
+// team vault off its review branch, and a failed commit.
 export async function ignoreRaw(home: string, vault: string, options: Pick<Options, 'client' | 'wait' | 'gitTimeout'>) {
   const byHand = `add ${RAW.join(', ')} to it by hand`;
-  const notFile = `git: the vault's .gitignore is no regular file: ${byHand}`;
-  // A first look without the lock, so a vault whose .gitignore holds the lines takes no lock. One open that follows no
-  // link reads the file it checks.
-  let fd;
-  try {
-    fd = openSync(join(outsideVault(home, vault), '.gitignore'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    if (code(error) === 'ELOOP') return notFile;
-    if (code(error) !== 'ENOENT') throw error;
-  }
-  if (fd !== undefined) {
+  const regular = `the vault's .gitignore is no regular file with one link: ${byHand}`;
+  // The text of an open .gitignore, which must be a regular file with one link, as a note must.
+  const text = (fd: number) => {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error(regular);
+    return readFileSync(fd, 'utf8');
+  };
+  // Opens the .gitignore of `root` without following a link, or undefined when it is missing.
+  const open = (root: string, flags: number) => {
     try {
-      if (!fstatSync(fd).isFile()) return notFile;
-      if (unignored(readFileSync(fd, 'utf8')).length === 0) return undefined;
-    } finally {
-      closeSync(fd);
+      return openSync(join(root, '.gitignore'), flags | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch (error) {
+      if (code(error) === 'ELOOP') throw new Error(regular);
+      if (code(error) === 'ENOENT') return undefined;
+      throw error;
     }
-  }
+  };
   try {
-    await createFiles(home, vault, ['.gitignore'], '.gitignore', () => `${options.client}: .gitignore`, options, (root) => {
-      let fd;
+    // A first look without the lock, so a vault whose .gitignore holds the lines takes no lock.
+    const fd = open(outsideVault(home, vault), constants.O_RDONLY);
+    if (fd !== undefined) {
       try {
-        fd = openSync(join(root, '.gitignore'), constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o644);
-      } catch (error) {
-        if (code(error) === 'ELOOP') throw new Error(`the vault's .gitignore is a symbolic link: ${byHand}`);
-        throw error;
+        if (unignored(text(fd)).length === 0) return undefined;
+      } finally {
+        closeSync(fd);
       }
+    }
+    await createFiles(home, vault, () => ['.gitignore'], '.gitignore', () => `${options.client}: .gitignore`, options, (root, committed) => {
+      // Lines written now would stay uncommitted, and no later run would commit them.
+      if (!committed && lstatSync(join(root, '.git'), { throwIfNoEntry: false }) !== undefined) {
+        throw new Error('the repository cannot commit now (a merge or rebase, a detached HEAD or no git identity): the next run adds the lines');
+      }
+      let fd = open(root, constants.O_RDWR | constants.O_APPEND);
+      const made = fd === undefined;
+      fd ??= openSync(join(root, '.gitignore'), constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
       try {
-        if (!fstatSync(fd).isFile()) throw new Error(`the vault's .gitignore is no regular file: ${byHand}`);
-        const text = readFileSync(fd, 'utf8');
-        const added = unignored(text);
+        // Readable by others whatever the umask, so git keeps it, as schema.json.
+        if (made) fchmodSync(fd, 0o644);
+        const now = text(fd);
+        const added = unignored(now);
         if (added.length === 0) return [];
-        const gap = text === '' || text.endsWith('\n') ? '' : '\n';
+        const gap = now === '' || now.endsWith('\n') ? '' : '\n';
         writeFileSync(fd, `${gap}# cvault: raw inbox files, their archive and skipped.log stay out of git\n${added.join('\n')}\n`);
         return ['.gitignore'];
       } finally {

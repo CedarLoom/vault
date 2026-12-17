@@ -94,7 +94,7 @@ export async function prepareVault(home: string, vault: string, dir: string, opt
   });
   const lines: string[] = [];
   const created: string[] = [];
-  const missing = plan.filter(({ parts }) => lstatSync(join(root, ...parts), { throwIfNoEntry: false }) === undefined).map(({ rel }) => rel);
+  const missing = (at: string) => plan.filter(({ parts }) => lstatSync(join(at, ...parts), { throwIfNoEntry: false }) === undefined).map(({ rel }) => rel);
   const copy = () => {
     for (const { rel, parts, bytes } of plan) {
       const file = join(root, ...parts);

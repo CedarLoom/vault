@@ -66,7 +66,7 @@ The vault's `schema.json` declares, as `src/schema` (`VaultSchema`) checks it, e
 
 ## Raw files and git
 
-Raw material stays out of git: `cvault init`, `cvault ensure` and `cvault session start` add the lines `/inbox/`, `/archive/` and `/skipped.log` to the vault's `.gitignore` where it lacks them, creating it when missing, and commit it alone as `cvault: .gitignore`. Every line the file has stays. A new repository's first commit holds it. A team vault off its review branch, and a `.gitignore` that is a link, get no change and a message; the next run tries again. A file already in the vault's history stays there.
+Raw material stays out of git: `cvault init`, `cvault ensure` and, outside a team vault, `cvault session start` add the lines `/inbox/`, `/archive/` and `/skipped.log` to the vault's `.gitignore` where it lacks them, creating it when missing, and commit it alone as `cvault: .gitignore`. Every line the file has stays. A new repository's first commit holds it. A team vault off its review branch, a repository that cannot commit now, and a `.gitignore` that is a link or cannot be read get no change and a message; the next run tries again, in a team vault `cvault ensure` on its review branch. A user's negation such as `!inbox/` stays in force. A file already in the vault's history stays there.
 
 ## Config and profiles
 
