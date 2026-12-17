@@ -18,7 +18,7 @@ import {
 import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { profileOf } from './config.ts';
+import { profileOf, readConfig } from './config.ts';
 import { changedNotes, commit, commitSessionEdits, first, GIT_TIMEOUT_MS, prepare, pull, push, review, screenUserEdits } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
@@ -933,8 +933,10 @@ function onSessionBranch(home: string, root: string, gitTimeout: number) {
 }
 
 // The notes a session commit holds back now for a rule, each with the rule's name, never the line: its screen of the
-// notes it would take, read without the lock and committing nothing. None where it would commit nothing.
+// notes it would take, read without the lock and committing nothing. None where it would commit nothing, as with the
+// config's sessions key off, where no session end starts one.
 export function heldBack(home: string, vault: string, gitTimeout = GIT_TIMEOUT_MS) {
+  if (readConfig(home)?.sessions === 'off') return [];
   const scope = sessionScope(home, vault, gitTimeout);
   const root = outsideVault(home, vault);
   if (scope === undefined || !onSessionBranch(home, root, gitTimeout)) return [];

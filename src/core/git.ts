@@ -308,7 +308,7 @@ const SESSION_NAMED = 20;
 // SESSION_NAMED and how many more. It commits the bytes the screen read (commitRead), so an edit made after the read
 // stays out of the commit; a removed note is a removal, and a note that is no regular file stays out. Returns the paths
 // it holds, none when nothing differs from HEAD or the repository gets no commit (uncommittable). A dry run screens as
-// the commit would and commits nothing.
+// the commit would, every note and not only the first SESSION_NOTES, and commits nothing.
 export function commitSessionEdits(
   root: string, client: string, timeout: number, leave: string[], screen: (path: string, text: string, held: string | undefined) => boolean,
   dryRun = false,
@@ -331,11 +331,11 @@ export function commitSessionEdits(
   const fileMode = run(root, ['config', '--bool', 'core.fileMode'], { timeout }).stdout.trim() !== 'false';
   const kept: Read[] = [];
   // HEAD's texts are read a chunk of notes at a time, so a backlog of large notes never needs them all at once.
-  for (let at = 0; at < candidates.length && kept.length < SESSION_NOTES; at += SESSION_NOTES) {
+  for (let at = 0; at < candidates.length && (dryRun || kept.length < SESSION_NOTES); at += SESSION_NOTES) {
     const chunk = candidates.slice(at, at + SESSION_NOTES);
     const held = headTexts(root, timeout, head, chunk);
     for (const path of chunk) {
-      if (kept.length === SESSION_NOTES) break;
+      if (!dryRun && kept.length === SESSION_NOTES) break;
       const note = readNote(join(root, path));
       if (note === 'missing') {
         if (head.has(nfc(path))) kept.push({ path });

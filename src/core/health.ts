@@ -8,7 +8,7 @@ import { basename, join, posix } from 'node:path';
 import { commitMoves, heldBack, moveFile, type Options } from './gateway.ts';
 import { lastCommitted, uncommitted } from './git.ts';
 import { keepsNoPersonalData, noteKindOf, type NoteKind, type Schema } from './schema.ts';
-import { contacts, masked } from './screen.ts';
+import { contacts, masked, secrets } from './screen.ts';
 import { inboxFiles, localDate } from './inbox.ts';
 import { type FrontMatter, parse } from './note.ts';
 import { recordIssues, records, unfenced } from './records.ts';
@@ -461,6 +461,9 @@ export const summary = (r: Report) => `${count(r.notes, 'note')} checked, ${coun
 
 const q = JSON.stringify;
 
+// How many held-back notes the Health block names; cvault check lists the rest.
+const HELD_NAMED = 20;
+
 // The Health step of the daily run: the check, the one fix it makes (each processed inbox file moved to archive/<date>/,
 // its own batch, all recorded in one commit), and the lines of `### Health`, which the review writes. Every other
 // finding is reported only: `cvault check` lists them, and the Ok line of a run with nothing else to say names their count.
@@ -488,9 +491,21 @@ export async function healthStep(
     uncommitted = error as Error;
   }
   const copies = r.findings.filter((f) => f.check === 'conflict-copy');
+  // A note's name goes into the daily note, which git holds: a parenthesis, bracket or angle bracket could pose as a
+  // source, link or comment, and a name may itself hold a secret or, where the vault keeps none, a contact detail.
+  const noPersonal = keepsNoPersonalData(schema) !== undefined;
+  const name = (path: string) => {
+    const safe = secrets.reduce((out, [, pattern]) => out.replace(new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`), '?'), path)
+      .replace(/[\0-\x1f\x7f()[\]<>]/g, '?');
+    return noPersonal ? masked(safe) : safe;
+  };
   let held: string[];
   try {
-    held = heldBack(home, vault, options.gitTimeout).map(({ note, rule }) => `- Held back: ${note} (${rule}); fix the line and the next session end commits the note.`);
+    const notes = heldBack(home, vault, options.gitTimeout);
+    held = [
+      ...notes.slice(0, HELD_NAMED).map(({ note, rule }) => `- Held back: ${name(note)} (${name(rule)}); its edits stay uncommitted until the line is fixed.`),
+      ...(notes.length > HELD_NAMED ? [`- Held back: ${notes.length - HELD_NAMED} more notes; cvault check lists them.`] : []),
+    ];
   } catch (error) {
     held = [`- Not checked: held-back notes (${(error as Error).message}).`];
   }

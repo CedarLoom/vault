@@ -395,3 +395,24 @@ test('held back: session start and cvault check name a note the session commit h
   expect([checked.stdout.split('\n').filter((line) => line.includes('held back')), checked.status]).toEqual([['held back: a.md (No payroll)'], 1]);
   expect(checked.stdout).not.toContain('Pay #payroll');
 });
+
+test('held back not checked: a broken repository costs session start and cvault check none of their other output', () => {
+  const { vault, start, check } = repo();
+  writeFileSync(join(vault, 'a.md'), '# a.md\n\nnew\n');
+  writeFileSync(join(vault, '.git', 'index'), 'broken');
+  const started = start().stdout;
+  expect(started).toContain(`vault: ${vault} (config `);
+  expect(started).toMatch(/\nheld-back notes not checked: git status failed in /);
+  const checked = check().stdout;
+  expect(checked).toMatch(/notes? checked, \d+ findings?\./);
+  expect(checked).toMatch(/^held back: not checked: git status failed in /m);
+});
+
+test('held back with sessions off: cvault check names no note, as no session end commits one', () => {
+  const { vault, git, check } = repo({ sessions: 'off' });
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
+  git(vault, 'add', '.');
+  git(vault, 'commit', '-q', '-m', 'rules');
+  writeFileSync(join(vault, 'a.md'), '# a.md\n\nPay #payroll\n');
+  expect(check().stdout).not.toContain('held back');
+});
