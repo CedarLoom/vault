@@ -279,3 +279,33 @@ test('cvault note append takes a plan of 1000 lines', () => {
   expect([result.stdout, result.stderr, result.status]).toEqual(['changed log.md\n', '', 0]);
   expect(readFileSync(join(dir, 'vault', 'log.md'), 'utf8')).toBe(`# Log\n\n## [2026-12-16] ingest | Bulk\n\n${lines.join('\n')}\n`);
 });
+
+test('cvault note rewrite previews a section and a property change without --yes, and with --yes writes them in one commit, pushed', () => {
+  const dir = home();
+  const vault = join(dir, 'vault');
+  writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault, profile: 'team' }));
+  const page = '---\r\nsource: "[[chat]]"\r\ndate: 2026-12-01\r\ntags: [ai]\r\n---\r\n# Agents\r\n\r\n## TL;DR\r\n\r\nOld summary.\r\n\r\n### Detail\r\n\r\nold detail\r\n\r\n## Notes\r\n\r\nKeep me.';
+  writeFileSync(join(vault, 'research', 'agents.md'), page);
+  spawnSync('git', ['init', '-q', '--bare', '-b', 'main', join(dir, 'remote.git')], { env: envOf(dir) });
+  for (const args of [['add', '.'], ['commit', '-q', '-m', 'page'], ['remote', 'add', 'origin', join(dir, 'remote.git')], ['push', '-q', '-u', 'origin', 'main'],
+    ['remote', 'set-head', 'origin', 'main'], ['switch', '-q', '-c', 'riya-wiki']]) git(dir, args);
+  const plan = JSON.stringify({ writes: [
+    { note: 'research/agents.md', heading: 'TL;DR', lines: ['New summary.', '', '- a point'] },
+    { note: 'research/agents.md', property: 'date', value: '2026-12-17' },
+  ] });
+  const preview = run(dir, ['note', 'rewrite', '--from', '-'], plan);
+  expect([preview.stdout, preview.stderr, preview.status]).toEqual([[
+    'research/agents.md ## TL;DR', '- Old summary.', '- ', '- ### Detail', '- ', '- old detail', '+ New summary.', '+ ', '+ - a point',
+    'research/agents.md date', '- date: 2026-12-01', '+ date: 2026-12-17', 'preview: nothing written; run it again with --yes to write it', '',
+  ].join('\n'), '', 0]);
+  expect(readFileSync(join(vault, 'research', 'agents.md'), 'utf8')).toBe(page);
+  const written = run(dir, ['note', 'rewrite', '--from', '-', '--yes', '--json'], plan);
+  expect([written.stderr, written.status]).toEqual(['', 0]);
+  expect(JSON.parse(written.stdout).changes).toHaveLength(2);
+  expect(readFileSync(join(vault, 'research', 'agents.md'), 'utf8')).toBe(
+    '---\r\nsource: "[[chat]]"\r\ndate: 2026-12-17\r\ntags: [ai]\r\n---\r\n# Agents\r\n\r\n## TL;DR\r\n\r\nNew summary.\r\n\r\n- a point\r\n\r\n## Notes\r\n\r\nKeep me.');
+  expect(git(dir, ['log', '-1', '--format=%s'])).toBe('cvault: rewrite research/agents.md\n');
+  expect(spawnSync('git', ['rev-parse', 'riya-wiki'], { cwd: join(dir, 'remote.git'), encoding: 'utf8' }).stdout).toBe(git(dir, ['rev-parse', 'HEAD']));
+  const again = run(dir, ['note', 'rewrite', '--from', '-'], plan);
+  expect([again.stdout, again.status]).toEqual(['no change: the notes hold every write\n', 0]);
+});

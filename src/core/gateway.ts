@@ -39,9 +39,9 @@ export type Options = {
   client: string; wait?: number; gitTimeout?: number; dryRun?: boolean;
 };
 // The kinds of batch: lines added under their headings, a decision line superseded by a new one, a view written, an
-// inbox file moved, a person forgotten, a source added, or a batch of notes: a daily plan, the notes of a starter, one new note or the
-// planned lines of `cvault note append`.
-type Op = 'append' | 'supersede' | 'view' | 'move' | 'forget' | 'source' | Multi;
+// inbox file moved, a person forgotten, a source added, notes rewritten in place on a team review branch, or a batch of
+// notes: a daily plan, the notes of a starter, one new note or the planned lines of `cvault note append`.
+type Op = 'append' | 'supersede' | 'view' | 'move' | 'forget' | 'source' | 'rewrite' | Multi;
 type Multi = 'plan' | 'starter' | 'note' | 'lines';
 const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'starter' || op === 'note' || op === 'lines';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
@@ -432,7 +432,7 @@ function replace(file: string, path: string, text: string, read: Stat) {
 // old line's, then the new one's) or a batch of several notes.
 type Batch = { client: string } & (
   | { op: 'append' | 'supersede' | Multi; ids: string[] }
-  | { op: 'view' | 'move' | 'forget' | 'source' }
+  | { op: 'view' | 'move' | 'forget' | 'source' | 'rewrite' }
 );
 // The commit subject of a batch, `<client>: <op>` and what it did; the note's path follows it, but for a forget, whose
 // subject names no path. So `git log` of the vault is the record of the batches.
@@ -467,7 +467,7 @@ type Step = { path: string; text: string; added: Added[]; put: () => void; keep?
 
 // The record of a batch of these steps by `client`, for its commit subject.
 function recordOf(op: Op, client: string, steps: Step[]): Batch {
-  if (op === 'view' || op === 'move' || op === 'forget' || op === 'source') return { client, op };
+  if (op === 'view' || op === 'move' || op === 'forget' || op === 'source' || op === 'rewrite') return { client, op };
   return { client, op, ids: steps.flatMap((step) => step.added.map((entry) => entry.id)) };
 }
 
@@ -589,6 +589,10 @@ async function batch(
         prepared = prepare(locked, list.map((step) => step.path), client, op, gitTimeout, userEdits(locked, noPersonal !== undefined));
         if (!prepared) throw new Error(`${note}: the merge left the repository unable to commit, and the batch wrote nothing: check git status`);
       }
+    }
+    // The pull request review is a rewrite's guard: it sees only what git commits.
+    if (op === 'rewrite' && list.some((step) => !prepared?.kept.includes(step.path))) {
+      throw new Error(`${note}: a rewrite edits only notes git commits, for the pull request review to see them; the batch wrote nothing`);
     }
     let done = 0;
     let stopped: unknown;
@@ -857,6 +861,50 @@ export async function commitSession(home: string, vault: string, { client, wait 
   } finally {
     release();
   }
+}
+
+// Rewrites existing notes in place in one batch `rewrite`, only in a team vault on its review branch, where the pull
+// request review guards the edit: `edit(note, text)` returns a note's new text from its text as read, under the lock;
+// `texts()` the new lines the screen reads. Each note must exist, as its path lands on disk (ops.ts rewriteNotes). It
+// checks the review branch before a dry run too, so a preview on the default branch is refused as the write would be.
+// Returns each note it changes with its text before and after. Throws, and writes nothing, in another profile, without
+// a repository and off a review branch (git.ts review), and for a note git does not commit, such as an ignored one;
+// ConflictError, and writes nothing, for a note that changed after its first read; the rest is the batch's (batch).
+export async function rewrite(
+  schema: Schema, home: string, vault: string, notes: string[], edit: (note: string, text: string) => string,
+  texts: () => string[], options: Options,
+) {
+  checkClient(options.client);
+  const profile = profileOf(home);
+  if (profile !== 'team') throw new Error(`a rewrite edits notes in place only in a team vault on its review branch, and this vault's profile is ${profile}`);
+  if (review(outsideVault(home, vault), options.gitTimeout ?? GIT_TIMEOUT_MS) === undefined) {
+    throw new Error('a rewrite edits notes in place only in a team vault on its review branch, and the vault has no repository');
+  }
+  // The notes as first read: a note that differs under the lock, such as by the merge of the upstream branch, conflicts,
+  // so a rewrite never replaces lines nobody previewed.
+  const read = new Map(notes.map((note) => [note, load(locate(outsideVault(home, vault), note), note).text]));
+  const changes: { note: string; before: string; after: string }[] = [];
+  await batch(schema, home, vault, notes.join(', '), notes, 'rewrite', texts, options, () => {}, (write, root) => {
+    changes.length = 0;
+    return notes.flatMap((note): Step[] => {
+      const file = locate(root, note);
+      const now = load(file, note);
+      if (now.text !== read.get(note)) throw new ConflictError(`${note} changed after it was read; preview the rewrite again`);
+      if (write) {
+        try {
+          accessSync(file, constants.W_OK);
+        } catch {
+          throw new Error(`${note} is read-only`);
+        }
+      }
+      const text = edit(note, now.text);
+      if (text === now.text) return [];
+      const path = relative(root, file).split(sep).join('/');
+      changes.push({ note: path, before: now.text, after: text });
+      return [{ path, text, added: [], put: () => replace(file, note, text, now.stat) }];
+    });
+  });
+  return changes;
 }
 
 // Removes the note, after a last check that it is still the note read, as `replace` checks.

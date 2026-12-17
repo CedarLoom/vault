@@ -38,6 +38,7 @@ Every command works on the vault the config folder names, apart from `cvault che
 | `cvault starter --dir <product> [add <id>]` | Lists a product's starters, or creates the missing notes of one in one commit | Stable |
 | `cvault note add <path> --from <file\|-> [--json]` | Creates one new note of a kind of `schema.json`, giving each record a block id | Stable |
 | `cvault note append --from <plan.json\|-> [--json]` | Adds record or view lines under `## ` headings of existing notes in one commit | Stable |
+| `cvault note rewrite --from <plan.json\|-> [--yes] [--json]` | Rewrites a `## ` section or a front matter property of existing notes in place, in a team vault on its review branch only (not yet run in real use) | Experimental |
 | `cvault source add <file\|-> --to <folder>/[<sub>/]<name> [--json]` | Adds a text file as a new file in a `refuse` folder, such as `sources/`, in one commit | Stable |
 | `cvault add achievement --note <path> ... [--json]` | Adds one achievement line to an existing note | Stable |
 | `cvault decision supersede <id> ... [--yes]` | Previews, then with `--yes` marks a decision superseded and adds its successor | Stable |
@@ -91,6 +92,22 @@ The vault's `schema.json` declares, as `src/schema` (`VaultSchema`) checks it, e
 - A note of a note kind of `schema.json` takes record lines: `heading` is a record kind's heading, and each line is one record of a kind under it, with its `(source: ...)` and without a block id. The core gives each a block id. The note must exist (`cvault note add` creates one).
 - A note of a view placed `{ "at": "heading", "title": ... }`, such as a wiki's `index.md` or `log.md`, takes view lines under `## <heading>`. The heading has the form `title`, each line the view's line form, and neither a block id; the heading is no record kind's heading, and a line is no heading. The note must exist (a starter seeds it).
 - A plan holds at most 1000 lines; split a larger one. The screen reads every new line and heading. A line the section holds is skipped, also a view row with trailing blanks or a block id after it, so a rerun adds nothing. A note whose first line ends in CRLF gets CRLF on each line added. A refusal writes nothing: exit 1 for a plan the core refuses by its shape, a rule or a conflict, 2 for a bad call or another error.
+
+## cvault note rewrite
+
+`cvault note rewrite --from <plan.json|-> [--yes] [--json]` rewrites existing notes in place, only in a team vault on its review branch, where the pull request review guards the edit; a personal or shared vault stays additive. It edits notes of a note kind or a view of `schema.json` that git commits, never `rules.md`, an ignored note or a raw file of `inbox/` or `archive/`. The plan is JSON, such as this one for a wiki page:
+
+```json
+{ "writes": [
+  { "note": "topics/cache.md", "heading": "TL;DR", "lines": ["Reads hit the cache first."] },
+  { "note": "topics/cache.md", "property": "updated", "value": "2026-12-17" }
+] }
+```
+
+- `{ "note", "heading", "lines" }` replaces the lines of the note's one `## <heading>` section, from the heading to the next heading of level 1 or 2, its `###` sections included, by `lines`, whose first and last line are not blank. The section's blank lines at its start and end, the heading and every other byte of the note stay. It refuses a record kind's heading, a section or a line with a block id, and lines that hold a heading of level 1 or 2, a setext underline or a code fence that never closes, which would end the section.
+- `{ "note", "property", "value" }` sets a front matter property the note holds as a plain `key:` line to a string, number, boolean, null or a list of them, as YAML writes it. Its type in `schema.json` and the values of the note's kind must take the value; every other line of the front matter stays.
+- Without `--yes` it prints each change, `<note> ## <heading>` or `<note> <property>`, then each line before as `- <line>` and after as `+ <line>`, and writes nothing. With `--yes` it computes the changes again under the vault lock from the notes as they are; a note that changed since the run first read it, such as by the merge of the review branch's upstream, is a conflict. It writes them in one commit, `cvault: rewrite <notes>`, and pushes the review branch. The writes of one note apply in order; a plan the notes already hold prints `no change: the notes hold every write`.
+- The screen reads each new line, heading and value. A plan holds at most 1000 lines. A refusal writes nothing: exit 1 for a plan the core refuses by its shape, its notes, a rule or a conflict, 2 for another profile, the default branch, a vault without a repository, a note git does not commit, a bad call or another error.
 
 ## cvault source add
 

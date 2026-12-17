@@ -9,24 +9,32 @@
 // "lines" }] }, under headings of existing notes through appendLines of src/core, in one commit. It prints `added
 // <note>:<line> ^<id>` per record and `changed <note>` per other note it changed, or `no new line: the notes hold every
 // line`; with --json the core's result. Exit codes as for `note add`; a plan that is no JSON is a bad call.
+// `cvault note rewrite --from <file|-> [--yes] [--json]`: in a team vault on its review branch, rewrites existing notes
+// in place by a JSON plan, { "writes": [{ "note", "heading", "lines" } | { "note", "property", "value" }] }, through
+// rewriteNotes of src/core. Without --yes it previews: per write `<note> ## <heading>` or `<note> <property>`, then each
+// line before as `- <line>` and after as `+ <line>`, and writes nothing; with --yes it writes them in one commit, pushed,
+// and prints the same. With --json the core's result. Exit codes as for `note add`.
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { addNote, appendLines, ConflictError, RuleError, ShapeError } from '../core/index.ts';
+import { addNote, appendLines, ConflictError, rewriteNotes, RuleError, ShapeError } from '../core/index.ts';
 import { configHome, configuredVault, writer } from './config.ts';
 
-const usage = 'usage: cvault note add <path> --from <file|-> [--json] | cvault note append --from <file|-> [--json]';
+const usage = 'usage: cvault note add <path> --from <file|-> [--json] | cvault note append --from <file|-> [--json] |' +
+  ' cvault note rewrite --from <file|-> [--yes] [--json]';
 
 async function note(args: string[]): Promise<number> {
   let parsed;
   try {
-    parsed = parseArgs({ args, allowPositionals: true, options: { from: { type: 'string' }, json: { type: 'boolean' } } });
+    parsed = parseArgs({ args, allowPositionals: true, options: { from: { type: 'string' }, json: { type: 'boolean' }, yes: { type: 'boolean' } } });
   } catch {
     parsed = undefined;
   }
   const [verb, path, ...rest] = parsed?.positionals ?? [];
   const from = parsed?.values.from;
   const json = parsed?.values.json;
-  if (!((verb === 'add' && path !== undefined && rest.length === 0) || (verb === 'append' && path === undefined)) || from === undefined || from === '') {
+  const yes = parsed?.values.yes;
+  const planned = (verb === 'append' || verb === 'rewrite') && path === undefined;
+  if (!((verb === 'add' && path !== undefined && rest.length === 0) || planned) || from === undefined || from === '' || (yes && verb !== 'rewrite')) {
     console.error(usage);
     return 2;
   }
@@ -53,8 +61,22 @@ async function note(args: string[]): Promise<number> {
     try {
       plan = JSON.parse(text) as unknown;
     } catch {
-      console.error(`cvault note append: ${from === '-' ? 'stdin' : from} is no JSON plan`);
+      console.error(`cvault note ${verb}: ${from === '-' ? 'stdin' : from} is no JSON plan`);
       return 2;
+    }
+    if (verb === 'rewrite') {
+      const result = await rewriteNotes(configHome(), configuredVault(), plan, { ...writer, dryRun: !yes });
+      if (json) console.log(JSON.stringify(result));
+      else {
+        for (const change of result.changes) {
+          console.log(`${change.note} ${change.heading !== undefined ? `## ${change.heading}` : change.property}`);
+          for (const line of change.before) console.log(`- ${line}`);
+          for (const line of change.after) console.log(`+ ${line}`);
+        }
+        if (result.changes.length === 0) console.log('no change: the notes hold every write');
+        else if (!yes) console.log('preview: nothing written; run it again with --yes to write it');
+      }
+      return 0;
     }
     const result = await appendLines(configHome(), configuredVault(), plan, writer);
     if (json) console.log(JSON.stringify(result));
