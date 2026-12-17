@@ -55,7 +55,7 @@ Every command works on the vault the config folder names. A bad call prints the 
 | `cvault session end` | Leaves a pointer to the ended session in `inbox/`; copies nothing from the transcript | Stable |
 | `cvault obsidian prepare --dir <product>` | Copies a product's Obsidian presets into the vault where none is | Stable |
 
-The `shared` and `team` profiles are Stable: they ran end to end with two clones of one remote, merges of each other's commits, a merge conflict and the `team` refusal on the default branch included. See [Config and profiles](#config-and-profiles).
+The `shared` and `team` profiles are Stable: they ran end to end on two clones of one local remote, including merges of each other's commits, a merge conflict and the `team` refusal on the default branch. They have not yet run against a hosted remote such as GitHub, where `cvault` calls the same git fetch, merge and push. See [Config and profiles](#config-and-profiles).
 
 ## cvault obsidian prepare
 
