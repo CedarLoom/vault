@@ -59,12 +59,13 @@ function ci(path: string, json: boolean) {
     } else if (row.length === 2) found(failures, 'rule', row[0] as string, row[1] as string);
     else found(failures, 'secret', row[0] as string, `${row[1]} ${row[2]}`);
   }
-  // A GitHub runner reads a line that starts with `::`, after blanks, or holds `##[` as a workflow command.
+  // A GitHub runner reads a line that starts with `::`, after blanks such as U+0085, or holds `##[` as a workflow
+  // command; in JSON `##[` is written `##\u005b`, which parses back to the same text.
   const line = ({ check: name, path: at, detail }: Found) => {
     const text = printable(`${at} ${name}${detail ? ` ${detail}` : ''}`).replaceAll('##[', '##?');
-    return /^\s*:/.test(text) ? `./${text}` : text;
+    return /^[\s\u0085]*:/.test(text) ? `./${text}` : text;
   };
-  const lines = json ? [JSON.stringify({ failures, warnings, notChecked }, null, 2)] : [
+  const lines = json ? [JSON.stringify({ failures, warnings, notChecked }, null, 2).replaceAll('##[', '##\\u005b')] : [
     ...failures.map(line),
     ...warnings.map((found) => `warning: ${line(found)}`),
     ...(notChecked.length ? [`Not checked: ${notChecked.join('; ')}`] : []),
