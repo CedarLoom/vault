@@ -44,6 +44,8 @@ const at = (edge: RegExp, text: string, index: number) => {
 export function holds(text: string, term: string) {
   const plain = bare(text);
   const word = bare(term).toLowerCase();
+  // A term of accents alone names no word once they are stripped.
+  if (word.trim() === '') return false;
   const chars = [...word];
   const start = letter.test(chars[0] ?? '');
   const end = last.test(chars.at(-1) ?? '');

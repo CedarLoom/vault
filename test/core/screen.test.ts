@@ -96,6 +96,7 @@ test('a Skip: term of several words matches the phrase across any blanks, and a 
   expect(screen(named, ['inbox/JohnSmith_notes.md'])?.rule).toBe('John');
   expect(screen(named, ['HRPolicy.pdf'])?.rule).toBe('HR');
   expect(screen(named, ['johnsmith'])).toBeUndefined();
+  expect(screen([{ heading: 'Accent', terms: ['\u0301'] }], ['meeting notes'])).toBeUndefined();
   const symbols = [{ heading: 'Lang', terms: ['c++'] }, { heading: 'Keys', terms: ['sk-ant-'] }];
   expect(screen(symbols, ['wrote C++ code'])?.rule).toBe('Lang');
   expect(screen(symbols, ['key sk-ant-abc'])?.rule).toBe('Keys');
