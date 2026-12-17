@@ -7,6 +7,7 @@
 - `pnpm test`: runs the tests under Vitest. CI builds the package, checks strict TypeScript configs, runs `pnpm test`, and tests the packed `@cedarloom/vault` tarball in `.github/workflows/checks.yml` on Node.js 26, on Linux for every pull request and push to main. No CI job runs on macOS.
 - `pnpm vt <path> '<name>'`: runs the tests whose file path contains `<path>` and whose name contains `<name>`, and fails unless a test passed and none failed. Check a single test with it: `vitest run -t` exits 0 when no test matches.
 - Before every push, after your last edit: run `pnpm build`, `node .github/scripts/strict-tsconfig.mjs`, then `pnpm test`, as CI does. Never use `--no-verify`.
+- `cd site && pnpm install --frozen-lockfile --ignore-scripts && pnpm run typecheck && pnpm run build`: type-checks and builds the docs site, which `.github/workflows/pages.yml` deploys to GitHub Pages from main. A broken link fails the build.
 - Don't poll CI: wait with `gh pr checks --watch --interval 30`.
 
 - Repo rules names what is critical or elevated here beyond the generic risk classes.
@@ -43,6 +44,8 @@
 - Targets: Node.js 26 or later on Linux and macOS. Windows is untested.
 - One config folder (`$CVAULT_HOME`, else `~/.config/cvault`) names one vault. No command reads two vaults.
 - The vault holds the user's notes: code creates what is missing and never overwrites or deletes a line or file there, apart from the in-place edits of Repo rules.
+- The docs site in `site/docs/` carries the README sections word for word, status tags included: a change to one updates the other.
+- The CedarLoom brand tokens and fonts are an unchanged copy in `brand/`, from the CedarLoom/cedarloom commit that `brand/README.md` names.
 - Clean slate: a change that replaces something removes the old form with every reference to it. No shims, fallbacks to old paths or formats, or commented-out code.
 - The vault path check in `src/core/vault.ts`: [macOS privacy block](docs/agents/macos-privacy.md).
 
