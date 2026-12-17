@@ -4,7 +4,8 @@
 // batch's notes and leaves the rest of the user's index as it was; the commit of a run's moves holds none. A repository
 // is started by `first`, which `cvault init` runs.
 import { type SpawnSyncOptionsWithStringEncoding, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 // Default per-call timeout for git calls against a vault repository.
@@ -38,9 +39,11 @@ const command = (args: string[]) => args.find((arg, i) => !arg.startsWith('-') &
 // reads its paths as names. A call that runs past `timeout` ms gets SIGTERM, which lets git remove its lock files, and
 // throws an error that names the command, so a stuck git never holds the vault lock. Known limit: a git stuck in
 // uninterruptible I/O ignores SIGTERM and still holds it. `timeout` is required, so no call under the lock leaves it out;
-// only gitStatus, before the lock, passes undefined.
-function run(root: string, args: string[], { input, literal = true, timeout }: { input?: string; literal?: boolean; timeout: number | undefined }) {
-  const env = { ...scrubbed(), GIT_CEILING_DIRECTORIES: dirname(root) };
+// only gitStatus, before the lock, passes undefined. `index` names an index file of the call's own.
+function run(
+  root: string, args: string[], { input, literal = true, timeout, index }: { input?: string | Buffer; literal?: boolean; timeout: number | undefined; index?: string },
+) {
+  const env = { ...scrubbed(), GIT_CEILING_DIRECTORIES: dirname(root), ...(index === undefined ? {} : { GIT_INDEX_FILE: index }) };
   const result = spawnSync('git', [...(literal ? ['--literal-pathspecs'] : []), '-C', root, ...args], {
     env, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], timeout,
   });
@@ -51,8 +54,8 @@ function run(root: string, args: string[], { input, literal = true, timeout }: {
   return result;
 }
 
-function git(root: string, args: string[], timeout: number) {
-  const result = run(root, args, { timeout });
+function git(root: string, args: string[], timeout: number, input?: string | Buffer, index?: string) {
+  const result = run(root, args, { timeout, input, index });
   if (result.status !== 0) throw new Error(`git ${command(args)} failed in ${root}: ${result.stderr.trim()}`);
   return result.stdout.trim();
 }
@@ -89,13 +92,10 @@ function uncommittable(root: string, timeout: number) {
   return run(root, ['symbolic-ref', '-q', 'HEAD'], { timeout }).status !== 0;
 }
 
-// Whether the note at `path` stays out of the commits: ignored, private, a case variant of another path, inside a
-// nested repository or skip-worktree. `ignored` holds the paths a .gitignore rule matches (ignoredOf), `index` maps the
-// index's paths to their mode and tag, `cases` maps each lower-cased path of the index and HEAD to those paths, in NFC.
-function leftOut(
-  root: string, path: string, ignored: Set<string>, index: Map<string, { mode: string; tag: string }>, cases: Map<string, Set<string>>,
-) {
-  if (ignored.has(path)) return true;
+// Whether the note at `path` stays out of the commits: private, a case variant of another path, inside a nested
+// repository or skip-worktree. `index` maps the index's paths to their mode and tag, `cases` maps each lower-cased path
+// of the index and HEAD to those paths, in NFC.
+function leftOut(root: string, path: string, index: Map<string, { mode: string; tag: string }>, cases: Map<string, Set<string>>) {
   const file = lstatSync(join(root, path), { throwIfNoEntry: false });
   // Git stores its objects readable by others.
   if (file && (file.mode & 0o044) !== 0o044) return true;
@@ -110,37 +110,12 @@ function leftOut(
   return tag !== undefined && (tag === 'S' || tag !== tag.toUpperCase());
 }
 
-// The paths of `paths` a .gitignore rule matches, from one git call, so a run with many notes spawns no git per note.
-function ignoredOf(root: string, timeout: number, paths: string[]) {
-  const result = run(root, ['check-ignore', '--no-index', '-z', '--stdin'], { input: paths.join('\0'), literal: false, timeout });
-  if (result.status !== 0 && result.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${result.stderr.trim()}`);
-  return new Set(entries(result.stdout));
-}
-
-// Prepares the commits of a batch that writes `paths` of the vault `root`, its real path, or undefined when it gets none.
-// Every check runs before git writes anything. The user's own state of each kept path that differs from HEAD (a
-// change, an untracked file, a removal) is then committed as `<client>: the user's edits to <paths>, before <op>`, so
-// the batch's own commit holds only its change; a forget makes no such commit, so the text it removes never enters
-// the history in the batch that removes it. A branch without a commit first gets an empty one. Throws when such a
-// commit fails: the batch then writes nothing. These commits stay when the batch's own write then fails: they hold
-// only the user's state. Agent lines an earlier batch left without a commit, such as during a merge or after a crash
-// between its note write and its commit, go into the user's-edits commit of the next batch that writes that note, so a
-// revert of an agent commit never takes them back. Each git call may run `timeout` ms. Known limit: a timeout in the
-// user's-edits commit leaves their edits staged; the next batch that writes the note commits them.
-export const prepare = (root: string, paths: string[], client: string, op: string, timeout: number): Base | undefined =>
-  edits(root, paths, client, timeout, op === 'forget' ? undefined : (edited) => `${client}: the user's edits to ${edited.join(', ')}, before ${op}`);
-
-// The commit of the state of each kept path of `paths` that differs from HEAD, as prepare makes it, with the subject
-// `message` gives for the paths it holds, at most `limit` of them that `accept` takes; none for an undefined `message`.
-// Undefined when the repository gets no commit.
-// A branch without a commit first gets `<client>: start the history`.
-function edits(
-  root: string, paths: string[], client: string, timeout: number, message: ((edited: string[]) => string) | undefined, limit = Infinity,
-  accept = (_path: string) => true,
-): Base | undefined {
-  if (uncommittable(root, timeout)) return undefined;
-  // The commit of a run's moves (commitMoves) holds no note: it is empty.
-  if (paths.length === 0) return { root, kept: [], timeout };
+// The repository's state for the commit of `paths`, read once: whether HEAD has a commit, the index's paths with their
+// mode and tag and HEAD's paths, in NFC, and `out`, whether a path stays out of the commits: behind a symbolic link,
+// which git refuses to read through, ignored by a .gitignore rule, or left out (leftOut). The ignore rules are read in
+// one git call for all paths, given as git on macOS composes the names it takes as arguments (core.precomposeunicode),
+// so they match as a call per path did.
+function tree(root: string, timeout: number, paths: string[]) {
   const born = run(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], { timeout });
   if (born.status !== 0 && born.status !== 1) throw new Error(`git rev-parse failed in ${root}: ${born.stderr.trim()}`);
   const index = new Map<string, { mode: string; tag: string }>();
@@ -160,17 +135,49 @@ function edits(
     const folded = name.toLowerCase();
     cases.set(folded, (cases.get(folded) ?? new Set()).add(name));
   }
-  const ignored = ignoredOf(root, timeout, paths);
-  // The first `limit` paths git may hold, so paths left out never crowd out the rest.
-  const kept: string[] = [];
-  for (const path of paths) {
-    if (kept.length === limit) break;
-    if (!leftOut(root, path, ignored, index, cases) && accept(path)) kept.push(path);
-  }
+  const linked = (path: string) => path.split('/').slice(0, -1).some((_, i, parts) =>
+    lstatSync(join(root, ...parts.slice(0, i + 1)), { throwIfNoEntry: false })?.isSymbolicLink() === true);
+  const composes = run(root, ['config', '--bool', 'core.precomposeunicode'], { timeout }).stdout.trim() === 'true';
+  const form = (path: string) => (composes ? nfc(path) : path);
+  const readable = paths.filter((path) => !linked(path));
+  const ignored = readable.length === 0 ? new Set<string>() : new Set(entries(checkIgnore(root, timeout, readable.map(form))));
+  const out = (path: string) => linked(path) || ignored.has(form(path)) || leftOut(root, path, index, cases);
+  return { born: born.status === 0, index, head, out };
+}
+
+// The paths of `paths` a .gitignore rule matches, NUL-separated, from one git call.
+function checkIgnore(root: string, timeout: number, paths: string[]) {
+  const result = run(root, ['check-ignore', '--no-index', '-z', '--stdin'], { input: paths.join('\0'), literal: false, timeout });
+  if (result.status !== 0 && result.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${result.stderr.trim()}`);
+  return result.stdout;
+}
+
+// Prepares the commits of a batch that writes `paths` of the vault `root`, its real path, or undefined when it gets none.
+// Every check runs before git writes anything. The user's own state of each kept path that differs from HEAD (a
+// change, an untracked file, a removal) is then committed as `<client>: the user's edits to <paths>, before <op>`, so
+// the batch's own commit holds only its change; a forget makes no such commit, so the text it removes never enters
+// the history in the batch that removes it. A branch without a commit first gets an empty one. Throws when such a
+// commit fails: the batch then writes nothing. These commits stay when the batch's own write then fails: they hold
+// only the user's state. Agent lines an earlier batch left without a commit, such as during a merge or after a crash
+// between its note write and its commit, go into the user's-edits commit of the next batch that writes that note, so a
+// revert of an agent commit never takes them back. Each git call may run `timeout` ms. Known limit: a timeout in the
+// user's-edits commit leaves their edits staged; the next batch that writes the note commits them.
+export const prepare = (root: string, paths: string[], client: string, op: string, timeout: number): Base | undefined =>
+  edits(root, paths, client, timeout, op === 'forget' ? undefined : (edited) => `${client}: the user's edits to ${edited.join(', ')}, before ${op}`);
+
+// The commit of the state of each kept path of `paths` that differs from HEAD, as prepare makes it, with the subject
+// `message` gives for the paths it holds; none for an undefined `message`. Undefined when the repository gets no commit.
+// A branch without a commit first gets `<client>: start the history`.
+function edits(root: string, paths: string[], client: string, timeout: number, message: ((edited: string[]) => string) | undefined): Base | undefined {
+  if (uncommittable(root, timeout)) return undefined;
+  // The commit of a run's moves (commitMoves) holds no note: it is empty.
+  if (paths.length === 0) return { root, kept: [], timeout };
+  const { born, index, head, out } = tree(root, timeout, paths);
+  const kept = paths.filter((path) => !out(path));
   // shortcut: a batch's paths go to status, diff and commit in one argument list; batches write tens of notes, so
   // chunk them when one grows near the argument limit.
   if (kept.length === 0) return { root, kept, timeout };
-  if (born.status === 1) commitOnly(root, timeout, `${client}: start the history`, [], true);
+  if (!born) commitOnly(root, timeout, `${client}: start the history`, [], true);
   if (message !== undefined) {
     const changed = entries(git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...kept], timeout))
       .length > 0;
@@ -195,8 +202,8 @@ export function commit({ root, kept, timeout }: Base, message: string) {
 
 // The notes (`.md`) of the vault `root` whose working-tree state differs from HEAD: changed, new or removed, both paths
 // of a rename, in path order; none without a repository. Left out: ignored notes, notes in a top folder of `leave`
-// (in lower case), and a note the user staged in part, whose index differs from both HEAD and the working tree. As git
-// status names them, so git takes them back.
+// (in lower case), a note in a dot folder, such as Obsidian's .trash/, where no batch writes, and a note the user staged
+// in part, whose index differs from both HEAD and the working tree. As git status names them, so git takes them back.
 export function changedNotes(root: string, timeout: number, leave: string[]) {
   if (!existsSync(join(root, '.git'))) return [];
   // Not git(), whose trim would cut the blank that starts the first entry.
@@ -210,34 +217,107 @@ export function changedNotes(root: string, timeout: number, leave: string[]) {
     const both = [entry.slice(3), ...(/[RC]/.test(x + y) ? [fields[++i] ?? ''] : [])];
     if (x !== ' ' && x !== '?' && y !== ' ') continue;
     for (const path of both) {
-      if (path.endsWith('.md') && !leave.includes(nfc(path.split('/')[0] ?? '').toLowerCase())) paths.add(path);
+      const parts = path.split('/');
+      if (path.endsWith('.md') && !leave.includes(nfc(parts[0] ?? '').toLowerCase()) && !parts.some((part) => part.startsWith('.'))) paths.add(path);
     }
   }
   return [...paths].sort();
+}
+
+// The texts HEAD holds at `paths`, by path, from one git call; a path HEAD lacks has none.
+function headTexts(root: string, timeout: number, paths: string[]) {
+  const texts = new Map<string, string>();
+  if (paths.length === 0) return texts;
+  const result = spawnSync('git', ['-C', root, 'cat-file', '--batch', '-Z'], {
+    env: { ...scrubbed(), GIT_CEILING_DIRECTORIES: dirname(root) }, input: paths.map((path) => `HEAD:${path}\0`).join(''),
+    maxBuffer: 1024 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], timeout,
+  });
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') throw new Error(`git cat-file timed out after ${timeout / 1000} s in ${root}`);
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`git cat-file failed in ${root}: ${result.stderr.toString().trim()}`);
+  const out = result.stdout;
+  let at = 0;
+  for (const path of paths) {
+    const end = out.indexOf(0, at);
+    if (end === -1) break;
+    const header = out.subarray(at, end).toString();
+    at = end + 1;
+    const size = /^[0-9a-f]+ blob (\d+)$/.exec(header)?.[1];
+    if (size === undefined) continue;
+    texts.set(path, out.subarray(at, at + Number(size)).toString('utf8'));
+    at += Number(size) + 1;
+  }
+  return texts;
 }
 
 // How many notes one session commit holds at most, and names in its subject: the rest go into the next.
 const SESSION_NOTES = 200;
 const SESSION_NAMED = 20;
 
-// Commits the session's edits: the first SESSION_NOTES notes of changedNotes that git may hold and `accept` takes, as
-// prepare commits the user's edits, in one commit `<client>: session edits in <paths>`, naming the first SESSION_NAMED
-// and how many more. Returns the paths it holds, none when nothing differs from HEAD or the repository gets no commit
-// (uncommittable).
-export function commitSessionEdits(root: string, client: string, timeout: number, leave: string[], accept: (path: string) => boolean) {
-  let held: string[] = [];
-  edits(root, changedNotes(root, timeout, leave), client, timeout, (edited) => {
-    held = edited;
-    const more = edited.length - SESSION_NAMED;
-    return `${client}: session edits in ${edited.slice(0, SESSION_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
-  }, SESSION_NOTES, accept);
-  return held;
+// Commits the session's edits: the first SESSION_NOTES notes of changedNotes that git may hold (tree) and `screen`
+// passes, given each note's text and HEAD's, in one commit `<client>: session edits in <paths>`, naming the first
+// SESSION_NAMED and how many more. It commits the bytes the screen read (commitRead), so an edit made after the read
+// stays out of the commit; a removed note is a removal, and a note that is no regular file stays out. Returns the paths
+// it holds, none when nothing differs from HEAD or the repository gets no commit (uncommittable).
+export function commitSessionEdits(
+  root: string, client: string, timeout: number, leave: string[], screen: (path: string, text: string, held: string | undefined) => boolean,
+) {
+  if (uncommittable(root, timeout)) return [];
+  const paths = changedNotes(root, timeout, leave);
+  if (paths.length === 0) return [];
+  const { born, head, out } = tree(root, timeout, paths);
+  const candidates = paths.filter((path) => !out(path));
+  const held = headTexts(root, timeout, candidates.filter((path) => head.has(nfc(path))));
+  const kept: Read[] = [];
+  for (const path of candidates) {
+    if (kept.length === SESSION_NOTES) break;
+    const file = join(root, path);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (stat === undefined) {
+      if (head.has(nfc(path))) kept.push({ path });
+      continue;
+    }
+    if (!stat.isFile()) continue;
+    const bytes = readFileSync(file);
+    if (screen(path, bytes.toString('utf8'), held.get(path))) kept.push({ path, bytes, mode: (stat.mode & 0o111) !== 0 ? '100755' : '100644' });
+  }
+  if (kept.length === 0) return [];
+  if (!born) commitOnly(root, timeout, `${client}: start the history`, [], true);
+  const names = kept.map(({ path }) => path);
+  const more = names.length - SESSION_NAMED;
+  const message = `${client}: session edits in ${names.slice(0, SESSION_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  return commitRead(root, timeout, message, kept) ? names : [];
 }
 
-// The text HEAD holds at `path`, undefined when HEAD holds none there.
-export function headText(root: string, path: string, timeout: number) {
-  const result = run(root, ['cat-file', '-p', `HEAD:${path}`], { literal: false, timeout });
-  return result.status === 0 ? result.stdout : undefined;
+// A note as read: its bytes and file mode, or none for a removed note.
+type Read = { path: string; bytes?: Buffer; mode?: string };
+
+// Commits `notes` as read on top of HEAD through a temporary index, so the commit holds those bytes and no later
+// change, and gives the real index the same entries, its others staying as they were. No hook runs and nothing is
+// signed, as for commitOnly. False when the tree stays HEAD's. Throws when HEAD moved during the commit, after setting
+// the notes' index entries back to HEAD's.
+function commitRead(root: string, timeout: number, message: string, notes: Read[]) {
+  const parent = git(root, ['rev-parse', '--verify', 'HEAD^{commit}'], timeout);
+  const info = notes.map(({ path, bytes, mode }) => (bytes === undefined ? `0 ${'0'.repeat(parent.length)}\t${path}\0` :
+    `${mode} ${git(root, ['hash-object', '-w', '--stdin'], timeout, bytes)}\t${path}\0`)).join('');
+  const temp = `${resolve(root, git(root, ['rev-parse', '--git-path', 'index'], timeout))}.cvault-${process.pid}-${randomBytes(4).toString('hex')}`;
+  let tree;
+  try {
+    git(root, ['read-tree', 'HEAD'], timeout, undefined, temp);
+    git(root, ['update-index', '-z', '--index-info'], timeout, info, temp);
+    tree = git(root, ['write-tree'], timeout, undefined, temp);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  if (tree === git(root, ['rev-parse', 'HEAD^{tree}'], timeout)) return false;
+  const made = git(root, ['-c', 'commit.gpgSign=false', 'commit-tree', tree, '-p', parent, '-F', '-'], timeout, message);
+  git(root, ['update-index', '-z', '--index-info'], timeout, info);
+  const moved = run(root, ['update-ref', '-m', message, 'HEAD', made, parent], { timeout });
+  if (moved.status !== 0) {
+    git(root, ['reset', '-q', '--', ...notes.map(({ path }) => path)], timeout);
+    throw new Error(`HEAD moved while the session edits were committed in ${root}; the next run commits them: ${moved.stderr.trim()}`);
+  }
+  return true;
 }
 
 // The remote and the remote's branch ref of the current branch's upstream, or undefined when it has none.

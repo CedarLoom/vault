@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -83,7 +83,15 @@ function repo(config: Record<string, unknown> = {}, schema: Record<string, unkno
   git(vault, 'init', '-q', '-b', 'main');
   git(vault, 'add', '.');
   git(vault, 'commit', '-q', '-m', 'start');
-  return { vault, dir, git, end, commit, head: () => git(vault, 'rev-parse', 'HEAD') };
+  // A session commit through a git on PATH that logs each call to <dir>/calls and runs the shell lines `before` first.
+  const wrapped = (before = '') => {
+    const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    mkdirSync(join(dir, 'bin'), { recursive: true });
+    writeFileSync(join(dir, 'bin', 'git'), `#!/bin/sh\necho "$*" >> '${join(dir, 'calls')}'\n${before}\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    return spawnSync(process.execPath, [cvault, 'session', 'commit'], { env: { ...env, PATH: `${join(dir, 'bin')}:${process.env.PATH}` }, encoding: 'utf8' });
+  };
+  const calls = (name: string) => readFileSync(join(dir, 'calls'), 'utf8').split('\n').filter((call) => call.includes(name));
+  return { vault, dir, git, end, commit, wrapped, calls, head: () => git(vault, 'rev-parse', 'HEAD') };
 }
 
 test('session edits: session end commits the changed, new and removed notes in one commit and leaves other files and the index as they were', () => {
@@ -176,6 +184,9 @@ test('no commit of person notes or past the lock: a vault that keeps no personal
   const { vault, dir, git, commit, head } = repo({}, { noPersonalData: true });
   mkdirSync(join(vault, 'people'));
   writeFileSync(join(vault, 'people/jane.md'), '# Jane\n');
+  // Obsidian's trash, where a person note goes when the user deletes it.
+  mkdirSync(join(vault, '.trash'));
+  writeFileSync(join(vault, '.trash/joe.md'), '# Joe\n');
   writeFileSync(join(vault, 'a.md'), '# a.md\n\nedit\n');
   expect(commit().status).toBe(0);
   expect(git(vault, 'show', '--name-only', '--format=', 'HEAD')).toBe('a.md');
@@ -201,23 +212,47 @@ test('session edits of many notes: one end commits 200 and names 20 in its subje
   expect(commit().status).toBe(0);
   expect(git(vault, 'show', '--name-only', '--format=', 'HEAD')).toBe('z.md');
 });
-test('session edits of many left-out notes: one end checks their ignore rules in one git call, so they never hold the lock long', () => {
-  const { vault, dir, git } = repo();
+test('session edits of many left-out or refused notes: one end reads their ignore rules and HEAD texts in one git call each, so they never hold the lock long', () => {
+  const { vault, git, wrapped, calls } = repo();
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
+  mkdirSync(join(vault, 'r'));
+  for (let i = 0; i < 30; i++) writeFileSync(join(vault, 'r', `n${i}.md`), '# n\n');
+  git(vault, 'add', '.');
+  git(vault, 'commit', '-q', '-m', 'notes');
+  for (let i = 0; i < 30; i++) writeFileSync(join(vault, 'r', `n${i}.md`), '# n\n\n#payroll\n');
   mkdirSync(join(vault, 'p'));
   for (let i = 0; i < 30; i++) writeFileSync(join(vault, 'p', `n${i}.md`), 'mine\n', { mode: 0o600 });
   writeFileSync(join(vault, 'z.md'), '# z\n');
-  // A git on PATH that logs each call and runs the real one.
-  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
-  mkdirSync(join(dir, 'bin'));
-  writeFileSync(join(dir, 'bin', 'git'), `#!/bin/sh\necho "$*" >> '${join(dir, 'calls')}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
-  const env = {
-    PATH: `${join(dir, 'bin')}:${process.env.PATH}`, HOME: dir, CVAULT_HOME: join(dir, 'config'), GIT_CONFIG_GLOBAL: join(dir, 'gitconfig'),
-    GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test',
-    GIT_COMMITTER_EMAIL: 'test@example.com',
-  };
-  expect(spawnSync(process.execPath, [cvault, 'session', 'commit'], { env, encoding: 'utf8' })).toMatchObject({ stdout: 'z.md\n', status: 0 });
+  expect(wrapped()).toMatchObject({ stdout: 'z.md\n', status: 0 });
   expect(git(vault, 'show', '--name-only', '--format=', 'HEAD')).toBe('z.md');
-  expect(readFileSync(join(dir, 'calls'), 'utf8').split('\n').filter((call) => call.includes('check-ignore'))).toHaveLength(1);
+  expect([calls('check-ignore'), calls('cat-file')].map((found) => found.length)).toEqual([1, 1]);
+});
+
+test('session edits as read: an edit that lands after the screen read the note stays out of the commit and in the note', () => {
+  const { vault, dir, git, wrapped } = repo();
+  writeFileSync(join(vault, 'a.md'), '# a.md\n\nscreened\n');
+  const late = `[ -e '${join(dir, 'once')}' ] || { touch '${join(dir, 'once')}'; echo late >> '${join(vault, 'a.md')}'; }`;
+  expect(wrapped(`case "$*" in *hash-object*|*" add "*) ${late} ;; esac`)).toMatchObject({ stdout: 'a.md\n', status: 0 });
+  expect(git(vault, 'show', 'HEAD:a.md')).toBe('# a.md\n\nscreened');
+  expect(readFileSync(join(vault, 'a.md'), 'utf8')).toBe('# a.md\n\nscreened\nlate\n');
+});
+
+test('session edits of links, rules and renames: rules.md takes its new rule, a link stays out, a rename names both paths', () => {
+  const { vault, dir, git, commit } = repo();
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
+  expect(commit()).toMatchObject({ stdout: 'rules.md\n', stderr: '', status: 0 });
+  mkdirSync(join(vault, 'projects'));
+  writeFileSync(join(vault, 'projects/p.md'), '# p\n');
+  git(vault, 'add', 'projects/p.md');
+  git(vault, 'commit', '-q', '-m', 'projects');
+  renameSync(join(vault, 'projects'), join(dir, 'projects'));
+  symlinkSync(join(dir, 'projects'), join(vault, 'projects'));
+  writeFileSync(join(dir, 'outside.md'), '# outside\n');
+  symlinkSync(join(dir, 'outside.md'), join(vault, 'link.md'));
+  git(vault, 'mv', 'a.md', 'z.md');
+  expect(commit()).toMatchObject({ stdout: 'a.md\nz.md\n', status: 0 });
+  expect(git(vault, 'log', '-1', '--format=%s')).toBe('cvault: session edits in a.md, z.md');
+  expect(git(vault, 'status', '--porcelain', '--', 'a.md', 'z.md')).toBe('');
 });
 test('later end: session end writes one pointer per session and leaves the commit to a detached cvault session commit, at every end', () => {
   const { vault, git, end } = repo();

@@ -93,7 +93,7 @@ type Ended = { host?: unknown; sessionId?: unknown; transcriptPath?: unknown; cw
 // vault's changed notes detached (commit), on every end; a later end of a session whose vault is gone does nothing.
 // The commit outlives the end and the host's hook; its errors go nowhere, and the next end tries again.
 // once: the host ends a session on every turn, so one empty mark per session in <config folder>/<host>/ keeps it to the
-// first pointer. The mark outlives the pointer's move out of inbox/ and keeps the vault untouched.
+// first pointer. The mark outlives the pointer's move out of inbox/ and keeps the inbox to one pointer per session.
 async function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = false }: Ended) {
   const parsed = readConfig();
   if (parsed === null || outside(parsed.sessions, folders)) return;
@@ -106,7 +106,9 @@ async function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once
     vaultFolder(config.vault, configFile());
     pointer(config.vault, mark, { host, sessionId, transcriptPath, cwd });
   } else if (!existsSync(config.vault)) return;
-  spawn(process.execPath, [...process.execArgv, process.argv[1] as string, 'session', 'commit'], { detached: true, stdio: 'ignore' }).unref();
+  // A spawn that fails, such as for want of processes, leaves the commit to the next end.
+  spawn(process.execPath, [...process.execArgv, process.argv[1] as string, 'session', 'commit'], { detached: true, stdio: 'ignore' })
+    .on('error', () => {}).unref();
 }
 
 // Commits the configured vault's changed notes and prints each path committed.

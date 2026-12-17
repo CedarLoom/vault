@@ -19,7 +19,7 @@ import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { profileOf } from './config.ts';
-import { changedNotes, commit, commitSessionEdits, first, headText, GIT_TIMEOUT_MS, prepare, pull, push, review } from './git.ts';
+import { changedNotes, commit, commitSessionEdits, first, GIT_TIMEOUT_MS, prepare, pull, push, review } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { records } from './records.ts';
@@ -782,6 +782,8 @@ export async function supersede(
 // the user's edits before it writes (git.ts commitSessionEdits). Raw notes in inbox/ and archive/, and person notes in
 // a vault that keeps no personal data, stay out, as no batch commits them. The screen reads each note's lines that
 // HEAD does not hold: a note with a line that breaks a rule stays uncommitted, and stderr names it and the rule.
+// rules.md and goals.md at the root, which name the rules, are screened for secrets and contact details only, as the
+// rules audit leaves them out of its rule check.
 // Returns the paths committed: none when no note changed, as then it takes no lock and reads no schema.json; or when
 // the repository gets no commit, as in a vault without one or without a valid schema.json. A team vault commits only
 // on a review branch (git.ts review, by the remote's default branch as last recorded, with no network call): off it,
@@ -813,12 +815,11 @@ export async function commitSession(home: string, vault: string, { client, wait 
       }
     }
     const ruleSet = rules(root);
-    // A note whose new lines the screen passes; a removed note or one that is no regular file adds no line.
-    const screened = (path: string) => {
-      const file = join(root, path);
-      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return true;
-      const held = new Set((headText(root, path, gitTimeout) ?? '').split(/\r?\n/));
-      const found = breaking(ruleSet, readFileSync(file, 'utf8').split(/\r?\n/).filter((line) => !held.has(line)), noPersonal !== undefined);
+    // A note whose lines that HEAD does not hold the screen passes.
+    const screened = (path: string, text: string, head: string | undefined) => {
+      const held = new Set((head ?? '').split(/\r?\n/));
+      const named = path === 'rules.md' || path === 'goals.md';
+      const found = breaking(named ? [] : ruleSet, text.split(/\r?\n/).filter((line) => !held.has(line)), noPersonal !== undefined);
       const hit = found.values().next().value;
       if (hit) process.stderr.write(`cvault: ${path} stays uncommitted: ${hit.reason}\n`);
       return hit === undefined;
