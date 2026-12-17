@@ -970,8 +970,9 @@ export async function writeNotes(
   };
   const steps = (write: boolean, root: string) => {
     const list: Step[] = [];
-    // The folders the new notes of this list make, so a later note in one of them makes it no second time.
-    const planned = new Set<string>();
+    // The folders the new notes of this list make, by their path folded as locateNew matches a folder on disk (NFC, any
+    // case), so a later note in one of them goes into it as made and makes it no second time.
+    const planned = new Map<string, string>();
     out.length = 0;
     changed.length = 0;
     for (const note of notes) {
@@ -1051,12 +1052,21 @@ export async function writeNotes(
         list.push({ path: relative(root, file).split(sep).join('/'), text: bytes, added, put: () => replace(file, note, bytes, now.stat) });
       } else {
         const where = locateNew(root, note);
-        const path = relative(where.root, file).split(sep).join('/');
+        const folded = (dir: string) => dir.normalize('NFC').toLowerCase();
         let folder = where.folder;
         const missing = [...where.missing];
-        while (missing[0] !== undefined && planned.has(join(folder, missing[0]))) folder = join(folder, missing.shift()!);
-        missing.forEach((_, i) => planned.add(join(folder, ...missing.slice(0, i + 1))));
-        list.push({ path, text: bytes, added, put: () => putNew(folder, missing, file, bytes, 0o644, note) });
+        for (let made; missing[0] !== undefined && (made = planned.get(folded(join(folder, missing[0])))) !== undefined; missing.shift()) folder = made;
+        missing.forEach((_, i) => planned.set(folded(join(folder, ...missing.slice(0, i + 1))), join(folder, ...missing.slice(0, i + 1))));
+        const landed = join(folder, ...missing, where.name);
+        const path = relative(where.root, landed).split(sep).join('/');
+        const reused = folder !== where.folder;
+        list.push({
+          path, text: bytes, added, put: () => {
+            // A folder an earlier note of the list made may have been swapped for a link since.
+            if (reused && realpathSync(folder) !== folder) throw new ConflictError(`${note}: a folder of its path changed while it was written`);
+            putNew(folder, missing, landed, bytes, 0o644, note);
+          },
+        });
       }
     }
     return list;

@@ -946,3 +946,22 @@ test('on macOS cvault daily runs in a vault under ~/Documents, also through a sy
     assert.doesNotMatch(r.stderr, /privacy/, vault);
   }
 });
+
+test('a plan whose new notes name one new folder in two cases writes both into the folder the first note makes', () => {
+  const { at, apply, vault } = scratch();
+  writeFileSync(at('inbox/team.txt'), 'Ann and Bob joined.\n');
+  const r = apply({
+    files: [{
+      file: 'team.txt', source: 'file team.txt 2026-12-17',
+      add: [
+        { note: 'people/Team/Ann.md', heading: 'Working with', lines: ['- Prefers mail'] },
+        { note: 'people/team/Bob.md', heading: 'Working with', lines: ['- Prefers calls'] },
+      ],
+    }],
+    conflicts: [],
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readdirSync(join(vault, 'people')), ['Team']);
+  assert.deepEqual(readdirSync(join(vault, 'people/Team')).sort(), ['Ann.md', 'Bob.md']);
+  assert.equal(readFileSync(join(vault, 'people/Team/Bob.md'), 'utf8'), '# Bob\n\n## Working with\n\n- Prefers calls (source: file team.txt 2026-12-17)\n');
+});
