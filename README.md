@@ -2,7 +2,7 @@
 
 [![Sponsor](https://img.shields.io/badge/Sponsor-eikelandin-db61a2?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/eikelandin)
 
-`cvault` is the core CLI and write gateway for Markdown vaults in git. Every write passes through one locked, additive gateway that reads record kinds, views and folder guards from `<vault>/schema.json`, screens lines against `rules.md`, assigns stable block ids, requires sources and records each batch as a git commit.
+`cvault` is the core CLI and write gateway for Markdown vaults in git. Agent batches go through cvault; checks run where data leaves the user: at commit for personal, at push and review for shared and team. The gateway is locked and additive: it reads record kinds, views and folder guards from `<vault>/schema.json`, screens lines against `rules.md`, assigns stable block ids, requires sources and records each batch as a git commit. Edits outside it, in Obsidian, a shell or a session, meet the checks at those boundaries: `cvault session commit` screens a note's new lines before it commits them, and `cvault check --ci` checks a team vault's review pull request.
 
 Docs: [cedarloom.github.io/vault](https://cedarloom.github.io/vault/).
 

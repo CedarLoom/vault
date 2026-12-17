@@ -1,4 +1,4 @@
-# ADR-002: One write gateway owns every vault write
+# ADR-002: One write gateway owns every agent batch
 
 Status: accepted, 2026-12-11.
 
@@ -8,7 +8,8 @@ Agents write vault files directly by a 16 KB prose contract in `templates/core.m
 
 ## Decision
 
-- A typed TypeScript core library owns every read and write of the vault. The CLI calls the core functions.
+- A typed TypeScript core library owns every read and write of the vault that an agent batch makes. The CLI calls the core functions.
+- The rule: agent batches go through cvault; checks run where data leaves the user: at commit for personal, at push and review for shared and team. Edits outside the core, in Obsidian, a shell or a session, are not stopped where they are made; they meet the checks at those boundaries. `cvault session commit` screens each note's new lines by `rules.md` before it commits them, and `cvault check --ci` runs the schema check and the rules audit on a team vault's review pull request.
 - Each write through the core runs these steps: parse, validate against the schema, screen the new text by `rules.md`, write additively under a lock, assign a block id to each new line record and require its `(source: ...)`, and commit the batch to the vault's git repository, with a subject that names its client and op.
 - Writes are additive. The only in-place edits through the core are supersede and forget, each after a `preview` and `--yes`. The product core contract (`templates/core.md`) also lets a session, by its own edit outside the core, add a new alias to a person note's `aliases` and tick an agent's commitment line that has a block id. Edits a human must approve run only with `--yes`, after a `preview` the human saw; the edit computes its change again under the vault lock and writes only that change.
 - No tool deletes or overwrites a user line. `cvault forget` is the only deletion: it deletes only the person note and needs a preview and `--yes`. In a vault of the shared profile, or of the team profile on its review branch, a batch merges the collaborators' commits from its upstream (`src/core/git.ts` pull): what those commits change or delete is theirs, and the merge overwrites no uncommitted or ignored file.
@@ -18,8 +19,8 @@ Agents write vault files directly by a 16 KB prose contract in `templates/core.m
 ## Consequences
 
 - Formats, additive writes, sources and rule screening become guarantees for writes through the core, not hopes in a prompt.
-- A write that does not go through the core, such as an agent's file edit or a shell command, bypasses the screen and commit. A host that must not write into the vault gets no shell access to it.
-- Every write through the core lands in its batch's git commit, whose subject records it and which gives undo through `git revert`. A daily run's archive moves of inbox files get one empty commit and its Health step's moves a second, each with a subject that gives their count and names no file: a record only, which `git revert` cannot undo. Writes in a vault without a repository leave no record.
+- A write that does not go through the core, such as an agent's file edit or a shell command, gets no format check, block id or batch commit. Its lines are screened when the session-edits commit takes them and, in a team vault, by `cvault check --ci` on the review pull request; a line that breaks a rule stays uncommitted. A host that must not write into the vault gets no shell access to it.
+- A write through the core lands in its batch's git commit, whose subject records it and which gives undo through `git revert`. A daily run's archive moves of inbox files get one empty commit and its Health step's moves a second, each with a subject that gives their count and names no file: a record only, which `git revert` cannot undo. Writes in a vault without a repository leave no record.
 - `scripts/*.mjs` are ported into `src/core` and deleted; scheduler lines change to `cvault` subcommands.
 
 ## Block ids under Obsidian Tasks 8.7.0
@@ -38,5 +39,5 @@ Recurring: not copied. The new occurrence gets an empty block link ([Task.ts#L47
 
 - **Agents keep writing files by prose contract** (option A): the screen stays at the inbox, no audit, no ids, and the model stays the format enforcer.
 - **A database as the write target** (options B and C): moves the truth out of the vault; rejected in ADR-001 (in CedarLoom/second-brain).
-- **Language-model extraction on every write** (Graphiti, Mem0): makes the record non-deterministic.
+- **Language-model extraction on every write**: makes the record non-deterministic.
 - **Rules enforced per host**: each host would need its own copy of the rules; one core keeps one owner.
