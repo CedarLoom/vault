@@ -782,15 +782,18 @@ export async function supersede(
   return [old, next];
 }
 
-// The first rule a user's edit of the note at `path` breaks, given its text and HEAD's, by the rules of the vault `root`:
-// the screen reads the lines HEAD does not hold. rules.md and goals.md at the root, which name the rules, are screened
-// for secrets and contact details only, as the rules audit leaves them out of its rule check.
+// The first rule a user's edit of the note at `path` breaks, given its text and HEAD's, by the rules of the vault `root`,
+// and whether a new line holds a likely secret or contact detail, which no rule waives: the screen reads the lines HEAD
+// does not hold. rules.md and goals.md at the root, which name the rules, are screened for secrets and contact details
+// only, as the rules audit leaves them out of its rule check.
 function editBreaks(root: string, contacts: boolean) {
   const ruleSet = rules(root);
   return (path: string, text: string, head: string | undefined) => {
     const held = new Set((head ?? '').split(/\r?\n/));
     const named = path === 'rules.md' || path === 'goals.md';
-    return breaking(named ? [] : ruleSet, text.split(/\r?\n/).filter((line) => !held.has(line)), contacts).values().next().value;
+    const lines = text.split(/\r?\n/).filter((line) => !held.has(line));
+    const hit = breaking(named ? [] : ruleSet, lines, contacts).values().next().value;
+    return hit && { ...hit, exposes: breaking([], lines, contacts).size > 0 };
   };
 }
 
@@ -802,7 +805,7 @@ function userEdits(root: string, contacts: boolean) {
     const hit = breaks(path, text, head);
     if (hit === undefined) return;
     // Only a rule of rules.md is the user's to waive: a secret or a contact detail must leave the note.
-    const fix = /^(secret|personal): /.test(hit.rule) ? `remove that line from ${path} and run again` : 'fix them, or commit them yourself';
+    const fix = hit.exposes ? `remove each line with a likely secret or contact detail from ${path} and run again` : 'fix them, or commit them yourself';
     throw new RuleError(hit.rule, `${path}: your own edits there ${hit.reason}; the batch wrote nothing: ${fix}`);
   };
 }

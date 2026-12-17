@@ -168,7 +168,10 @@ test('user edits screened: a batch into a note whose uncommitted user line break
   // A secret is never the user's to commit.
   writeFileSync(note, `${plain}- token ghp_${'a'.repeat(36)}\n`);
   await expect(write()).rejects.toThrow(
-    'projects/billing.md: your own edits there refused: a line holds a likely GitHub token; the batch wrote nothing: remove that line from projects/billing.md and run again');
+    'projects/billing.md: your own edits there refused: a line holds a likely GitHub token; the batch wrote nothing: remove each line with a likely secret or contact detail from projects/billing.md and run again');
+  // Also when a rule's line comes first: the advice never waives a secret.
+  writeFileSync(note, `${plain}- user line on #payroll\n- token ghp_${'a'.repeat(36)}\n`);
+  await expect(write()).rejects.toThrow(/refused by the rule "No payroll" in rules.md; the batch wrote nothing: remove each line with a likely secret or contact detail from projects\/billing.md and run again$/);
 });
 
 test('user edits screened on an unborn branch: a refused batch leaves no commit', async () => {
