@@ -201,6 +201,24 @@ test('session edits of many notes: one end commits 200 and names 20 in its subje
   expect(commit().status).toBe(0);
   expect(git(vault, 'show', '--name-only', '--format=', 'HEAD')).toBe('z.md');
 });
+test('session edits of many left-out notes: one end checks their ignore rules in one git call, so they never hold the lock long', () => {
+  const { vault, dir, git } = repo();
+  mkdirSync(join(vault, 'p'));
+  for (let i = 0; i < 30; i++) writeFileSync(join(vault, 'p', `n${i}.md`), 'mine\n', { mode: 0o600 });
+  writeFileSync(join(vault, 'z.md'), '# z\n');
+  // A git on PATH that logs each call and runs the real one.
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  mkdirSync(join(dir, 'bin'));
+  writeFileSync(join(dir, 'bin', 'git'), `#!/bin/sh\necho "$*" >> '${join(dir, 'calls')}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const env = {
+    PATH: `${join(dir, 'bin')}:${process.env.PATH}`, HOME: dir, CVAULT_HOME: join(dir, 'config'), GIT_CONFIG_GLOBAL: join(dir, 'gitconfig'),
+    GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  };
+  expect(spawnSync(process.execPath, [cvault, 'session', 'commit'], { env, encoding: 'utf8' })).toMatchObject({ stdout: 'z.md\n', status: 0 });
+  expect(git(vault, 'show', '--name-only', '--format=', 'HEAD')).toBe('z.md');
+  expect(readFileSync(join(dir, 'calls'), 'utf8').split('\n').filter((call) => call.includes('check-ignore'))).toHaveLength(1);
+});
 test('later end: session end writes one pointer per session and leaves the commit to a detached cvault session commit, at every end', () => {
   const { vault, git, end } = repo();
   // The detached commit lands after the end returns.

@@ -90,19 +90,17 @@ function uncommittable(root: string, timeout: number) {
 }
 
 // Whether the note at `path` stays out of the commits: ignored, private, a case variant of another path, inside a
-// nested repository or skip-worktree. `index` maps the index's paths to their mode and tag, `head` holds HEAD's paths,
-// both in NFC.
-function leftOut(root: string, timeout: number, path: string, index: Map<string, { mode: string; tag: string }>, head: Set<string>) {
-  const ignored = run(root, ['check-ignore', '-q', '--no-index', '--', path], { literal: false, timeout });
-  if (ignored.status === 0) return true;
-  if (ignored.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${ignored.stderr.trim()}`);
+// nested repository or skip-worktree. `ignored` holds the paths a .gitignore rule matches (ignoredOf), `index` maps the
+// index's paths to their mode and tag, `cases` maps each lower-cased path of the index and HEAD to those paths, in NFC.
+function leftOut(
+  root: string, path: string, ignored: Set<string>, index: Map<string, { mode: string; tag: string }>, cases: Map<string, Set<string>>,
+) {
+  if (ignored.has(path)) return true;
   const file = lstatSync(join(root, path), { throwIfNoEntry: false });
   // Git stores its objects readable by others.
   if (file && (file.mode & 0o044) !== 0o044) return true;
   const name = nfc(path);
-  const folded = name.toLowerCase();
-  const variant = (paths: Iterable<string>) => [...paths].some((other) => other !== name && other.toLowerCase() === folded);
-  if (variant(index.keys()) || variant(head)) return true;
+  if ([...(cases.get(name.toLowerCase()) ?? [])].some((other) => other !== name)) return true;
   const parts = path.split('/');
   for (let i = 1; i < parts.length; i++) {
     const folder = parts.slice(0, i).join('/');
@@ -110,6 +108,13 @@ function leftOut(root: string, timeout: number, path: string, index: Map<string,
   }
   const tag = index.get(name)?.tag;
   return tag !== undefined && (tag === 'S' || tag !== tag.toUpperCase());
+}
+
+// The paths of `paths` a .gitignore rule matches, from one git call, so a run with many notes spawns no git per note.
+function ignoredOf(root: string, timeout: number, paths: string[]) {
+  const result = run(root, ['check-ignore', '--no-index', '-z', '--stdin'], { input: paths.join('\0'), literal: false, timeout });
+  if (result.status !== 0 && result.status !== 1) throw new Error(`git check-ignore failed in ${root}: ${result.stderr.trim()}`);
+  return new Set(entries(result.stdout));
 }
 
 // Prepares the commits of a batch that writes `paths` of the vault `root`, its real path, or undefined when it gets none.
@@ -150,11 +155,17 @@ function edits(
     if (known && tag !== undefined) known.tag = tag;
   }
   const head = new Set(born.status === 0 ? entries(git(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], timeout)).map(nfc) : []);
+  const cases = new Map<string, Set<string>>();
+  for (const name of [...index.keys(), ...head]) {
+    const folded = name.toLowerCase();
+    cases.set(folded, (cases.get(folded) ?? new Set()).add(name));
+  }
+  const ignored = ignoredOf(root, timeout, paths);
   // The first `limit` paths git may hold, so paths left out never crowd out the rest.
   const kept: string[] = [];
   for (const path of paths) {
     if (kept.length === limit) break;
-    if (!leftOut(root, timeout, path, index, head) && accept(path)) kept.push(path);
+    if (!leftOut(root, path, ignored, index, cases) && accept(path)) kept.push(path);
   }
   // shortcut: a batch's paths go to status, diff and commit in one argument list; batches write tens of notes, so
   // chunk them when one grows near the argument limit.
