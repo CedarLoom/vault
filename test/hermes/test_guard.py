@@ -6,10 +6,9 @@ import importlib.util
 import json
 import os
 import tempfile
-import unittest
+import unittest.mock
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GUARD_PATH = REPO_ROOT / "hermes" / "guard" / "__init__.py"
@@ -98,7 +97,7 @@ class TestRegistration(GuardTestBase):
     def test_rules_cache_by_mtime(self) -> None:
         terms1 = guard._load_skip_terms(str(self.vault))
         self.assertEqual(terms1, ("secret-project",))
-        with mock.patch("builtins.open", side_effect=AssertionError("should use cache")):
+        with unittest.mock.patch("builtins.open", side_effect=AssertionError("should use cache")):
             terms2 = guard._load_skip_terms(str(self.vault))
         self.assertEqual(terms2, ("secret-project",))
 
@@ -288,7 +287,7 @@ class TestPreToolCall(GuardTestBase):
         self.assertBlocked(guard._on_pre_tool_call("terminal", {"command": "git status"}))
 
     def test_exception_inside_helper_fails_closed(self) -> None:
-        with mock.patch.object(guard, "_check_terminal_tool", side_effect=RuntimeError("boom")):
+        with unittest.mock.patch.object(guard, "_check_terminal_tool", side_effect=RuntimeError("boom")):
             res = self.assertBlocked(guard._on_pre_tool_call("terminal", {"command": "git status"}))
             self.assertIn("failed closed", res["message"])
             self.assertNotIn("boom", res["message"])
@@ -344,7 +343,7 @@ class TestPreLlmCall(GuardTestBase):
         self.assertBlocked(guard._on_pre_llm_call(user_message="hi", model="other-model", platform="cli"))
 
     def test_exception_fails_closed(self) -> None:
-        with mock.patch.object(guard, "_SECRET_PATTERNS", None):
+        with unittest.mock.patch.object(guard, "_SECRET_PATTERNS", None):
             res = self.assertBlocked(guard._on_pre_llm_call(user_message="hi", platform="cli"))
             self.assertIn("failed closed", res["message"])
 

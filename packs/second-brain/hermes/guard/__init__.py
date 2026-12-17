@@ -1,7 +1,7 @@
 """Fail-closed Hermes Agent guard plugin for CedarLoom knowledge vaults.
 
 Uses only the Python 3 standard library so it imports cleanly in any Hermes
-virtualenv. Both hooks wrap their bodies in ``try/except BaseException`` and
+virtualenv. Both hooks wrap their bodies in ``try/except Exception`` and
 always return a non-empty ``message`` when blocking (Hermes ignores a block
 directive with an empty message, and ``pre_llm_call`` fails open on unhandled
 exceptions).
@@ -650,7 +650,7 @@ def _on_pre_tool_call(tool_name: str = "", args: Any = None, **_: Any) -> dict[s
         if tool_name == "terminal":
             return _check_terminal_tool(args, hermes_home)
         return _block(f"cedarloom-guard blocked tool: {tool_name!r}")
-    except BaseException as exc:
+    except Exception as exc:
         return _block(f"cedarloom-guard failed closed: {type(exc).__name__}")
 
 
@@ -685,7 +685,7 @@ def _on_pre_llm_call(
                 return _block(f"cedarloom-guard blocked model: {model_name!r} is not allowed")
 
         return None
-    except BaseException as exc:
+    except Exception as exc:
         return _block(f"cedarloom-guard pre_llm_call failed closed: {type(exc).__name__}")
 
 

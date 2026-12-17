@@ -45,7 +45,7 @@ function setGitIdentity(runGit: (args: string[]) => unknown): void {
 }
 
 describe('write and git integration', () => {
-  it('initializes idempotently, merges gitignore, installs executable hook, and rejects custom hook', () => {
+  it('initializes idempotently, merges gitignore, and installs executable hook', () => {
     const ctx = setupEnv();
     try {
       const obs = join(ctx.root, 'obsidian');
@@ -73,12 +73,20 @@ describe('write and git integration', () => {
       writeFileSync(join(ctx.vault, 'Home.md'), '# Custom\n');
       expect(ctx.runCli(['init', '--vault', ctx.vault, '--mode', 'personal']).status).toBe(0);
       expect(readFileSync(join(ctx.vault, 'Home.md'), 'utf8')).toBe('# Custom\n');
+    } finally {
+      ctx.cleanup();
+    }
+  });
 
-      // Refuses overwriting custom pre-commit hook.
-      writeFileSync(hook, '#!/bin/sh\necho custom\n', { mode: 0o755 });
+  it('refuses overwriting an existing custom pre-commit hook', () => {
+    const ctx = setupEnv();
+    try {
+      expect(ctx.runCli(['init', '--vault', ctx.vault, '--mode', 'personal']).status).toBe(0);
+      const customHook = join(ctx.vault, '.git/hooks/pre-commit');
+      writeFileSync(customHook, '#!/bin/sh\necho custom\n', { mode: 0o755 });
       const r3 = ctx.runCli(['init', '--vault', ctx.vault, '--mode', 'personal']);
       expect(r3.status).toBe(2);
-      expect(readFileSync(hook, 'utf8')).toContain('echo custom');
+      expect(readFileSync(customHook, 'utf8')).toContain('echo custom');
     } finally {
       ctx.cleanup();
     }
