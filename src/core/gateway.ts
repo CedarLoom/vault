@@ -970,6 +970,8 @@ export async function writeNotes(
   };
   const steps = (write: boolean, root: string) => {
     const list: Step[] = [];
+    // The folders the new notes of this list make, so a later note in one of them makes it no second time.
+    const planned = new Set<string>();
     out.length = 0;
     changed.length = 0;
     for (const note of notes) {
@@ -1050,7 +1052,11 @@ export async function writeNotes(
       } else {
         const where = locateNew(root, note);
         const path = relative(where.root, file).split(sep).join('/');
-        list.push({ path, text: bytes, added, put: () => putNew(where.folder, where.missing, file, bytes, 0o644, note) });
+        let folder = where.folder;
+        const missing = [...where.missing];
+        while (missing[0] !== undefined && planned.has(join(folder, missing[0]))) folder = join(folder, missing.shift()!);
+        missing.forEach((_, i) => planned.add(join(folder, ...missing.slice(0, i + 1))));
+        list.push({ path, text: bytes, added, put: () => putNew(folder, missing, file, bytes, 0o644, note) });
       }
     }
     return list;
