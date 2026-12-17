@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,7 +62,12 @@ describe('write and git integration', () => {
       expect(gi).toContain('/skipped.log');
       expect(gi).toContain('/.obsidian/workspace*.json');
       const hook = join(ctx.vault, '.git/hooks/pre-commit');
-      expect((statSync(hook).mode & 0o111) !== 0).toBe(true);
+      const hookFd = openSync(hook, 'r');
+      try {
+        expect((fstatSync(hookFd).mode & 0o111) !== 0).toBe(true);
+      } finally {
+        closeSync(hookFd);
+      }
 
       // Idempotent second run does not overwrite existing Home.md.
       writeFileSync(join(ctx.vault, 'Home.md'), '# Custom\n');

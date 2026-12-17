@@ -1,10 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import {
+  closeSync,
+  constants,
   cpSync,
   existsSync,
-  lstatSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   statSync,
@@ -35,6 +38,15 @@ function runConfigure(scriptPath, args) {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+}
+
+function readFileWithStat(filePath, flags = constants.O_RDONLY) {
+  const fd = openSync(filePath, flags);
+  try {
+    return { stat: fstatSync(fd), content: readFileSync(fd, 'utf8') };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 afterEach(() => {
@@ -81,10 +93,9 @@ describe('hermes/configure.mjs', () => {
     for (const fileName of ['plugin.yaml', '__init__.py']) {
       const dst = join(profileDir, 'plugins', 'cedarloom-guard', fileName);
       const src = join(repoRoot, 'hermes', 'guard', fileName);
-      const stat = lstatSync(dst);
+      const { stat, content } = readFileWithStat(dst, constants.O_RDONLY | constants.O_NOFOLLOW);
       expect(stat.isFile()).toBe(true);
-      expect(stat.isSymbolicLink()).toBe(false);
-      expect(readFileSync(dst, 'utf8')).toBe(readFileSync(src, 'utf8'));
+      expect(content).toBe(readFileSync(src, 'utf8'));
     }
 
     const parsed = YAML.parse(readFileSync(join(profileDir, 'config.yaml'), 'utf8'));
@@ -102,9 +113,9 @@ describe('hermes/configure.mjs', () => {
       },
     });
 
-    const scriptPath = join(profileDir, 'scripts', 'vault-check.sh');
-    expect(statSync(scriptPath).mode & 0o777).toBe(0o755);
-    expect(readFileSync(scriptPath, 'utf8')).toBe(
+    const script = readFileWithStat(join(profileDir, 'scripts', 'vault-check.sh'));
+    expect(script.stat.mode & 0o777).toBe(0o755);
+    expect(script.content).toBe(
       "#!/usr/bin/env bash\nset -euo pipefail\nout=$(cvault check 2>&1) && exit 0\nprintf '%s\\n' \"$out\"\n",
     );
   });
