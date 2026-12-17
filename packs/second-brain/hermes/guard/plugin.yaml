@@ -1,0 +1,6 @@
+name: cedarloom-guard
+version: "1.0.0"
+description: "Fail-closed guard for CedarLoom knowledge vaults."
+provides_hooks:
+  - pre_tool_call
+  - pre_llm_call
