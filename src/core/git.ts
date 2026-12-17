@@ -174,8 +174,10 @@ export function commit({ root, kept, timeout }: Base, message: string) {
 }
 
 // The notes (`.md`) of the vault `root` whose working-tree state differs from HEAD: changed, new or removed, both paths
-// of a rename, ignored ones left out; none without a repository. As git status names them, so git takes them back.
-export function changedNotes(root: string, timeout: number) {
+// of a rename, in path order; none without a repository. Left out: ignored notes, notes in a top folder of `leave`
+// (in lower case), and a note the user staged in part, whose index differs from both HEAD and the working tree. As git
+// status names them, so git takes them back.
+export function changedNotes(root: string, timeout: number, leave: string[]) {
   if (!existsSync(join(root, '.git'))) return [];
   // Not git(), whose trim would cut the blank that starts the first entry.
   const status = run(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { timeout });
@@ -184,20 +186,29 @@ export function changedNotes(root: string, timeout: number) {
   const paths = new Set<string>();
   for (let i = 0; i < fields.length; i++) {
     const entry = fields[i] as string;
-    const renamed = /[RC]/.test(entry.slice(0, 2));
-    for (const path of [entry.slice(3), ...(renamed ? [fields[++i] ?? ''] : [])]) if (path.endsWith('.md')) paths.add(path);
+    const [x = ' ', y = ' '] = entry;
+    const both = [entry.slice(3), ...(/[RC]/.test(x + y) ? [fields[++i] ?? ''] : [])];
+    if (x !== ' ' && x !== '?' && y !== ' ') continue;
+    for (const path of both) {
+      if (path.endsWith('.md') && !leave.includes(nfc(path.split('/')[0] ?? '').toLowerCase())) paths.add(path);
+    }
   }
-  return [...paths];
+  return [...paths].sort();
 }
 
-// Commits the session's edits: each note of changedNotes as prepare commits the user's edits, in one commit
-// `<client>: session edits in <paths>`. Returns the paths it holds, none when nothing differs from HEAD or the
-// repository gets no commit (uncommittable).
-export function commitSessionEdits(root: string, client: string, timeout: number) {
+// How many notes one session commit holds at most, and names in its subject: the rest go into the next.
+const SESSION_NOTES = 200;
+const SESSION_NAMED = 20;
+
+// Commits the session's edits: the first SESSION_NOTES notes of changedNotes, as prepare commits the user's edits, in
+// one commit `<client>: session edits in <paths>`, naming the first SESSION_NAMED and how many more. Returns the paths
+// it holds, none when nothing differs from HEAD or the repository gets no commit (uncommittable).
+export function commitSessionEdits(root: string, client: string, timeout: number, leave: string[]) {
   let held: string[] = [];
-  edits(root, changedNotes(root, timeout), client, timeout, (edited) => {
+  edits(root, changedNotes(root, timeout, leave).slice(0, SESSION_NOTES), client, timeout, (edited) => {
     held = edited;
-    return `${client}: session edits in ${edited.join(', ')}`;
+    const more = edited.length - SESSION_NAMED;
+    return `${client}: session edits in ${edited.slice(0, SESSION_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
   });
   return held;
 }
@@ -289,10 +300,10 @@ export type Review = { remote: string; ref: string; upstream: boolean };
 // (uncommittable), when the branch is, or pushes to, the default branch of its remote (the remote's HEAD, compared in
 // NFC and case-insensitively, as a macOS file system stores the branch), when that default is not known, or when the
 // branch has no single remote or push URL to push to. The default is the one the push URL's repository names now, or,
-// when it cannot be reached, the one refs/remotes/<remote>/HEAD records; one that answers and names none refuses. Known limit: no fetch updates that record once it exists, so after a
+// when it cannot be reached or `offline` asks for no network call, the one refs/remotes/<remote>/HEAD records; one that answers and names none refuses. Known limit: no fetch updates that record once it exists, so after a
 // rename of the default an offline batch may commit locally on the new default; its push fails offline, and the next
 // batch that reaches the remote refuses before it pushes. git remote set-head <remote> --auto refreshes it.
-export function review(root: string, timeout: number): Review | undefined {
+export function review(root: string, timeout: number, offline = false): Review | undefined {
   if (!existsSync(join(root, '.git'))) return undefined;
   if (uncommittable(root, timeout)) {
     throw new Error('a team vault commits each batch on its review branch, and the repository cannot commit now: finish the merge or rebase, switch to a branch from a detached HEAD, or set a git identity');
@@ -316,7 +327,7 @@ export function review(root: string, timeout: number): Review | undefined {
   }
   let live;
   try {
-    live = run(root, ['-c', 'core.hooksPath=/dev/null', 'ls-remote', '--symref', '--', urls[0]!, 'HEAD'], { timeout });
+    if (!offline) live = run(root, ['-c', 'core.hooksPath=/dev/null', 'ls-remote', '--symref', '--', urls[0]!, 'HEAD'], { timeout });
   } catch {}
   const prefix = `refs/remotes/${name}/`;
   const known = live?.status === 0 ? /^ref: refs\/heads\/([^\t\n]+)\tHEAD$/m.exec(live.stdout)?.[1] : undefined;

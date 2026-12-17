@@ -60,8 +60,9 @@ test('session start context: prints the vault line, then the root files the sche
 });
 
 // A vault in a git repository of its own, with a scratch git identity and config, and `cvault session end` on it.
-function repo(config: Record<string, unknown> = {}) {
+function repo(config: Record<string, unknown> = {}, schema: Record<string, unknown> = {}) {
   const { vault } = setup(config);
+  writeFileSync(join(vault, 'schema.json'), JSON.stringify({ ...JSON.parse(readFileSync(schemaFile, 'utf8')), ...schema }));
   const dir = join(vault, '..');
   writeFileSync(join(dir, 'gitconfig'), '');
   const env = {
@@ -92,13 +93,23 @@ test('session edits: session end commits the changed, new and removed notes in o
   writeFileSync(join(vault, 'img.png'), 'png2');
   writeFileSync(join(vault, 'x.txt'), 'staged\n');
   git(vault, 'add', 'x.txt');
+  // Raw notes no ignore rule covers stay out, as does a note the user staged in part.
+  mkdirSync(join(vault, 'inbox'));
+  writeFileSync(join(vault, 'inbox/mail.md'), 'raw\n');
+  mkdirSync(join(vault, 'archive/2026-12-01'), { recursive: true });
+  writeFileSync(join(vault, 'archive/2026-12-01/old.md'), 'raw\n');
+  writeFileSync(join(vault, 'b.md'), '# b.md\n\nstaged\n');
+  git(vault, 'add', 'b.md');
+  writeFileSync(join(vault, 'b.md'), '# b.md\n\nstaged\n\nand not\n');
   const run = end();
   expect([run.stdout, run.stderr, run.status]).toEqual(['', '', 0]);
   expect(git(vault, 'log', '-1', '--format=%s')).toBe('cvault: session edits in a.md, c.md, d.md');
   expect(git(vault, 'show', '--name-status', '--format=', 'HEAD')).toBe('M\ta.md\nD\tc.md\nA\td.md');
-  // The helper trims the blank that starts the first line, ` M img.png`.
-  expect(git(vault, 'status', '--porcelain=v1', '--untracked-files=all')).toBe('M img.png\nA  x.txt\n?? inbox/' +
-    readdirSync(join(vault, 'inbox'))[0]);
+  // The helper trims the blank a first line may start with.
+  expect(git(vault, 'status', '--porcelain=v1', '--untracked-files=all').split('\n')).toEqual([
+    'MM b.md', ' M img.png', 'A  x.txt', '?? archive/2026-12-01/old.md', '?? inbox/mail.md',
+    `?? inbox/${readdirSync(join(vault, 'inbox')).find((name) => name.endsWith('.json'))}`,
+  ].map((line, i) => (i === 0 ? line.trimStart() : line)));
   expect(git(vault, 'rev-list', '--count', 'HEAD')).toBe('2');
 });
 
@@ -146,6 +157,12 @@ test('no commit: session end commits nothing without a change, a repository, on 
   // Nothing is pushed: the remote holds no review branch and main as it was.
   expect(team.git(remote, 'branch', '--format=%(refname:short)')).toBe('main');
   expect(team.git(remote, 'rev-parse', 'main')).toBe(main);
+  // The default branch as last recorded, with no call to the remote, whose HEAD now names the review branch.
+  team.git(remote, 'branch', 'review', 'main');
+  team.git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/review');
+  writeFileSync(join(team.vault, 'b.md'), '# b.md\n\nedit\n');
+  expect(team.end().status).toBe(0);
+  expect(team.git(team.vault, 'log', '-1', '--format=%s')).toBe('cvault: session edits in b.md');
 });
 
 test('later end: a host that ends a session on every turn gets one pointer and a commit of the edits at each end', () => {
@@ -156,4 +173,27 @@ test('later end: a host that ends a session on every turn gets one pointer and a
   expect(end({ once: true }).status).toBe(0);
   expect(git(vault, 'log', '-2', '--format=%s')).toBe('cvault: session edits in b.md\ncvault: session edits in a.md');
   expect(readdirSync(join(vault, 'inbox'))).toHaveLength(1);
+});
+
+test('no commit of person notes or past the lock: a vault that keeps no personal data keeps its person notes out, and a held lock leaves the edits for the next end', () => {
+  const { vault, dir, git, end, head } = repo({}, { noPersonalData: true });
+  mkdirSync(join(vault, 'people'));
+  writeFileSync(join(vault, 'people/jane.md'), '# Jane\n');
+  writeFileSync(join(vault, 'a.md'), '# a.md\n\nedit\n');
+  expect(end().status).toBe(0);
+  expect(git(vault, 'show', '--name-only', '--format=', 'HEAD')).toBe('a.md');
+  writeFileSync(join(vault, 'b.md'), '# b.md\n\nedit\n');
+  writeFileSync(join(dir, 'config/vault.lock'), JSON.stringify({ pid: 1, host: 'elsewhere' }));
+  const at = head();
+  expect([end().stderr, head()]).toEqual(['', at]);
+});
+
+test('session edits of many notes: one end commits 200 and names 20 in its subject, the next end the rest', () => {
+  const { vault, git, end } = repo();
+  const names = Array.from({ length: 205 }, (_, i) => `n${String(i).padStart(3, '0')}.md`);
+  for (const name of names) writeFileSync(join(vault, name), `# ${name}\n`);
+  expect(end().status).toBe(0);
+  expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cvault: session edits in ${names.slice(0, 20).join(', ')} and 180 more`);
+  expect(end().status).toBe(0);
+  expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cvault: session edits in ${names.slice(200).join(', ')}`);
 });

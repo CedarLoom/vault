@@ -23,7 +23,7 @@ import { changedNotes, commit, commitSessionEdits, first, GIT_TIMEOUT_MS, prepar
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { records } from './records.ts';
-import { checkSchema, keepsNoPersonalData, meetingOf, parseSchema, type Schema } from './schema.ts';
+import { checkSchema, keepsNoPersonalData, loadSchema, meetingOf, parseSchema, type Schema } from './schema.ts';
 import { breaking, masked, rules } from './screen.ts';
 import { addLines, bare, fenced, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
@@ -777,26 +777,41 @@ export async function supersede(
   return [old, next];
 }
 
+// How long a session commit waits for the vault lock: a session end must not hold up its host.
+const SESSION_WAIT_MS = 2_000;
+
 // Commits the edits of a session that ended, the user's and the agent's, under the vault lock: each changed, new or
 // removed note of the vault that git may hold, in one commit `<client>: session edits in <paths>`, as a batch commits
-// the user's edits before it writes (git.ts commitSessionEdits). Returns the paths committed: none when no note
-// changed, as then it takes no lock, or when the repository gets no commit, as in a vault without one. A team vault
-// commits only on a review branch (git.ts review): off it, as on the remote's default branch, the edits stay as they
-// are. It pushes nothing: the next batch's push takes the commit along. Throws LockError when the lock stays held.
-export async function commitSession(home: string, vault: string, { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Options) {
+// the user's edits before it writes (git.ts commitSessionEdits). Raw notes in inbox/ and archive/, and person notes in
+// a vault that keeps no personal data, stay out, as no batch commits them. Returns the paths committed: none when no
+// note changed, as then it takes no lock and reads no schema.json; when the lock stays held for `wait` ms, 2 s by default; or when the
+// repository gets no commit, as in a vault without one. A team vault commits only on a review branch (git.ts review,
+// by the remote's default branch as last recorded, with no network call): off it, as on the default branch, the edits
+// stay as they are. It pushes nothing: the next batch's push takes the commit along. The next end commits what stayed.
+export async function commitSession(home: string, vault: string, { client, wait = SESSION_WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Options) {
   checkClient(client);
-  if (changedNotes(outsideVault(home, vault), gitTimeout).length === 0) return [];
-  const release = await lock(home, wait);
+  const raw = ['inbox', 'archive'];
+  if (changedNotes(outsideVault(home, vault), gitTimeout, raw).length === 0) return [];
+  // Only now: a vault without a change, or without a repository, needs no schema.json.
+  const people = keepsNoPersonalData(loadSchema(vault))?.folder;
+  const leave = [...raw, ...(people === undefined ? [] : [people.normalize('NFC').toLowerCase()])];
+  let release;
+  try {
+    release = await lock(home, wait);
+  } catch (error) {
+    if (error instanceof LockError) return [];
+    throw error;
+  }
   try {
     const root = outsideVault(home, vault);
     if (profileOf(home) === 'team') {
       try {
-        if (review(root, gitTimeout) === undefined) return [];
+        if (review(root, gitTimeout, true) === undefined) return [];
       } catch {
         return [];
       }
     }
-    return commitSessionEdits(root, client, gitTimeout);
+    return commitSessionEdits(root, client, gitTimeout, leave);
   } finally {
     release();
   }

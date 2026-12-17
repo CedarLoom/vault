@@ -86,7 +86,7 @@ function outside(sessions: Config['sessions'], folders: unknown) {
 type Ended = { host?: unknown; sessionId?: unknown; transcriptPath?: unknown; cwd?: unknown; folders?: unknown; once?: unknown };
 
 // Leaves one pointer to the session in inbox/, unless the sessions key leaves it out, then commits the vault's changed
-// notes (commitSession), on every end.
+// notes (commitSession), on every end; a later end of a session whose vault is gone does nothing.
 // once: the host ends a session on every turn, so one empty mark per session in <config folder>/<host>/ keeps it to the
 // first pointer. The mark outlives the pointer's move out of inbox/ and keeps the vault untouched.
 async function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = false }: Ended) {
@@ -95,15 +95,17 @@ async function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once
   const config = resolveVault(parsed);
   if (!isHost(host)) throw new Error(`unusable host: ${JSON.stringify(host)}`);
   if (!isSessionId(sessionId)) throw new Error(`unusable session id: ${JSON.stringify(sessionId)}`);
-  // A missing vault fails before the mark, so the next end after it is back writes the pointer.
-  vaultFolder(config.vault, configFile());
-  pointer(config.vault, once === true ? join(configHome(), host, sessionId) : null, { host, sessionId, transcriptPath, cwd });
+  const mark = once === true ? join(configHome(), host, sessionId) : null;
+  if (mark === null || !existsSync(mark)) {
+    // A missing vault fails before the mark, so the next end after it is back writes the pointer.
+    vaultFolder(config.vault, configFile());
+    pointer(config.vault, mark, { host, sessionId, transcriptPath, cwd });
+  } else if (!existsSync(config.vault)) return;
   await commitSession(configHome(), config.vault, { client: 'cvault' });
 }
 
-// Writes the session's pointer, unless its mark shows a pointer was written.
+// Writes the session's pointer, after its mark when it has one.
 function pointer(vault: string, mark: string | null, session: Parameters<typeof writePointer>[2]) {
-  if (mark !== null && existsSync(mark)) return;
   if (mark !== null) {
     mkdirSync(dirname(mark), { recursive: true });
     try {
