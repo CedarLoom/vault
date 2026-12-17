@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.0.0](https://github.com/CedarLoom/vault/compare/v1.0.0...v2.0.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* reset CedarLoom/vault into unified greenfield knowledge-stack monorepo ([#95](https://github.com/CedarLoom/vault/issues/95))
+
+### Features
+
+* **cli:** cvault check --ci for a review pull request ([#82](https://github.com/CedarLoom/vault/issues/82)) ([e264980](https://github.com/CedarLoom/vault/commit/e264980ceb1ec2e7baf2bbd8971cddf4b416770d))
+* **cli:** cvault session end commits the session's edits ([#84](https://github.com/CedarLoom/vault/issues/84)) ([aed0698](https://github.com/CedarLoom/vault/commit/aed0698c8e92e131771d99668e58fdbe42512731))
+* **core:** add-only source files in a refused folder ([#78](https://github.com/CedarLoom/vault/issues/78)) ([a4da6eb](https://github.com/CedarLoom/vault/commit/a4da6eb3aa25607e1f4f15a6c39aa3c308d8af48))
+* **core:** cvault note rewrite edits a section or a property in place on a team review branch ([#85](https://github.com/CedarLoom/vault/issues/85)) ([729d269](https://github.com/CedarLoom/vault/commit/729d2690be9fa9dacb5db212cde678eee6b67c66))
+* **core:** cvault note rewrite removes a section another note keeps ([#87](https://github.com/CedarLoom/vault/issues/87)) ([739c773](https://github.com/CedarLoom/vault/commit/739c77379d815f0e083cb8da009743ad61b35202))
+* **core:** the rules screen matches whole words and phrases ([#76](https://github.com/CedarLoom/vault/issues/76)) ([30e3169](https://github.com/CedarLoom/vault/commit/30e31696ca34916e0692176e77e744e0bc373241))
+* reset CedarLoom/vault into unified greenfield knowledge-stack monorepo ([#95](https://github.com/CedarLoom/vault/issues/95)) ([99ed280](https://github.com/CedarLoom/vault/commit/99ed28067c0b329836eb2ce2afcde1b276023154))
+
+
+### Bug fixes
+
+* **core:** screen phrases across a change of case, after [#76](https://github.com/CedarLoom/vault/issues/76) ([#83](https://github.com/CedarLoom/vault/issues/83)) ([d28d50d](https://github.com/CedarLoom/vault/commit/d28d50d981eac50cce660b7c50208c6c8085bc06))
+* **release:** bump generated plugin manifests in release-please config ([#96](https://github.com/CedarLoom/vault/issues/96)) ([11cee0d](https://github.com/CedarLoom/vault/commit/11cee0d5c98d7e94b79be528bf3c978b69c739e4))
+* **release:** drop release-as 1.0.0 so release PRs compute the next version ([#80](https://github.com/CedarLoom/vault/issues/80)) ([9e95901](https://github.com/CedarLoom/vault/commit/9e959019f7798c52f5386c6d35cbce5b549c5da2))
+
 ## [1.0.0](https://github.com/CedarLoom/vault/compare/v0.5.0...v1.0.0) (2026-12-17)
 
 
