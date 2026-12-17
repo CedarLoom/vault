@@ -18,6 +18,7 @@ export {
 export { notePaths } from './paths.ts';
 export { checkSchema, keepsNoPersonalData, loadSchema, noteKindOf, parseSchema, type Schema, type VaultRules } from './schema.ts';
 export { audit, screenInbox } from './rules.ts';
+export { masked, secrets } from './screen.ts';
 export { type Item, normalized, outsideFields, recordIssues, records, type Shape, unfenced } from './records.ts';
 export {
   checkVaultPath, createStarter, ensureVault, expandHome, isHost, isSessionId, privacyWarning, realPath, type Session,
