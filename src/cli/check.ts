@@ -13,8 +13,8 @@
 import { existsSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
-import { audit, check, keepsNoPersonalData, loadSchema, masked, secrets, summary, uncommitted } from '../core/index.ts';
-import { configFile, loadConfig } from './config.ts';
+import { audit, check, heldBack, keepsNoPersonalData, loadSchema, masked, secrets, summary, uncommitted } from '../core/index.ts';
+import { configFile, configHome, loadConfig } from './config.ts';
 
 const usage = 'usage: cvault check [--json] | cvault check --ci <path> [--json]';
 
@@ -82,18 +82,20 @@ function configured(json: boolean) {
   if (!existsSync(vault)) throw new Error(`the vault folder ${vault} is missing`);
   const { findings, unreadable, notChecked, ...report } = check(vault, loadSchema(vault));
   const dirty = uncommitted(vault);
+  const held = heldBack(configHome(), vault);
   const dirtyLines = !dirty.ok
     ? [`Uncommitted: not checked: ${printable(dirty.reason)}`]
     : dirty.paths.length > 0
       ? [`Uncommitted: ${dirty.paths.length} (${dirty.paths.map(printable).join(', ')})`]
       : [];
-  const lines = json ? [JSON.stringify({ findings, unreadable, notChecked, uncommitted: dirty }, null, 2)] : [
+  const lines = json ? [JSON.stringify({ findings, unreadable, notChecked, uncommitted: dirty, heldBack: held }, null, 2)] : [
     ...findings.map((f) => printable(`${f.path} ${f.check}${f.detail ? ` ${f.detail}` : ''}`)),
     ...(unreadable.length || notChecked.length ? [`Not checked: ${[...unreadable, ...notChecked].join('; ')}`] : []),
     summary({ findings, unreadable, notChecked, ...report }),
     ...dirtyLines,
+    ...held.map(({ note, rule }) => printable(`held back: ${note} (${rule})`)),
   ];
-  return { lines, failed: findings.length > 0 };
+  return { lines, failed: findings.length > 0 || held.length > 0 };
 }
 
 export function checkCommand(args: string[]): number {

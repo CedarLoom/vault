@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { commitSession, createSchema, ensureVault, expandHome, ignoreRaw, isHost, isSessionId, loadSchema, realPath, vaultFolder, writePointer } from '../core/index.ts';
+import { commitSession, createSchema, ensureVault, heldBack, expandHome, ignoreRaw, isHost, isSessionId, loadSchema, realPath, vaultFolder, writePointer } from '../core/index.ts';
 import type { Config } from '../schema/index.ts';
 import { configFile, configHome, readConfig, resolveVault } from './config.ts';
 
@@ -56,7 +56,9 @@ async function start(schema: string, folders: unknown) {
     ensureVault(vault, configFile());
     // A team vault gets them from cvault init or ensure: its check of the review branch asks the remote.
     const ignore = (parsed.profile ?? 'personal') === 'team' ? undefined : await ignoreRaw(configHome(), vault, { client: 'cvault' });
-    const head = `vault: ${vault} (config ${configFile()}).${ignore ? `\n${ignore}` : ''}`;
+    const held = heldBack(configHome(), vault).map(({ note, rule }) => `${note} (${rule})`.replace(/[\0-\x1f\x7f]/g, "?"));
+    const head = `vault: ${vault} (config ${configFile()}).${ignore ? `\n${ignore}` : ''}${held.length > 0 ?
+      `\nheld back, uncommitted for a rule: ${held.join(', ')}. Tell the user; a fixed line goes into the next session commit.` : ''}`;
     const context = guide(vault, loadSchema(vault).context, 9000 - head.length);
     return context === '' ? head : `${head}\n\n${context}`;
   } catch (error) {

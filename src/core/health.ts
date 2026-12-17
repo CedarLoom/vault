@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join, posix } from 'node:path';
-import { commitMoves, moveFile, type Options } from './gateway.ts';
+import { commitMoves, heldBack, moveFile, type Options } from './gateway.ts';
 import { lastCommitted, uncommitted } from './git.ts';
 import { keepsNoPersonalData, noteKindOf, type NoteKind, type Schema } from './schema.ts';
 import { contacts, masked } from './screen.ts';
@@ -488,6 +488,12 @@ export async function healthStep(
     uncommitted = error as Error;
   }
   const copies = r.findings.filter((f) => f.check === 'conflict-copy');
+  let held: string[];
+  try {
+    held = heldBack(home, vault, options.gitTimeout).map(({ note, rule }) => `- Held back: ${note} (${rule}); fix the line and the next session end commits the note.`);
+  } catch (error) {
+    held = [`- Not checked: held-back notes (${(error as Error).message}).`];
+  }
   const left = r.inbox - moves;
   const open = r.findings.length - moves;
   const found = open ? `${count(open, 'finding')} (cvault check lists them)` : 'nothing for you';
@@ -497,6 +503,7 @@ export async function healthStep(
     ...failed.map((f) => `- Not fixed: ${f}.`),
     // A control character in a name would split the line, and a split row could pose as a record.
     ...copies.map((f) => `- Conflict copy: ${f.path}, a second version of ${f.detail}; merge them by hand.`.replace(/[\0-\x1f\x7f]/g, '?')),
+    ...held.map((line) => line.replace(/[\0-\x1f\x7f]/g, '?')),
     ...(r.unreadable.length || r.notChecked.length ? [`- Not checked: ${[...r.unreadable, ...r.notChecked].join('; ')}.`] : []),
   ];
   return { lines, done, uncommitted };

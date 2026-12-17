@@ -1,5 +1,5 @@
 export {
-  type Added, type Addition, addSource, append, commitSession, ConflictError, createSchema, ignoreRaw, LockError, type Options, read,
+  type Added, type Addition, addSource, append, commitSession, ConflictError, createSchema, heldBack, ignoreRaw, LockError, type Options, read,
   RuleError,
   type Snapshot, startRepository,
 } from './gateway.ts';

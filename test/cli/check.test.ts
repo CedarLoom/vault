@@ -55,7 +55,7 @@ test('cvault check has no cadence: it runs every check also after the day\'s run
   expect(r.status).toBe(1);
   expect(r.stdout).toMatch(/^projects\/billing\.md task-overdue Send it$/m);
   expect(r.stdout).not.toMatch(/^Not checked/m);
-  expect(Object.keys(JSON.parse(run('check', '--json').stdout))).toEqual(['findings', 'unreadable', 'notChecked', 'uncommitted']);
+  expect(Object.keys(JSON.parse(run('check', '--json').stdout))).toEqual(['findings', 'unreadable', 'notChecked', 'uncommitted', 'heldBack']);
 });
 
 test('cvault check prints a record finding, a health finding and uncommitted status, and exits 1', () => {

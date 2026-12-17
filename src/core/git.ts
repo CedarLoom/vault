@@ -307,9 +307,11 @@ const SESSION_NAMED = 20;
 // passes, given each note's text and HEAD's, in one commit `<client>: session edits in <paths>`, naming the first
 // SESSION_NAMED and how many more. It commits the bytes the screen read (commitRead), so an edit made after the read
 // stays out of the commit; a removed note is a removal, and a note that is no regular file stays out. Returns the paths
-// it holds, none when nothing differs from HEAD or the repository gets no commit (uncommittable).
+// it holds, none when nothing differs from HEAD or the repository gets no commit (uncommittable). A dry run screens as
+// the commit would and commits nothing.
 export function commitSessionEdits(
   root: string, client: string, timeout: number, leave: string[], screen: (path: string, text: string, held: string | undefined) => boolean,
+  dryRun = false,
 ) {
   if (uncommittable(root, timeout)) return [];
   const paths = changedNotes(root, timeout, leave);
@@ -346,7 +348,7 @@ export function commitSessionEdits(
       if (screen(path, bytes.toString('utf8'), held.get(path))) kept.push({ path, bytes, mode: exec ? '100755' : '100644' });
     }
   }
-  if (kept.length === 0) return [];
+  if (kept.length === 0 || dryRun) return kept.map(({ path }) => path);
   if (!born) commitOnly(root, timeout, `${client}: start the history`, [], true);
   const names = kept.map(({ path }) => path);
   const more = names.length - SESSION_NAMED;

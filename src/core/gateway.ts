@@ -829,37 +829,21 @@ function userEdits(root: string, contacts: boolean) {
 // along. The next run commits what stayed. Throws LockError when the lock stays held for `wait` ms.
 export async function commitSession(home: string, vault: string, { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Options) {
   checkClient(client);
-  const raw = ['inbox', 'archive'];
-  if (changedNotes(outsideVault(home, vault), gitTimeout, raw).length === 0) return [];
+  if (changedNotes(outsideVault(home, vault), gitTimeout, RAW_FOLDERS).length === 0) return [];
   const release = await lock(home, wait);
   try {
+    // Only now, under the lock, so a schema.json changed while the run waited counts.
+    const scope = sessionScope(home, vault, gitTimeout);
+    if (scope === undefined) return [];
     const root = outsideVault(home, vault);
-    // Only now, from the locked root, so a schema.json changed while the run waited counts: a vault without a change,
-    // or without a repository, needs none. Without a valid one, which the next batch reports, nothing is committed, as
-    // the person folder is not known.
-    let schema;
-    try {
-      schema = loadSchema(root);
-    } catch {
-      return [];
-    }
-    const noPersonal = keepsNoPersonalData(schema);
-    const people = noPersonal?.folder;
-    const leave = [...raw, ...(people === undefined ? [] : [people.normalize('NFC').toLowerCase()])];
-    if (profileOf(home) === 'team') {
-      try {
-        if (review(root, gitTimeout, true) === undefined) return [];
-      } catch {
-        return [];
-      }
-    }
-    const breaks = editBreaks(root, noPersonal !== undefined);
+    if (!onSessionBranch(home, root, gitTimeout)) return [];
+    const breaks = editBreaks(root, scope.contacts);
     const screened = (path: string, text: string, head: string | undefined) => {
       const hit = breaks(path, text, head);
       if (hit) process.stderr.write(`cvault: ${path} stays uncommitted: ${hit.reason}\n`);
       return hit === undefined;
     };
-    return commitSessionEdits(root, client, gitTimeout, leave, screened);
+    return commitSessionEdits(root, client, gitTimeout, scope.leave, screened);
   } finally {
     release();
   }
@@ -916,6 +900,52 @@ export async function rewrite(
     return [...edited, ...[...others.values()].map(({ path, text }) => ({ path, text, added: [], put: () => {} }))];
   });
   return changes;
+}
+
+// Raw notes, which no batch commits.
+const RAW_FOLDERS = ['inbox', 'archive'];
+
+// What a session commit of the vault leaves out and whether it screens contact details, or undefined when no note
+// changed, as then it reads no schema.json, or without a valid schema.json, which the next batch reports, as the
+// person folder is not known.
+function sessionScope(home: string, vault: string, gitTimeout: number) {
+  const root = outsideVault(home, vault);
+  if (changedNotes(root, gitTimeout, RAW_FOLDERS).length === 0) return undefined;
+  let schema;
+  try {
+    schema = loadSchema(root);
+  } catch {
+    return undefined;
+  }
+  const people = keepsNoPersonalData(schema)?.folder;
+  const leave = [...RAW_FOLDERS, ...(people === undefined ? [] : [people.normalize('NFC').toLowerCase()])];
+  return { leave, contacts: keepsNoPersonalData(schema) !== undefined };
+}
+
+// Whether a session commit may commit in the vault `root`: outside a team vault always, in one only on a review branch.
+function onSessionBranch(home: string, root: string, gitTimeout: number) {
+  if (profileOf(home) !== 'team') return true;
+  try {
+    return review(root, gitTimeout, true) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+// The notes a session commit holds back now for a rule, each with the rule's name, never the line: its screen of the
+// notes it would take, read without the lock and committing nothing. None where it would commit nothing.
+export function heldBack(home: string, vault: string, gitTimeout = GIT_TIMEOUT_MS) {
+  const scope = sessionScope(home, vault, gitTimeout);
+  const root = outsideVault(home, vault);
+  if (scope === undefined || !onSessionBranch(home, root, gitTimeout)) return [];
+  const breaks = editBreaks(root, scope.contacts);
+  const held: { note: string; rule: string }[] = [];
+  commitSessionEdits(root, 'cvault', gitTimeout, scope.leave, (path, text, head) => {
+    const hit = breaks(path, text, head);
+    if (hit) held.push({ note: path, rule: hit.rule });
+    return hit === undefined;
+  }, true);
+  return held;
 }
 
 // Removes the note, after a last check that it is still the note read, as `replace` checks.

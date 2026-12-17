@@ -91,7 +91,9 @@ function repo(config: Record<string, unknown> = {}, schema: Record<string, unkno
     return spawnSync(process.execPath, [cvault, 'session', 'commit'], { env: { ...env, PATH: `${join(dir, 'bin')}:${process.env.PATH}` }, encoding: 'utf8' });
   };
   const calls = (name: string) => readFileSync(join(dir, 'calls'), 'utf8').split('\n').filter((call) => call.includes(name));
-  return { vault, dir, env, git, end, commit, wrapped, calls, head: () => git(vault, 'rev-parse', 'HEAD') };
+  const start = () => spawnSync(process.execPath, [cvault, 'session', 'start', '--schema', schemaFile], { env, input: JSON.stringify({ folders: [vault] }), encoding: 'utf8' });
+  const check = () => spawnSync(process.execPath, [cvault, 'check'], { env, encoding: 'utf8' });
+  return { vault, dir, env, git, end, commit, start, check, wrapped, calls, head: () => git(vault, 'rev-parse', 'HEAD') };
 }
 
 test('session edits: session end commits the changed, new and removed notes in one commit and leaves other files and the index as they were', () => {
@@ -379,4 +381,17 @@ test('session edits screened: a note whose new lines break a rule stays uncommit
   expect([run.stdout, run.stderr, run.status]).toEqual(['b.md\n',
     'cvault: a.md stays uncommitted: refused by the rule "No payroll" in rules.md\ncvault: c.md stays uncommitted: refused: a line holds a likely GitHub token\n', 0]);
   expect(git(vault, 'show', '--name-only', '--format=', 'HEAD')).toBe('b.md');
+});
+
+test('held back: session start and cvault check name a note the session commit holds back for a rule, never its line, and a clean vault names none', () => {
+  const { vault, git, start, check } = repo();
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
+  git(vault, 'add', '.');
+  git(vault, 'commit', '-q', '-m', 'rules');
+  expect([start().stdout, check().stdout].join('')).not.toContain('held back');
+  writeFileSync(join(vault, 'a.md'), '# a.md\n\nPay #payroll\n');
+  expect(start().stdout).toContain('\nheld back, uncommitted for a rule: a.md (No payroll). Tell the user; a fixed line goes into the next session commit.\n');
+  const checked = check();
+  expect([checked.stdout.split('\n').filter((line) => line.includes('held back')), checked.status]).toEqual([['held back: a.md (No payroll)'], 1]);
+  expect(checked.stdout).not.toContain('Pay #payroll');
 });
