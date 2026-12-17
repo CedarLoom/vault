@@ -163,6 +163,23 @@ test('user edits screened: a batch into a note whose uncommitted user line break
     'projects/billing.md: your own edits there refused by the rule "No payroll" in rules.md; the batch wrote nothing: fix them, or commit them yourself']);
   expect([git(vault, 'rev-parse', 'HEAD').trim(), readFileSync(note, 'utf8'), git(vault, 'status', '--porcelain', '--', path)])
     .toEqual([start, dirty, ' M projects/billing.md\n']);
+  // A preview refuses as the write would.
+  await expect(append(brain, home, read(vault, path), [log], { client: 'cli', dryRun: true })).rejects.toThrow(/your own edits there refused by the rule "No payroll"/);
+  // A secret is never the user's to commit.
+  writeFileSync(note, `${plain}- token ghp_${'a'.repeat(36)}\n`);
+  await expect(write()).rejects.toThrow(
+    'projects/billing.md: your own edits there refused: a line holds a likely GitHub token; the batch wrote nothing: remove each line with a likely secret or contact detail from projects/billing.md and run again');
+  // Also when a rule's line comes first: the advice never waives a secret.
+  writeFileSync(note, `${plain}- user line on #payroll\n- token ghp_${'a'.repeat(36)}\n`);
+  await expect(write()).rejects.toThrow(/refused by the rule "No payroll" in rules.md; the batch wrote nothing: remove each line with a likely secret or contact detail from projects\/billing.md and run again$/);
+});
+
+test('user edits screened on an unborn branch: a refused batch leaves no commit', async () => {
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
+  git(vault, 'init', '-q', '-b', 'main');
+  writeFileSync(note, `${plain}- user line on #payroll\n`);
+  await expect(write()).rejects.toBeInstanceOf(RuleError);
+  expect(spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: vault }).status).toBe(1);
 });
 
 test('commits an untracked note as the user wrote it first, so a revert keeps the file', async () => {

@@ -173,6 +173,24 @@ export const prepare = (
 ): Base | undefined =>
   edits(root, paths, client, timeout, op === 'forget' ? undefined : (edited) => `${client}: the user's edits to ${edited.join(', ')}, before ${op}`, screen);
 
+// Gives `screen` each note of `kept` as it is and HEAD's text of it, by `head`'s object ids, read in one git call.
+function screenRead(root: string, timeout: number, kept: string[], head: Map<string, string>, screen: (path: string, text: string, held: string | undefined) => void) {
+  const texts = blobTexts(root, timeout, kept.flatMap((path) => head.get(nfc(path)) ?? []));
+  for (const path of kept) {
+    const note = readNote(join(root, path));
+    const was = head.get(nfc(path));
+    if (typeof note === 'object') screen(path, note.bytes.toString('utf8'), was === undefined ? undefined : texts.get(was));
+  }
+}
+
+// The screen of the user's edits prepare runs, without a commit, for a dry run: `screen` gets each note of `paths`
+// git may hold, as prepare gives it, in a repository that can commit.
+export function screenUserEdits(root: string, paths: string[], timeout: number, screen: (path: string, text: string, held: string | undefined) => void) {
+  if (paths.length === 0 || uncommittable(root, timeout)) return;
+  const { head, out } = tree(root, timeout, paths);
+  screenRead(root, timeout, paths.filter((path) => !out(path)), head, screen);
+}
+
 // The commit of the state of each kept path of `paths` that differs from HEAD, as prepare makes it, with the subject
 // `message` gives for the paths it holds; none for an undefined `message`. Undefined when the repository gets no commit.
 // A branch without a commit first gets `<client>: start the history`.
@@ -188,18 +206,12 @@ function edits(
   // shortcut: a batch's paths go to status, diff and commit in one argument list; batches write tens of notes, so
   // chunk them when one grows near the argument limit.
   if (kept.length === 0) return { root, kept, timeout };
+  const changed = message !== undefined &&
+    entries(git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...kept], timeout)).length > 0;
+  // Before the first commit too, so a refused batch leaves no commit behind.
+  if (changed && screen !== undefined) screenRead(root, timeout, kept, head, screen);
   if (!born) commitOnly(root, timeout, `${client}: start the history`, [], true);
   if (message !== undefined) {
-    const changed = entries(git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...kept], timeout))
-      .length > 0;
-    if (changed && screen !== undefined) {
-      const texts = blobTexts(root, timeout, kept.flatMap((path) => head.get(nfc(path)) ?? []));
-      for (const path of kept) {
-        const note = readNote(join(root, path));
-        const was = head.get(nfc(path));
-        if (typeof note === 'object') screen(path, note.bytes.toString('utf8'), was === undefined ? undefined : texts.get(was));
-      }
-    }
     if (changed) {
       add(root, timeout, kept.filter((path) => existsSync(join(root, path)) || index.has(nfc(path))));
       // A path only the index held is gone with the add; HEAD's and the working tree's remain.
@@ -311,8 +323,8 @@ export function commitSessionEdits(
   return commitRead(root, timeout, message, kept) ? names : [];
 }
 
-// The bytes and stat of the note at `file`, read through one descriptor that follows no link, so the file checked is the
-// file read; 'missing' when it is gone, undefined when it is a link or no regular file.
+// The bytes and stat of the note at `file`, read through one descriptor that follows no link at the path's last part, so
+// the file checked is the file read; 'missing' when it is gone, undefined when it is a link or no regular file.
 function readNote(file: string) {
   let fd;
   try {
@@ -320,7 +332,8 @@ function readNote(file: string) {
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing';
-    if (code === 'ELOOP') return undefined;
+    // A socket fails the open with a code Node on macOS gives no name.
+    if (code === 'ELOOP' || lstatSync(file, { throwIfNoEntry: false })?.isFile() === false) return undefined;
     throw error;
   }
   try {
