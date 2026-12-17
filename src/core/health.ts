@@ -5,10 +5,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join, posix } from 'node:path';
-import { commitMoves, moveFile, type Options } from './gateway.ts';
+import { commitMoves, heldBack, moveFile, type Options } from './gateway.ts';
 import { lastCommitted, uncommitted } from './git.ts';
 import { keepsNoPersonalData, noteKindOf, type NoteKind, type Schema } from './schema.ts';
-import { contacts, masked } from './screen.ts';
+import { contacts, masked, secrets } from './screen.ts';
 import { inboxFiles, localDate } from './inbox.ts';
 import { type FrontMatter, parse } from './note.ts';
 import { recordIssues, records, unfenced } from './records.ts';
@@ -461,6 +461,9 @@ export const summary = (r: Report) => `${count(r.notes, 'note')} checked, ${coun
 
 const q = JSON.stringify;
 
+// How many held-back notes the Health block names; cvault check lists the rest.
+const HELD_NAMED = 20;
+
 // The Health step of the daily run: the check, the one fix it makes (each processed inbox file moved to archive/<date>/,
 // its own batch, all recorded in one commit), and the lines of `### Health`, which the review writes. Every other
 // finding is reported only: `cvault check` lists them, and the Ok line of a run with nothing else to say names their count.
@@ -488,6 +491,24 @@ export async function healthStep(
     uncommitted = error as Error;
   }
   const copies = r.findings.filter((f) => f.check === 'conflict-copy');
+  // A note's name goes into the daily note, which git holds: a parenthesis, bracket or angle bracket could pose as a
+  // source, link or comment, and a name may itself hold a secret or, where the vault keeps none, a contact detail.
+  const noPersonal = keepsNoPersonalData(schema) !== undefined;
+  // Masked first: a phone number's pattern needs its brackets.
+  const name = (path: string) => {
+    const safe = secrets.reduce((out, [, pattern]) => out.replace(new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`), '?'), path);
+    return (noPersonal ? masked(safe) : safe).replace(/[\0-\x1f\x7f()[\]<>]/g, '?');
+  };
+  let held: string[];
+  try {
+    const notes = heldBack(home, vault, options.gitTimeout);
+    held = [
+      ...notes.slice(0, HELD_NAMED).map(({ note, rule }) => `- Held back: ${name(note)} (${name(rule)}); its edits stay uncommitted until the line is fixed.`),
+      ...(notes.length > HELD_NAMED ? [`- Held back: ${notes.length - HELD_NAMED} more notes; cvault check lists them.`] : []),
+    ];
+  } catch (error) {
+    held = [`- Not checked: held-back notes (${(error as Error).message}).`];
+  }
   const left = r.inbox - moves;
   const open = r.findings.length - moves;
   const found = open ? `${count(open, 'finding')} (cvault check lists them)` : 'nothing for you';
@@ -497,6 +518,7 @@ export async function healthStep(
     ...failed.map((f) => `- Not fixed: ${f}.`),
     // A control character in a name would split the line, and a split row could pose as a record.
     ...copies.map((f) => `- Conflict copy: ${f.path}, a second version of ${f.detail}; merge them by hand.`.replace(/[\0-\x1f\x7f]/g, '?')),
+    ...held.map((line) => line.replace(/[\0-\x1f\x7f]/g, '?')),
     ...(r.unreadable.length || r.notChecked.length ? [`- Not checked: ${[...r.unreadable, ...r.notChecked].join('; ')}.`] : []),
   ];
   return { lines, done, uncommitted };

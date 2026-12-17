@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, test } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 import { healthStep } from '../../src/core/health.ts';
 import { check, summary } from '../../src/core/index.ts';
 import { brain, newVault } from './shipped.ts';
@@ -342,4 +343,42 @@ test('the summary of a check counts one note and one finding in the singular', (
   const finding = { id: 'H-00000000', check: 'note-orphan', path: 'research/a.md', detail: '' };
   assert.equal(summary({ ...report, findings: [finding] }), '1 note checked, 1 finding.');
   assert.equal(summary({ ...report, notes: 1200, findings: [] }), '1,200 notes checked, 0 findings.');
+});
+
+test('held back: the Health block names a note the session commit holds back for a rule, never its line', async () => {
+  const s = scratch();
+  writeFileSync(join(s.home, 'gitconfig'), '');
+  vi.stubEnv('GIT_CONFIG_GLOBAL', join(s.home, 'gitconfig'));
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+  for (const role of ['AUTHOR', 'COMMITTER']) {
+    vi.stubEnv(`GIT_${role}_NAME`, 'Test');
+    vi.stubEnv(`GIT_${role}_EMAIL`, 'test@example.com');
+  }
+  try {
+    s.write('rules.md', '# Rules\n\n## No payroll\nSkip: #payroll\n');
+    s.write('projects/billing.md', '# Billing\n');
+    for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'start']]) {
+      assert.equal(spawnSync('git', args, { cwd: s.vault }).status, 0);
+    }
+    s.write('projects/billing.md', '# Billing\n\nPay #payroll now\n');
+    s.write('projects/x(y).md', '# X\n\n#payroll\n');
+    mkdirSync(s.at('research'), { recursive: true });
+    for (let i = 0; i < 20; i++) s.write(`research/n${String(i).padStart(2, '0')}.md`, '# N\n\n#payroll\n');
+    const config = s.at('../config');
+    mkdirSync(config);
+    const { lines } = await healthStep(brain, config, s.vault, today(), [], { client: 'cli' });
+    const held = lines.filter((line) => line.includes('Held back'));
+    assert.deepEqual([held.length, held[0], held[1], held.at(-1)], [21,
+      '- Held back: projects/billing.md (No payroll); its edits stay uncommitted until the line is fixed.',
+      '- Held back: projects/x?y?.md (No payroll); its edits stay uncommitted until the line is fixed.',
+      '- Held back: 2 more notes; cvault check lists them.']);
+    assert.equal(lines.join('\n').includes('Pay #payroll'), false);
+    // A vault that keeps no personal data masks a phone number in a name, brackets included.
+    s.write('projects/call (212) 555-1234.md', '# Call\n\n#payroll\n');
+    const masked = await healthStep({ ...brain, noPersonalData: true }, config, s.vault, today(), [], { client: 'cli' });
+    assert.deepEqual(masked.lines.filter((line) => line.includes('projects/call')),
+      ['- Held back: projects/call ?.md (No payroll); its edits stay uncommitted until the line is fixed.']);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

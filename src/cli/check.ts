@@ -2,8 +2,9 @@
 // the check (src/core health.ts) as `<path> <check> <detail>`, a record finding's detail starting with its line;
 // `Not checked: <reasons>` when the check left something out; the check's summary; and `Uncommitted: <n> (<paths>)`
 // when the vault's git tree has uncommitted changes, or `Uncommitted: not checked: <reason>` when it has no repository
-// (omitted on a clean tree). `--json` prints one object: { findings, unreadable, notChecked, uncommitted }. Exit 1 with
-// a finding, 0 without, 2 on a bad call or an error.
+// (omitted on a clean tree); then `held back: <note> (<rule>)` per note the session commit holds back for a rule, or
+// `held back: not checked: <reason>`. `--json` prints one object: { findings, unreadable, notChecked, uncommitted,
+// heldBack }. Exit 1 with a finding or a held-back note, 0 without, 2 on a bad call or an error.
 // `cvault check --ci <path> [--json]`: checks the vault at `<path>` for a review pull request's CI, with no config
 // folder: the check by its schema.json and the rules audit (src/core rules.ts) over every file but .git's. A failure
 // (FAILS, a `Skip:` rule as `rule`, a likely secret as `secret`, an entry not read or a symbolic link as `unreadable`)
@@ -13,8 +14,8 @@
 import { existsSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
-import { audit, check, keepsNoPersonalData, loadSchema, masked, secrets, summary, uncommitted } from '../core/index.ts';
-import { configFile, loadConfig } from './config.ts';
+import { audit, check, heldBack, keepsNoPersonalData, loadSchema, masked, secrets, summary, uncommitted } from '../core/index.ts';
+import { configFile, configHome, loadConfig } from './config.ts';
 
 const usage = 'usage: cvault check [--json] | cvault check --ci <path> [--json]';
 
@@ -82,18 +83,25 @@ function configured(json: boolean) {
   if (!existsSync(vault)) throw new Error(`the vault folder ${vault} is missing`);
   const { findings, unreadable, notChecked, ...report } = check(vault, loadSchema(vault));
   const dirty = uncommitted(vault);
+  let held: { ok: true; notes: { note: string; rule: string }[] } | { ok: false; reason: string };
+  try {
+    held = { ok: true, notes: heldBack(configHome(), vault) };
+  } catch (error) {
+    held = { ok: false, reason: (error as Error).message };
+  }
   const dirtyLines = !dirty.ok
     ? [`Uncommitted: not checked: ${printable(dirty.reason)}`]
     : dirty.paths.length > 0
       ? [`Uncommitted: ${dirty.paths.length} (${dirty.paths.map(printable).join(', ')})`]
       : [];
-  const lines = json ? [JSON.stringify({ findings, unreadable, notChecked, uncommitted: dirty }, null, 2)] : [
+  const lines = json ? [JSON.stringify({ findings, unreadable, notChecked, uncommitted: dirty, heldBack: held }, null, 2)] : [
     ...findings.map((f) => printable(`${f.path} ${f.check}${f.detail ? ` ${f.detail}` : ''}`)),
     ...(unreadable.length || notChecked.length ? [`Not checked: ${[...unreadable, ...notChecked].join('; ')}`] : []),
     summary({ findings, unreadable, notChecked, ...report }),
     ...dirtyLines,
+    ...(held.ok ? held.notes.map(({ note, rule }) => printable(`held back: ${note} (${rule})`)) : [printable(`held back: not checked: ${held.reason}`)]),
   ];
-  return { lines, failed: findings.length > 0 };
+  return { lines, failed: findings.length > 0 || (held.ok && held.notes.length > 0) };
 }
 
 export function checkCommand(args: string[]): number {

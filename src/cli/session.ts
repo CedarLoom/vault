@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { commitSession, createSchema, ensureVault, expandHome, ignoreRaw, isHost, isSessionId, loadSchema, realPath, vaultFolder, writePointer } from '../core/index.ts';
+import { commitSession, createSchema, ensureVault, heldBack, expandHome, ignoreRaw, isHost, isSessionId, loadSchema, realPath, vaultFolder, writePointer } from '../core/index.ts';
 import type { Config } from '../schema/index.ts';
 import { configFile, configHome, readConfig, resolveVault } from './config.ts';
 
@@ -44,6 +44,21 @@ function guide(vault: string, files: readonly string[], room: number) {
   return text.length < room ? text : `Read ${files.map((name) => join(vault, name)).join(', ')} before any work on the vault. ${how}`;
 }
 
+// The context line naming the notes the session commit holds back for a rule, the first 20 and how many more, or why
+// they were not checked; empty for none. Its error never costs the session its context.
+function held(vault: string) {
+  let notes;
+  try {
+    notes = heldBack(configHome(), vault);
+  } catch (error) {
+    return `\nheld-back notes not checked: ${(error as Error).message}`.replace(/[\0-\x09\x0b-\x1f\x7f]/g, '?');
+  }
+  if (notes.length === 0) return '';
+  const named = notes.slice(0, 20).map(({ note, rule }) => `${note} (${rule})`.replace(/[\0-\x1f\x7f]/g, '?'));
+  const more = notes.length > 20 ? ` and ${notes.length - 20} more` : '';
+  return `\nheld back, uncommitted for a rule: ${named.join(', ')}${more}. Tell the user; a fixed line goes into the next session commit.`;
+}
+
 // The context a session starts with, empty for a session outside the sessions key. It never throws: an error is
 // surfaced to the session.
 async function start(schema: string, folders: unknown) {
@@ -56,7 +71,7 @@ async function start(schema: string, folders: unknown) {
     ensureVault(vault, configFile());
     // A team vault gets them from cvault init or ensure: its check of the review branch asks the remote.
     const ignore = (parsed.profile ?? 'personal') === 'team' ? undefined : await ignoreRaw(configHome(), vault, { client: 'cvault' });
-    const head = `vault: ${vault} (config ${configFile()}).${ignore ? `\n${ignore}` : ''}`;
+    const head = `vault: ${vault} (config ${configFile()}).${ignore ? `\n${ignore}` : ''}${held(vault)}`;
     const context = guide(vault, loadSchema(vault).context, 9000 - head.length);
     return context === '' ? head : `${head}\n\n${context}`;
   } catch (error) {
