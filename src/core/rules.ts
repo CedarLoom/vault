@@ -96,8 +96,10 @@ export function* screenInbox(vault: string): Generator<string | Error> {
 // or changed. Yields [note, heading] for a rule, [note, 'line <n>', kind] for a likely secret, or the Error of an entry
 // not audited, so the rest go on. The rule check leaves out rules.md and goals.md, which name the rules, and the
 // conflicts block of a daily review, which names each rule, so the next audit would flag it. The secret check reads
-// every line of every note, fenced code included.
-export function* audit(vault: string): Generator<string[] | Error> {
+// every line of every note, fenced code included. With `all`, as for a review's check, it reads every file but those
+// of .git, by its name and its content as UTF-8, dot entries and the inbox included, and a symbolic link is an entry
+// not audited.
+export function* audit(vault: string, all = false): Generator<string[] | Error> {
   const rules = vaultRules(vault);
   function* walk(dir: string): Generator<string[] | Error> {
     let entries;
@@ -109,9 +111,10 @@ export function* audit(vault: string): Generator<string[] | Error> {
     }
     for (const entry of entries) {
       const path = join(dir, entry.name);
-      if (entry.name.startsWith('.')) continue;
-      if (entry.isDirectory() && path !== join(vault, 'inbox')) yield* walk(path);
-      else if (entry.isFile() && entry.name.endsWith('.md')) {
+      if (all ? path === join(vault, '.git') : entry.name.startsWith('.')) continue;
+      if (all && entry.isSymbolicLink()) yield new Error(`${relative(vault, path)} not audited: a symbolic link`);
+      else if (entry.isDirectory() && (all || path !== join(vault, 'inbox'))) yield* walk(path);
+      else if (entry.isFile() && (all || entry.name.endsWith('.md'))) {
         const note = relative(vault, path);
         let text;
         try {

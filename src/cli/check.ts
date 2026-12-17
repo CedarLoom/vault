@@ -5,15 +5,15 @@
 // (omitted on a clean tree). `--json` prints one object: { findings, unreadable, notChecked, uncommitted }. Exit 1 with
 // a finding, 0 without, 2 on a bad call or an error.
 // `cvault check --ci <path> [--json]`: checks the vault at `<path>` for a review pull request's CI, with no config
-// folder: the check by its schema.json and the rules audit (src/core rules.ts). A failure (FAILS, a `Skip:` rule as
-// `rule`, a likely secret as `secret`, a note not read as `unreadable`) prints as `<path> <check> <detail>`, any other
-// finding as `warning: <path> <check> <detail>`, then `Not checked: <reasons>` when a check left something out and the
-// counts. `--json` prints one object: { failures, warnings, notChecked }, each finding { check, path, detail }. Exit 1
+// folder: the check by its schema.json and the rules audit (src/core rules.ts) over every file but .git's. A failure
+// (FAILS, a `Skip:` rule as `rule`, a likely secret as `secret`, an entry not read or a symbolic link as `unreadable`)
+// prints as `<path> <check> <detail>`, any other finding as `warning: <path> <check> <detail>`, then
+// `Not checked: <reasons>` when a check left something out and the counts. `--json` prints one object: { failures, warnings, notChecked }, each finding { check, path, detail }. Exit 1
 // with a failure, 0 without, 2 on a bad call or an error.
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
-import { audit, check, loadSchema, summary, uncommitted } from '../core/index.ts';
+import { audit, check, keepsNoPersonalData, loadSchema, masked, secrets, summary, uncommitted } from '../core/index.ts';
 import { configFile, loadConfig } from './config.ts';
 
 const usage = 'usage: cvault check [--json] | cvault check --ci <path> [--json]';
@@ -29,21 +29,39 @@ const printable = (text: string) => text.replace(/[\0-\x1f\x7f]/g, '?');
 type Found = { check: string; path: string; detail: string };
 const plural = (n: number, noun: string) => `${n.toLocaleString('en-US')} ${noun}${n === 1 ? '' : 's'}`;
 
-// The check of `--ci`: its lines to print and whether one is a failure.
+// The check of `--ci`: its lines to print and whether one is a failure. The rules audit reads every file but .git's,
+// and a symbolic link fails. A likely secret, and in a vault that keeps no personal data a contact detail, prints as
+// `?`, as CI logs outlive the pull request.
 function ci(path: string, json: boolean) {
   const vault = resolve(path);
   if (!existsSync(vault)) throw new Error(`the vault folder ${vault} is missing`);
-  const { findings, unreadable, notChecked, notes } = check(vault, loadSchema(vault));
+  const schema = loadSchema(vault);
+  const { findings, unreadable, notChecked, notes } = check(vault, schema);
+  const noPersonal = keepsNoPersonalData(schema) !== undefined;
+  const hidden = (text: string) => {
+    const out = secrets.reduce((o, [, pattern]) => o.replace(new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`), '?'), text);
+    return noPersonal ? masked(out) : out;
+  };
   const failures: Found[] = [];
   const warnings: Found[] = [];
-  for (const { check: name, path: at, detail } of findings) (FAILS.has(name) ? failures : warnings).push({ check: name, path: at, detail });
-  for (const entry of unreadable) failures.push({ check: 'unreadable', path: entry, detail: '' });
-  for (const row of audit(vault)) {
-    if (row instanceof Error) failures.push({ check: 'unreadable', path: row.message, detail: '' });
-    else if (row.length === 2) failures.push({ check: 'rule', path: row[0] as string, detail: row[1] as string });
-    else failures.push({ check: 'secret', path: row[0] as string, detail: `${row[1]} ${row[2]}` });
+  const found = (to: Found[], name: string, at: string, detail: string) => to.push({ check: name, path: hidden(at), detail: hidden(detail) });
+  for (const { check: name, path: at, detail } of findings) found(FAILS.has(name) ? failures : warnings, name, at, detail);
+  // An entry check() read and failed on is `<path> (<reason>)`; the audit's is `<path> not audited: <reason>`.
+  const failed = new Set<string>();
+  for (const entry of unreadable) {
+    const [, at = entry, reason = ''] = /^(.*) \(([^()]*)\)$/s.exec(entry) ?? [];
+    failed.add(at);
+    found(failures, 'unreadable', at, reason);
   }
-  const line = ({ check: name, path: at, detail }: Found) => printable(`${at} ${name}${detail ? ` ${detail}` : ''}`);
+  for (const row of audit(vault, true)) {
+    if (row instanceof Error) {
+      const [, at = row.message, reason = ''] = /^(.*?) not audited: (.*)$/s.exec(row.message) ?? [];
+      if (!failed.has(at)) found(failures, 'unreadable', at, reason.replaceAll(`${vault}${sep}`, ''));
+    } else if (row.length === 2) found(failures, 'rule', row[0] as string, row[1] as string);
+    else found(failures, 'secret', row[0] as string, `${row[1]} ${row[2]}`);
+  }
+  // A line that starts with `::` is a workflow command to a GitHub runner.
+  const line = ({ check: name, path: at, detail }: Found) => printable(`${at.startsWith(':') ? './' : ''}${at} ${name}${detail ? ` ${detail}` : ''}`);
   const lines = json ? [JSON.stringify({ failures, warnings, notChecked }, null, 2)] : [
     ...failures.map(line),
     ...warnings.map((found) => `warning: ${line(found)}`),

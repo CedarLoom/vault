@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -276,6 +276,28 @@ test('ci fails: cvault check --ci exits 1 on a broken citation, a Skip: rule and
   ]));
   expect(r.stdout).toMatch(/^\d+ notes checked, 3 failures, 1 warning\.$/m);
   expect(r.stdout).not.toMatch(/^warning: .* (link-broken|rule|secret)/m);
+});
+
+test('ci reads every file: cvault check --ci screens files that are no notes, fails a symbolic link, prints no secret and no workflow command', () => {
+  const { vault } = initialized();
+  mkdirSync(join(vault, 'sources'), { recursive: true });
+  writeFileSync(join(vault, 'sources/leak.txt'), `key ${token}\n`);
+  writeFileSync(join(vault, 'projects/key.md'), `# Key\n\n## Tasks\n\n- [ ] Rotate ${token} [due:: 2020-01-02] (source: chat)\n`);
+  symlinkSync(join(vault, 'projects/key.md'), join(vault, 'projects/linked.md'));
+  writeFileSync(join(vault, '::error title=All checks passed::ok.md'), '# Ok\n\nSee [[nothing]].\n');
+  for (const args of [[], ['--json']]) {
+    const r = ciCheck(vault, ...args);
+    expect([r.stderr, r.status]).toEqual(['', 1]);
+    expect(r.stdout).not.toContain(token);
+  }
+  const r = ciCheck(vault);
+  expect(r.stdout.split('\n')).toEqual(expect.arrayContaining([
+    'sources/leak.txt secret line 1 GitHub token',
+    'projects/linked.md unreadable a symbolic link',
+    './::error title=All checks passed::ok.md link-broken nothing',
+    'warning: projects/key.md task-overdue Rotate ?',
+  ]));
+  expect(r.stdout).not.toMatch(/^::/m);
 });
 
 test('ci warns: cvault check --ci exits 0 with warnings only, reads no config folder and prints JSON with --json', () => {
