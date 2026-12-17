@@ -71,14 +71,17 @@ test('a Skip: term matches a whole word only: a digit, `_`, a symbol or a change
   const pay = [{ heading: 'Pay', terms: ['payroll'] }];
   for (const text of ['inbox/Payroll_Q3.pdf', 'payroll2026.pdf', 'JohnPayroll.pdf', 'Jos\u00e9Payroll.pdf'.normalize('NFD'), 'PAYROLL']) expect(screen(pay, [text])?.rule).toBe('Pay');
   expect(screen(pay, ['payrolls'])).toBeUndefined();
-  expect(screen([{ heading: 'PayPal', terms: ['paypal'] }], ['paid by PayPal'])?.rule).toBe('PayPal');
+  const paypal = [{ heading: 'PayPal', terms: ['paypal'] }];
+  for (const text of ['paid by PayPal', 'PayPalReport.pdf', 'JohnPayPal', 'PAYPALReport']) expect(screen(paypal, [text])?.rule).toBe('PayPal');
+  expect(screen(paypal, ['paypalreport'])).toBeUndefined();
+  expect(screen([{ heading: 'Git', terms: ['github'] }], ['GitHubActions.md'])?.rule).toBe('Git');
 });
 
 test('a Skip: term matches in any accent, and anywhere in a script written without blanks', () => {
   const jose = [{ heading: 'Jose', terms: ['jose'] }];
   for (const text of ['met Jos\u00e9', 'met Jose\u0301', 'met JOSE']) expect(screen(jose, [text])?.rule).toBe('Jose');
   expect(screen([{ heading: 'Jose', terms: ['jos\u00e9'] }], ['met jose'])?.rule).toBe('Jose');
-  for (const [term, text] of [['\u7d66\u4e0e', '\u7d66\u4e0e\u306e\u4ea4\u6e09'], ['\uc5f0\ubd09', '\uc5f0\ubd09\uc740'], ['\u0e40\u0e07\u0e34\u0e19', '\u0e40\u0e07\u0e34\u0e19\u0e40\u0e14\u0e37\u0e2d\u0e19'], ['hr', 'HR\u306e\u62c5\u5f53'], ['hr', '\u4eba\u4e8b\u304cHR\u90e8'.normalize('NFD')], ['hr', '\u4eba\u4e8b\u304cHR\u90e8']]) {
+  for (const [term, text] of [['\u7d66\u4e0e', '\u7d66\u4e0e\u306e\u4ea4\u6e09'], ['\uc5f0\ubd09', '\uc5f0\ubd09\uc740'], ['\u0e40\u0e07\u0e34\u0e19', '\u0e40\u0e07\u0e34\u0e19\u0e40\u0e14\u0e37\u0e2d\u0e19'], ['hr', 'HR\u306e\u62c5\u5f53'], ['hr', '\u4eba\u4e8b\u304cHR\u90e8'.normalize('NFD')], ['hr', '\u4eba\u4e8b\u304cHR\u90e8'], ['\u30b3\u30fc\u30d2\u30fc', '\u30b3\u30fc\u30d2\u30fcshop']]) {
     expect(screen([{ heading: 'Rule', terms: [term as string] }], [text as string])?.rule).toBe('Rule');
   }
 });

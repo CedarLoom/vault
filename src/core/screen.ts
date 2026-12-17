@@ -12,35 +12,45 @@ export type Rule = { heading: string; terms: string[] };
 const bare = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
 
 // Scripts written without blanks between words, and Hangul, whose particles join the word before them: a term in them
-// matches anywhere, as does a term beside them.
-const UNSPACED = '\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}\\p{sc=Thai}\\p{sc=Lao}\\p{sc=Khmer}\\p{sc=Myanmar}';
+// matches anywhere, as does a term beside them. By script extension, so a sign they share, such as the long vowel mark
+// of katakana, belongs to them.
+const UNSPACED = '\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}\\p{scx=Thai}\\p{scx=Lao}\\p{scx=Khmer}\\p{scx=Myanmar}';
 // A letter of a script that sets blanks between words: a word is a run of them with their marks, so a digit, `_`, a
 // symbol or a blank ends it.
 const LETTER = `(?![${UNSPACED}])\\p{L}`;
 const first = new RegExp(`^${LETTER}$`, 'u');
 const last = new RegExp(`^(?:${LETTER}|(?![${UNSPACED}])\\p{M})$`, 'u');
 
-// Whether the text holds the term as whole words: no letter, with its marks, just before it, and no letter or mark just
-// after it, where the term starts or ends with one; so `hr` holds in `met hr today` and `hr2` but not in `three`. The
-// term's words match as a phrase, each run of blanks between them as any run of blanks or line breaks.
-const words = (text: string, term: string) => {
-  const chars = [...term];
-  const phrase = term.split(/\s+/).map((part) => part.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\s+');
-  const before = first.test(chars[0] ?? '') ? `(?<!${LETTER}\\p{M}*)` : '';
-  const after = last.test(chars.at(-1) ?? '') ? `(?!\\p{M}|${LETTER})` : '';
-  return new RegExp(`${before}${phrase}${after}`, 'u').test(text);
+// Where a word starts or ends in the text: no letter, with its marks, before; no letter or mark after; or a change of
+// case that joins two words, as file names do: a lower-case letter before an upper-case one (JohnPayroll), or an
+// acronym before a word (HRPolicy). Sticky and without the `i` flag, which would fold `\p{Lu}` into `\p{Ll}`.
+const opens = new RegExp(`(?<!${LETTER}\\p{M}*)`, 'uy');
+const closes = new RegExp(`(?!\\p{M}|${LETTER})`, 'uy');
+const turns = /(?<=\p{Ll}\p{M}*)(?=\p{Lu})|(?<=\p{Lu}\p{M}*)(?=\p{Lu}\p{M}*\p{Ll})/uy;
+const at = (edge: RegExp, text: string, index: number) => {
+  edge.lastIndex = index;
+  return edge.test(text);
 };
 
-// The text with a blank where a lower-case letter meets an upper-case one, or an acronym a word, as in JohnPayroll or
-// HRPolicy, which file names join.
-const split = (text: string) => text.replace(/(\p{Ll})(?=\p{Lu})|(\p{Lu})(?=\p{Lu}\p{Ll})/gu, '$1$2 ');
-
-// Whether the text holds the term as whole words (words), in any case and accent, also where a change of case in the
-// text joins two words.
+// Whether the text holds the term as whole words, in any case and accent: a word starts just before it and ends just
+// after it, where the term starts or ends with a letter; so `hr` holds in `met hr today`, `hr2` and `HRPolicy` but not
+// in `three`, and `paypal` in `PayPalReport` but not in `paypalreport`. The term's words match as a phrase, each run of
+// blanks between them as any run of blanks or line breaks. Each place the term matches is tried, overlapping ones too.
 export function holds(text: string, term: string) {
   const plain = bare(text);
   const word = bare(term).toLowerCase();
-  return words(plain.toLowerCase(), word) || words(split(plain).toLowerCase(), word);
+  const chars = [...word];
+  const start = first.test(chars[0] ?? '');
+  const end = last.test(chars.at(-1) ?? '');
+  const phrase = word.split(/\s+/).map((part) => part.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\s+');
+  const found = new RegExp(phrase, 'giu');
+  for (let match; (match = found.exec(plain)) !== null; found.lastIndex = match.index + ((match[0].codePointAt(0) ?? 0) > 0xffff ? 2 : 1)) {
+    const after = match.index + match[0].length;
+    if ((!start || at(opens, plain, match.index) || at(turns, plain, match.index)) && (!end || at(closes, plain, after) || at(turns, plain, after))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // The rules under the headings of `rules.md` at the vault's root. No `rules.md` means no rules; any other read error
