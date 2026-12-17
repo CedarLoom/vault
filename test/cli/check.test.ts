@@ -213,3 +213,37 @@ test('cvault check stale report: a note of a kind with staleDays committed that 
   for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'start']]) spawnSync('git', args, { cwd: vault, env });
   expect(check(vault).stdout.split('\n').filter((line) => line.includes('note-stale'))).toEqual(['research/old.md note-stale 2020-01-01']);
 });
+
+test('raw files stay ignored: after init, a rules screen and a daily apply, git status lists no inbox, archive or skipped.log file, and a user .gitignore is only added to', () => {
+  const home = folder();
+  const env = {
+    PATH: process.env.PATH, HOME: home, CVAULT_HOME: join(home, 'config'),
+    GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com',
+    ...(process.env.TZ && { TZ: process.env.TZ }),
+  };
+  const run = (...args: string[]) => spawnSync(process.execPath, [cvault, ...args], { env, encoding: 'utf8' });
+  const vault = join(home, 'vault');
+  const git = (...args: string[]) => spawnSync('git', args, { cwd: vault, env, encoding: 'utf8' }).stdout;
+  mkdirSync(vault);
+  writeFileSync(join(vault, '.gitignore'), 'node_modules\ninbox/');
+  expect(run('init', '--schema', schemaFile, '--vault', vault).status).toBe(0);
+  expect(readFileSync(join(vault, '.gitignore'), 'utf8')).toBe(
+    'node_modules\ninbox/\n# cvault: raw inbox files, their archive and skipped.log stay out of git\n/archive/\n/skipped.log\n',
+  );
+  expect(git('show', '--name-only', '--format=', 'HEAD')).toContain('.gitignore\n');
+
+  writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## Your rules\n\n### No payroll\nSkip: #payroll\n');
+  git('commit', '-qam', 'rules');
+  writeFileSync(join(vault, 'inbox/pay.txt'), 'From #payroll.\n');
+  writeFileSync(join(vault, 'inbox/a.txt'), 'Nothing to keep.\n');
+  expect(run('rules', 'screen').status).toBe(0);
+  writeFileSync(join(home, 'plan.json'), JSON.stringify({ files: [{ file: 'a.txt', source: 'file a.txt 2026-12-17' }], conflicts: [] }));
+  const applied = run('daily', 'apply', join(home, 'plan.json'));
+  expect(applied.status, applied.stderr).toBe(0);
+  expect(globSync('archive/*/a.txt', { cwd: vault })).toHaveLength(1);
+  expect([git('status', '--short'), run('check').stdout]).toEqual(['', expect.not.stringContaining('Uncommitted')]);
+  // A rerun adds nothing.
+  expect(run('ensure').status).toBe(0);
+  expect(git('status', '--short')).toBe('');
+});

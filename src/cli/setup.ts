@@ -3,13 +3,15 @@
 //                                        writes the config once, then creates the vault, its schema.json from the
 //                                        file when it has none, the folders and root files the schema names that are
 //                                        missing, and, where it has none, its git repository with a
-//                                        first commit of its notes and schema.json; without --schema the vault must
+//                                        first commit of its notes, schema.json and .gitignore; the .gitignore
+//                                        keeps inbox/, archive/ and skipped.log out of git (core ignoreRaw); without --schema the vault must
 //                                        hold a schema.json; --git starts one also inside another repository;
 //                                        --profile sets the profile of a new config, personal when left out, or
 //                                        changes it in a config that names the same vault, whose stored profile a
 //                                        rerun without --profile keeps
 //   cvault ensure [--schema <file>]          creates what is missing of the configured vault: its schema.json from the
-//                                        file, then the folders and root files the schema names; prints its path
+//                                        file, then the folders and root files the schema names and the .gitignore
+//                                        lines; prints its path
 //   cvault starter --dir <plugin folder> [add <id>]
 //                                        lists the starters of the plugin folder's starters/, one per line with its notes,
 //                                        or creates the missing notes of one in the vault
@@ -18,7 +20,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  checkVaultPath, createSchema, createStarter, ensureVault, gitStatus, loadSchema, notePaths, parseSchema,
+  checkVaultPath, createSchema, createStarter, ensureVault, gitStatus, ignoreRaw, loadSchema, notePaths, parseSchema,
   privacyWarning, read, type Snapshot, startRepository, starters, vaultFolder,
 } from '../core/index.ts';
 import { Profile } from '../schema/index.ts';
@@ -104,7 +106,14 @@ const init = command('init', 'usage: cvault init --vault <path> [--schema <file>
   // Before the repository, so its first commit holds them; ensureVault confirms a pre-existing schema.json is valid too.
   if (values.schema !== undefined) await createSchema(configHome(), vault, values.schema, { client: 'cvault' });
   ensureVault(vault, configFile());
-  // On stderr: stdout stays the vault path.
+  // On stderr: stdout stays the vault path. A new repository's first commit holds the .gitignore; an existing one gets
+  // it after the config is written, so a team vault commits it only on its review branch.
+  const ignore = async () => {
+    const line = await ignoreRaw(configHome(), vault, { client: 'cvault' });
+    if (line) console.error(line);
+  };
+  const fresh = !existsSync(join(vault, '.git'));
+  if (fresh) await ignore();
   console.error(await repository(vault, values.git === true));
   if (config === null) {
     writeFileSync(configFile(), configJson({ vault, profile: profile ?? 'personal' }), { flag: 'wx' });
@@ -113,6 +122,7 @@ const init = command('init', 'usage: cvault init --vault <path> [--schema <file>
       data.profile = profile;
     });
   }
+  if (!fresh) await ignore();
   const warning = privacyWarning(vault);
   if (warning) console.error(warning);
   return vault;
@@ -124,7 +134,10 @@ const ensure = command('ensure', 'usage: cvault ensure [--schema <file>]', async
   if (file !== undefined) parseSchema(readFileSync(file, 'utf8'), file);
   const vault = vaultFolder(configured().vault, configFile());
   if (file !== undefined) await createSchema(configHome(), vault, file, { client: 'cvault' });
-  return ensureVault(vault, configFile());
+  ensureVault(vault, configFile());
+  const ignore = await ignoreRaw(configHome(), vault, { client: 'cvault' });
+  if (ignore) console.error(ignore);
+  return vault;
 });
 
 const starter = command('starter', 'usage: cvault starter --dir <plugin folder> [add <id>]', async (args) => {

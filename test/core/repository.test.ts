@@ -76,7 +76,7 @@ test('repository: a note an ignore rule matches stays out of the first commit an
   writeFileSync(join(vault, 'projects/other.md'), '# Other\n');
   writeFileSync(join(vault, '.gitignore'), 'other.md\n');
   const first = await startRepository(home, vault, [read(vault, path), read(vault, 'projects/other.md')], { client: 'cvault' });
-  expect(git('show', '--format=%s', '--name-only', first)).toBe('cvault: start the repository with 1 notes\n\nprojects/billing.md\n');
+  expect(git('show', '--format=%s', '--name-only', first)).toBe('cvault: start the repository with 1 notes\n\n.gitignore\nprojects/billing.md\n');
 });
 
 test('repository identity: without a git identity no repository starts and no note changes', async () => {
