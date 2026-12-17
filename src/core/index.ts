@@ -14,7 +14,7 @@ export { prepareVault } from './obsidian.ts';
 export { type FrontMatter, type Note, type Section, parse, serialize } from './note.ts';
 export {
   type AchievementInput, addAchievement, addNote, appendLines, type DecisionInput, findItem, type Found, previewSupersede,
-  type Result, ShapeError, type SupersedePreview, supersedeDecision, type SupersedeResult,
+  type Result, type RewriteChange, rewriteNotes, ShapeError, type SupersedePreview, supersedeDecision, type SupersedeResult,
 } from './ops.ts';
 export { notePaths } from './paths.ts';
 export { checkSchema, keepsNoPersonalData, loadSchema, noteKindOf, parseSchema, type Schema, type VaultRules } from './schema.ts';
