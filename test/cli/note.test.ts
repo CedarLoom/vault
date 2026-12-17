@@ -222,6 +222,8 @@ test('cvault note append refuses a plan that breaks a rule and writes nothing', 
     ['core view', [{ note: 'board.md', heading: 'Board', lines: ['- x'] }], 1, /writes\[0\]\.note: the core writes the view board of board\.md itself/],
     ['heading blank', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ', lines: ['- x'] }], 1, /heading is no ## heading whose text has the heading form/],
     ['heading id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop ^l1a2b3c', lines: ['- x'] }], 1, /heading is no ## heading whose text has the heading form/],
+    ['heading tab id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop\t^l1a2b3c', lines: ['- x'] }], 1, /heading is no ## heading whose text/],
+    ['view line tab id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- x\t^abc123'] }], 1, /lines\[0\] is not of the form/],
     ['view line id', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['- x ^abc123'] }], 1, /lines\[0\] is not of the form/],
     ['view line heading', [{ note: 'log.md', heading: '[2026-12-16] ingest | Shop', lines: ['## [2026-12-16] next'] }], 1, /lines\[0\] is not of the form/],
     ['record heading', [{ note: 'ideas.md', heading: 'Decisions', lines: ['- row'] }], 1, /heading of a record kind, whose section holds records: Decisions/],
@@ -259,15 +261,15 @@ test('cvault note append keeps the line endings of a CRLF note and holds a row b
   const dir = logged();
   const ideas = join(dir, 'vault', 'ideas.md');
   // CRLF, the last row without a line ending; a nested row holds no top-level line.
-  writeFileSync(ideas, '# Ideas\r\n\r\n## Open\r\n\r\n- row\r\n- kept  \r\n- tagged ^u1a2b3\r\n  - nested');
+  writeFileSync(ideas, '# Ideas\r\n\r\n## Open\r\n\r\n- row\r\n- kept  \r\n- tagged ^u1a2b3\r\n- spaced \t ^u2b3c4\r\n- tabbed\t^u3c4d5\r\n  - nested');
   for (const args of [['add', '.'], ['commit', '-q', '-m', 'ideas']]) git(dir, args);
   const result = run(dir, ['note', 'append', '--from', '-'], plan([
-    { note: 'ideas.md', heading: 'Open', lines: ['- kept', '- tagged', '- nested'] },
-    { note: 'ideas.md', heading: 'Later', lines: ['- new'] },
+    { note: 'ideas.md', heading: 'Open', lines: ['- kept', '- tagged', '- spaced', '- tabbed', '- nested'] },
+    { note: 'ideas.md', heading: 'Later', lines: ['- new', '- new'] },
   ]));
   expect([result.stdout, result.stderr, result.status]).toEqual(['changed ideas.md\n', '', 0]);
   expect(readFileSync(ideas, 'utf8')).toBe(
-    '# Ideas\r\n\r\n## Open\r\n\r\n- row\r\n- kept  \r\n- tagged ^u1a2b3\r\n  - nested\r\n- nested\r\n\r\n## Later\r\n\r\n- new\r\n');
+    '# Ideas\r\n\r\n## Open\r\n\r\n- row\r\n- kept  \r\n- tagged ^u1a2b3\r\n- spaced \t ^u2b3c4\r\n- tabbed\t^u3c4d5\r\n  - nested\r\n- nested\r\n\r\n## Later\r\n\r\n- new\r\n');
 });
 
 test('cvault note append takes a plan of 1000 lines', () => {

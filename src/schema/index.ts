@@ -80,7 +80,7 @@ export const VaultSchema = z.strictObject({
         under: z.array(z.string()), empty: z.string().optional(),
         max: z.strictObject({ lines: z.int().positive(), why: z.string() }).optional(),
       }),
-    ]),
+    ], { error: 'a place is { "at": "end" }, { "at": "heading", "title": "<regex>" } or { "under": [...] }' }),
   })).default({}),
   noPersonalData: z.boolean().optional(),
 });

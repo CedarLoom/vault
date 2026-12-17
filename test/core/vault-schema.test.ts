@@ -157,11 +157,11 @@ test('schema.json missing or invalid: a command stops with its message and write
     ],
     [
       () => schemaFile({ kinds, views: { Log: { notes: { path: '^log\\.md$', label: 'the log' }, line: '^- .*$', place: { at: 'middle' } } } }),
-      `${file}: views.Log.place: Invalid input`,
+      `${file}: views.Log.place: a place is { "at": "end" }, { "at": "heading", "title": "<regex>" } or { "under": [...] }`,
     ],
     [
       () => schemaFile({ kinds, views: { Log: { notes: { path: '^log\\.md$', label: 'the log' }, line: '^- .*$', place: { at: 'heading' } } } }),
-      `${file}: views.Log.place: Invalid input`,
+      `${file}: views.Log.place: a place is { "at": "end" }, { "at": "heading", "title": "<regex>" } or { "under": [...] }`,
     ],
     [
       () => schemaFile({ kinds, views: { Log: { notes: { path: '^log\\.md$', label: 'the log' }, line: '^- .*$', place: { at: 'heading', title: '[' } } } }),

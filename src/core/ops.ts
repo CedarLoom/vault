@@ -223,8 +223,9 @@ export function onDisk(folder: string, name: string) {
 // `note append`: adds the lines of `plan`, { "writes": [{ "note": ..., "heading": ..., "lines": [...] }] }, in one batch named `lines` (writeNotes), one commit. A write goes into a note
 // by its vault-relative path as it lands through the folders on disk:
 // - a note a view of the schema placed `at: heading` matches, such as a wiki's index.md or log.md: its lines go under
-//   `## <heading>`, added at the note's end when missing; the heading and each line have the view's line form and no
-//   block id, and a line already in the section as a whole row is skipped; the note must exist, as a starter seeds it;
+//   `## <heading>`, added at the note's end when missing; the heading's text has the view's heading form `title`, each
+//   line its line form, neither a block id, and a line a row of the section holds, without the row's trailing blanks
+//   and block id, is skipped; the note must exist, as a starter seeds it;
 // - else an existing note of a note kind: `heading` is the heading of a record kind, and each line is one record of a
 //   kind under it, with its `(source: ...)`, without a block id; the batch gives each a new block id.
 // A line the section holds is skipped, so a rerun adds nothing. A dry run of the batch runs first, so the screen and the

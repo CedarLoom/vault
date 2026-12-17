@@ -34,8 +34,11 @@ export function rowsOf(text: string) {
 
 // The source the daily run ends a line with; a source with parentheses, such as a link, is no suffix here.
 const SOURCE = / \(source: [^()]*\)$/;
+// A row without its trailing blanks and a block id after a blank or tab, such as `- x ^u1a2b3c`, indentation kept. One
+// blank before the id, not a run, keeps the match linear on a long row.
+const unid = (row: string) => row.trimEnd().replace(/[ \t]\^[A-Za-z0-9-]+$/, '').trimEnd();
 // A heading row without the block id a record heading carries, such as `### 09:30 Sync ^m1a2b3c`.
-export const bare = (row: string) => row.trim().replace(/ \^[A-Za-z0-9-]+$/, '');
+export const bare = (row: string) => unid(row).trimStart();
 
 // Whether a top-level row holds the line, ticked or not: it only has to start with it, as Obsidian Tasks appends the
 // completion date when a task is ticked, and the gateway a block id. The same text from another source counts while
@@ -81,7 +84,7 @@ export function addLines(name: string, text: string, path: string[], add: string
   // Inserts the block at the row, with a blank row before a heading that follows it.
   const put = (at: number, block: string[]) => {
     if (fenced(rows.slice(0, at))) throw new Error(`${name}: the new lines would land inside a code fence that never closes; close it and run again`);
-    if (eol && !text.endsWith('\n')) rows[rows.length - 1] += eol;
+    if (eol && !text.endsWith('\n') && !rows.at(-1)?.endsWith(eol)) rows[rows.length - 1] += eol;
     rows.splice(at, 0, ...[...block, ...(at < rows.length && (rows[at] ?? '').trim() ? [''] : [])].map((row) => row + eol));
   };
   const back = (end: number, from: number) => {
@@ -94,7 +97,8 @@ export function addLines(name: string, text: string, path: string[], add: string
     const depth = heading.indexOf(' ');
     const start = rows.findIndex((r, k) => k >= from && k < to && level[k] === depth && bare(r) === heading);
     if (start < 0) {
-      put(back(to, from), [...path.slice(i).flatMap((h) => ['', h]), '', ...add]);
+      // A line the list names twice goes in once, as under a held heading.
+      put(back(to, from), [...path.slice(i).flatMap((h) => ['', h]), '', ...(exact ? add.filter((line, k) => add.indexOf(line) === k) : unheld([], add))]);
       return `${rows.join('\n')}\n`;
     }
     const end = level.findIndex((l, k) => k > start && l !== null && l > 0 && l <= depth);
@@ -102,9 +106,9 @@ export function addLines(name: string, text: string, path: string[], add: string
     to = end < 0 ? rows.length : end;
   }
   const own = rows.filter((_, k) => k >= from && k < to && level[k] === 0);
-  // A row holds a line as a whole after its trailing blanks, a CR among them, and a block id a user added: as bare,
-  // but an indented row stays indented, so a nested row never holds a top-level line.
-  const whole = own.map((row) => row.trimEnd().replace(/ \^[A-Za-z0-9-]+$/, ''));
+  // A row holds a line as a whole without its trailing blanks, a CR among them, and a block id a user added; an
+  // indented row stays indented, so a nested row never holds a top-level line.
+  const whole = own.map(unid);
   const fresh = exact ? add.filter((line, i) => !whole.includes(line) && add.indexOf(line) === i) : unheld(own, add);
   if (!fresh.length) return text;
   const sub = level.findIndex((l, k) => k >= from && l !== null && l > 0);

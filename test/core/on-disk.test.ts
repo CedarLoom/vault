@@ -13,7 +13,8 @@ vi.mock('node:fs', async (original) => {
   return {
     ...fs,
     readdirSync: (path: string, ...rest: unknown[]) => {
-      const entries = list(path, ...rest);
+      // Sorted, so the vanishing file comes first on any file system.
+      const entries = list(path, ...rest).toSorted();
       const after = fault.afterList;
       fault.afterList = undefined;
       after?.();
