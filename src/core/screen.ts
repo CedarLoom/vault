@@ -6,26 +6,28 @@ import { join } from 'node:path';
 // A rule of `rules.md`: its heading and its `Skip:` terms, lowercase as typed.
 export type Rule = { heading: string; terms: string[] };
 
-// Lowercase in one Unicode form without the accents of combining diacritical marks, so a term matches a text whatever
-// form or accents each was typed in: `jose` holds in `José`, composed or not.
-const fold = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+// The text without the accents of combining diacritical marks, in NFC, so a term matches a text whatever form or
+// accents each was typed in: `jose` holds in `José`, composed or not. NFC joins the other marks again, such as the
+// voicing mark of a kana.
+const bare = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
 
 // Scripts written without blanks between words, and Hangul, whose particles join the word before them: a term in them
 // matches anywhere, as does a term beside them.
 const UNSPACED = '\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}\\p{sc=Thai}\\p{sc=Lao}\\p{sc=Khmer}\\p{sc=Myanmar}';
-// A letter or mark of a script that sets blanks between words: a word is a run of them, so a digit, `_`, a symbol or
-// a blank ends it.
-const LETTER = `(?![${UNSPACED}])[\\p{L}\\p{M}]`;
-const letter = new RegExp(`^${LETTER}$`, 'u');
+// A letter of a script that sets blanks between words: a word is a run of them with their marks, so a digit, `_`, a
+// symbol or a blank ends it.
+const LETTER = `(?![${UNSPACED}])\\p{L}`;
+const first = new RegExp(`^${LETTER}$`, 'u');
+const last = new RegExp(`^(?:${LETTER}|(?![${UNSPACED}])\\p{M})$`, 'u');
 
-// Whether the text holds the term as whole words: no letter just before or after it where the term starts or ends
-// with one, so `hr` holds in `met hr today` and `hr2` but not in `three`. The term's words match as a phrase, each
-// run of blanks between them as any run of blanks or line breaks.
+// Whether the text holds the term as whole words: no letter, with its marks, just before it, and no letter or mark just
+// after it, where the term starts or ends with one; so `hr` holds in `met hr today` and `hr2` but not in `three`. The
+// term's words match as a phrase, each run of blanks between them as any run of blanks or line breaks.
 const words = (text: string, term: string) => {
   const chars = [...term];
   const phrase = term.split(/\s+/).map((part) => part.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\s+');
-  const before = letter.test(chars[0] ?? '') ? `(?<!${LETTER})` : '';
-  const after = letter.test(chars.at(-1) ?? '') ? `(?!${LETTER})` : '';
+  const before = first.test(chars[0] ?? '') ? `(?<!${LETTER}\\p{M}*)` : '';
+  const after = last.test(chars.at(-1) ?? '') ? `(?!\\p{M}|${LETTER})` : '';
   return new RegExp(`${before}${phrase}${after}`, 'u').test(text);
 };
 
@@ -35,7 +37,11 @@ const split = (text: string) => text.replace(/(\p{Ll})(?=\p{Lu})|(\p{Lu})(?=\p{L
 
 // Whether the text holds the term as whole words (words), in any case and accent, also where a change of case in the
 // text joins two words.
-export const holds = (text: string, term: string) => words(fold(text), fold(term)) || words(fold(split(text)), fold(term));
+export function holds(text: string, term: string) {
+  const plain = bare(text);
+  const word = bare(term).toLowerCase();
+  return words(plain.toLowerCase(), word) || words(split(plain).toLowerCase(), word);
+}
 
 // The rules under the headings of `rules.md` at the vault's root. No `rules.md` means no rules; any other read error
 // propagates, so nothing is written or filed unscreened.
