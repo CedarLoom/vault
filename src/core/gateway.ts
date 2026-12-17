@@ -698,13 +698,14 @@ export const breaksSection = (line: string) =>
   /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line) || /^ {0,3}(`{3,}|~{3,})/.test(line) || /^ {0,3}([-=*_])(?:[ \t]*\1)*[ \t]*$/.test(line);
 
 // Why lines under the named `## ` heading of a view placed `at: heading` break its form, as `heading` or `lines[<i>]`
-// with the reason, or undefined. The heading has the view's line form, no block id, trailing blank or closing #s, and
-// is no record kind's heading, whose section holds records. Each line has the form and is no heading row, section break
-// or line with a block id, so a rerun finds it held.
+// with the reason, or undefined. The heading's text has the view's heading form `title`; the heading has no block id,
+// trailing blank or closing #s, and is no record kind's heading, whose section holds records. Each line has the view's
+// line form and is no heading row, section break or line with a block id.
 export function namedViewIssue(schema: Schema, view: string, heading: string, lines: string[]) {
-  const { line: form } = viewSpec(schema, view);
-  if (!/^## [^\s#]/.test(heading) || bare(heading) !== heading || /\s#+$/.test(heading) || !form.test(heading)) {
-    return `heading is no ## heading of the form of the view ${view}, or holds a block id, a trailing blank or closing #s`;
+  const { line: form, place } = viewSpec(schema, view);
+  if (!('title' in place)) return `the view ${view} is not placed at a heading a write names`;
+  if (!/^## [^\s#]/.test(heading) || bare(heading) !== heading || /\s#+$/.test(heading) || !place.title.test(heading.slice(3))) {
+    return `heading is no ## heading whose text has the heading form of the view ${view}, or holds a block id, a trailing blank or closing #s`;
   }
   if (Object.values(schema.kinds).some((spec) => `## ${spec.heading}` === heading)) {
     return `heading is the heading of a record kind, whose section holds records: ${heading.slice(3)}`;
