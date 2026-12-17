@@ -81,6 +81,8 @@ test('a Skip: term matches in any accent, and anywhere in a script written witho
   const jose = [{ heading: 'Jose', terms: ['jose'] }];
   for (const text of ['met Jos\u00e9', 'met Jose\u0301', 'met JOSE']) expect(screen(jose, [text])?.rule).toBe('Jose');
   expect(screen([{ heading: 'Jose', terms: ['jos\u00e9'] }], ['met jose'])?.rule).toBe('Jose');
+  // The modifier apostrophe is a letter of its word: `сім` (seven) is no word of `сімʼя` (family).
+  expect(screen([{ heading: 'Seven', terms: ['\u0441\u0456\u043c'] }], ['\u0441\u0456\u043c\u02bc\u044f'])).toBeUndefined();
   for (const [term, text] of [['\u7d66\u4e0e', '\u7d66\u4e0e\u306e\u4ea4\u6e09'], ['\uc5f0\ubd09', '\uc5f0\ubd09\uc740'], ['\u0e40\u0e07\u0e34\u0e19', '\u0e40\u0e07\u0e34\u0e19\u0e40\u0e14\u0e37\u0e2d\u0e19'], ['hr', 'HR\u306e\u62c5\u5f53'], ['hr', '\u4eba\u4e8b\u304cHR\u90e8'.normalize('NFD')], ['hr', '\u4eba\u4e8b\u304cHR\u90e8'], ['\u30b3\u30fc\u30d2\u30fc', '\u30b3\u30fc\u30d2\u30fcshop']]) {
     expect(screen([{ heading: 'Rule', terms: [term as string] }], [text as string])?.rule).toBe('Rule');
   }
@@ -89,7 +91,12 @@ test('a Skip: term matches in any accent, and anywhere in a script written witho
 test('a Skip: term of several words matches the phrase across any blanks, and a term with a symbol at its end matches', () => {
   const band = [{ heading: 'Pay', terms: ['salary band'] }];
   expect(screen(band, ['the SALARY   band is set'])?.rule).toBe('Pay');
-  for (const text of ['the salary is set', 'band salary', 'salary bands']) expect(screen(band, [text])).toBeUndefined();
+  for (const text of ['the salary is set', 'band salary', 'salary bands', 'salaryband']) expect(screen(band, [text])).toBeUndefined();
+  const named = [{ heading: 'John', terms: ['john smith'] }, { heading: 'HR', terms: ['hr policy'] }];
+  expect(screen(named, ['inbox/JohnSmith_notes.md'])?.rule).toBe('John');
+  expect(screen(named, ['HRPolicy.pdf'])?.rule).toBe('HR');
+  expect(screen(named, ['johnsmith'])).toBeUndefined();
+  expect(screen([{ heading: 'Accent', terms: ['\u0301'] }], ['meeting notes'])).toBeUndefined();
   const symbols = [{ heading: 'Lang', terms: ['c++'] }, { heading: 'Keys', terms: ['sk-ant-'] }];
   expect(screen(symbols, ['wrote C++ code'])?.rule).toBe('Lang');
   expect(screen(symbols, ['key sk-ant-abc'])?.rule).toBe('Keys');
