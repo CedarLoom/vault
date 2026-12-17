@@ -44,7 +44,7 @@
 - Targets: Node.js 26 or later on Linux and macOS. Windows is untested.
 - One config folder (`$CVAULT_HOME`, else `~/.config/cvault`) names one vault. No command reads two vaults.
 - The vault holds the user's notes: code creates what is missing and never overwrites or deletes a line or file there, apart from the in-place edits of Repo rules.
-- The README and the docs site in `site/docs/` list the same commands and status tags: a change to one updates the other.
+- The docs site in `site/docs/` carries the README sections word for word, status tags included: a change to one updates the other.
 - The CedarLoom brand tokens and fonts are an unchanged copy in `brand/`, from the CedarLoom/cedarloom commit that `brand/README.md` names.
 - Clean slate: a change that replaces something removes the old form with every reference to it. No shims, fallbacks to old paths or formats, or commented-out code.
 - The vault path check in `src/core/vault.ts`: [macOS privacy block](docs/agents/macos-privacy.md).
