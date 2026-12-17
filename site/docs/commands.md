@@ -17,6 +17,7 @@ Every command works on the vault the config folder names, apart from `cvault che
 | `cvault starter --dir <product> [add <id>]` | Lists a product's starters, or creates the missing notes of one in one commit | Stable |
 | `cvault note add <path> --from <file\|-> [--json]` | Creates one new note of a kind of `schema.json`, giving each record a block id | Stable |
 | `cvault note append --from <plan.json\|-> [--json]` | Adds record or view lines under `## ` headings of existing notes in one commit | Stable |
+| `cvault source add <file\|-> --to <folder>/[<sub>/]<name> [--json]` | Adds a text file as a new file in a `refuse` folder, such as `sources/`, in one commit | Stable |
 | `cvault add achievement --note <path> ... [--json]` | Adds one achievement line to an existing note | Stable |
 | `cvault decision supersede <id> ... [--yes]` | Previews, then with `--yes` marks a decision superseded and adds its successor | Stable |
 | `cvault forget <people note> [--yes]` | Previews, then with `--yes` deletes a person note; the mentions stay for the user | Stable |
@@ -35,6 +36,8 @@ Every command works on the vault the config folder names, apart from `cvault che
 | `cvault session end` | Leaves a pointer to the ended session in `inbox/`; copies nothing from the transcript | Stable |
 | `cvault obsidian prepare --dir <product>` | Copies a product's Obsidian presets into the vault where none is | Stable |
 
+The rules screen reads `rules.md`: each `Skip: <term>` line is a rule named by the heading above it. It refuses a batch line, and `cvault rules screen` skips an inbox file, that holds the term as a whole word in any case and accent: `Skip: hr` holds in `met HR today` but not in `three`, and `Skip: jose` holds in `José`. A word is a run of letters: a digit, `_`, a symbol, a blank or a change from a lower-case to an upper-case letter ends it, so `Skip: payroll` holds in `Payroll_Q3.pdf`, `payroll2026` and `JohnPayroll`. In Chinese, Japanese, Korean, Thai, Lao, Khmer and Myanmar script a term matches anywhere, as words there have no blanks between them. A term of several words matches as a phrase across any run of blanks or line breaks, and a symbol at its start or end, as in `#payroll` or `sk-ant-`, needs no word boundary there. A plural or other form is another word: list each form on its own `Skip:` line.
+
 The `shared` and `team` profiles are Stable: they ran end to end on two clones of one local remote, including merges of each other's commits, a merge conflict and the `team` refusal on the default branch. They have not yet run against a hosted remote such as GitHub, where `cvault` calls the same git fetch, merge and push. See [Config and profiles](git-and-profiles.md#config-and-profiles).
 
 ## cvault obsidian prepare
@@ -52,6 +55,10 @@ The `shared` and `team` profiles are Stable: they ran end to end on two clones o
 - A note of a note kind of `schema.json` takes record lines: `heading` is a record kind's heading, and each line is one record of a kind under it, with its `(source: ...)` and without a block id. The core gives each a block id. The note must exist (`cvault note add` creates one).
 - A note of a view placed `{ "at": "heading", "title": ... }`, such as a wiki's `index.md` or `log.md`, takes view lines under `## <heading>`. The heading has the form `title`, each line the view's line form, and neither a block id; the heading is no record kind's heading, and a line is no heading. The note must exist (a starter seeds it).
 - A plan holds at most 1000 lines; split a larger one. The screen reads every new line and heading. A line the section holds is skipped, also a view row with trailing blanks or a block id after it, so a rerun adds nothing. A note whose first line ends in CRLF gets CRLF on each line added. A refusal writes nothing: exit 1 for a plan the core refuses by its shape, a rule or a conflict, 2 for a bad call or another error.
+
+## cvault source add
+
+`cvault source add <file|-> --to <folder>/<name>` or `--to <folder>/<sub>/<name>` adds the text of `<file>`, `-` for standard input, as a new file in a folder `schema.json` marks `refuse`, such as a wiki's `sources/`, so a page's citation travels with it in git. The file read stays as it is. The text must be UTF-8 without a NUL byte; the screen reads the path and every line. It never replaces a file, also one whose name differs only in case or Unicode form, refuses a path deeper than one folder below the refused folder, a hidden part and a symbolic link on the way, and makes the one folder below when missing. The file is committed as `cvault: source <path>` and, in a shared vault or on a team review branch, pushed as any batch. It prints `added <path>`, with `--json` `{"source": <path>}`, the path with its folders as the vault names them. A vault that keeps no personal data takes no source in its folder of person notes. Exit 1 for a file that exists, a folder of its path that exists in another case or a rule the screen finds, 2 for a bad call, text that is not UTF-8, a path it refuses or another error; a refusal writes nothing.
 
 ## cvault search
 

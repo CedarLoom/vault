@@ -9,7 +9,7 @@ description: "The vault's schema.json: folders, files, notes, kinds and views."
 The vault's `schema.json` declares, as `src/schema` (`VaultSchema`) checks it, everything the core knows of the vault. The core names no note kind or record kind of its own; only `cvault daily apply` files into the fixed folders of its daily run (`projects/`, `people/`, `daily/`, `research/`).
 
 - `type` and `version`: the product and the schema version, 2. Any other version is refused.
-- `folders`: the top-level folders `cvault init` and `cvault ensure` create, each with optional rules: `refuse` (no write lands there), `forgettable` (the folder of person notes `cvault forget` deletes from) and `noSymlink`.
+- `folders`: the top-level folders `cvault init` and `cvault ensure` create, each with optional rules: `refuse` (no note write lands there; `cvault source add` only adds new files), `forgettable` (the folder of person notes `cvault forget` deletes from) and `noSymlink`.
 - `files`: root files `cvault init` and `cvault ensure` create with the given text when missing. An existing file is never changed.
 - `context`: the root files `cvault session start` prints, in order, after its `vault: <path> (config <file>).` line. A missing file is left out.
 - `properties`: one type per front matter key, as [Obsidian properties](https://obsidian.md/help/properties) type them: `text`, `list`, `number`, `checkbox`, `date` or `datetime`. `cvault check` reports a value of another type as `front-matter-value`.
