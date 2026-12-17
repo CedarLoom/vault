@@ -1,0 +1,44 @@
+filters:
+  and:
+    - file.ext == "md"
+views:
+  - type: table
+    name: Active topics
+    filters:
+      and:
+        - file.inFolder("topics")
+        - 'status == "active"'
+    order:
+      - file.name
+      - status
+      - confidence
+      - updated
+    sort:
+      - property: updated
+        direction: DESC
+  - type: table
+    name: Research
+    filters:
+      and:
+        - file.inFolder("research")
+    order:
+      - file.name
+      - confidence
+      - reviewed
+      - updated
+    sort:
+      - property: reviewed
+        direction: DESC
+  - type: table
+    name: Decisions
+    filters:
+      and:
+        - file.inFolder("decisions")
+    order:
+      - file.name
+      - status
+      - confidence
+      - updated
+    sort:
+      - property: updated
+        direction: DESC
