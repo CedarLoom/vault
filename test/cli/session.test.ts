@@ -237,6 +237,22 @@ test('session edits as read: an edit that lands after the screen read the note s
   expect(readFileSync(join(vault, 'a.md'), 'utf8')).toBe('# a.md\n\nscreened\nlate\n');
 });
 
+test('session edits through a clean filter on a git before 2.42: the commit holds what git add would store', () => {
+  const { vault, git, wrapped } = repo();
+  git(vault, 'config', 'filter.rot.clean', 'tr a-z n-za-m');
+  git(vault, 'config', 'filter.rot.smudge', 'tr a-z n-za-m');
+  mkdirSync(join(vault, 'secret'));
+  writeFileSync(join(vault, '.gitattributes'), 'secret/** filter=rot\n');
+  writeFileSync(join(vault, 'secret/s.md'), '# plan\n');
+  git(vault, 'add', '.');
+  git(vault, 'commit', '-q', '-m', 'secret');
+  writeFileSync(join(vault, 'secret/s.md'), '# plan\n\nnew\n');
+  // git before 2.42 refuses cat-file -Z.
+  expect(wrapped('case " $* " in *" -Z "*) exit 129 ;; esac')).toMatchObject({ stdout: 'secret/s.md\n', status: 0 });
+  expect(git(vault, 'cat-file', '-p', 'HEAD:secret/s.md')).toBe('# cyna\n\narj');
+  expect(git(vault, 'status', '--porcelain')).toBe('');
+});
+
 test('session edits of links, rules and renames: rules.md takes its new rule, a link stays out, a rename names both paths', () => {
   const { vault, dir, git, commit } = repo();
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
