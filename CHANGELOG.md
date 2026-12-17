@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.0](https://github.com/CedarLoom/vault/compare/v0.4.0...v0.5.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** cvault note append keeps CRLF, holds rows by their text and caps a plan ([#49](https://github.com/CedarLoom/vault/issues/49))
+
+### Features
+
+* **cli:** cvault note append adds planned lines under headings of any schema note ([#47](https://github.com/CedarLoom/vault/issues/47)) ([e056c73](https://github.com/CedarLoom/vault/commit/e056c73f8fe07ee979a8ed6ff5db0e7653b1b5f3))
+
+
+### Bug fixes
+
+* **core:** cvault note append keeps CRLF, holds rows by their text and caps a plan ([#49](https://github.com/CedarLoom/vault/issues/49)) ([c835e07](https://github.com/CedarLoom/vault/commit/c835e07e1120b91e862e260cfc2e9e7e3ed13806))
+
 ## [0.4.0](https://github.com/CedarLoom/vault/compare/v0.3.0...v0.4.0) (2026-12-16)
 
 

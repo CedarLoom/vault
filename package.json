@@ -1,6 +1,6 @@
 {
   "name": "@cedarloom/vault",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "The cvault CLI: a write gateway for Markdown vaults in git.",
   "license": "MIT",
   "repository": {
