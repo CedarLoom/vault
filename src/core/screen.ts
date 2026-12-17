@@ -15,11 +15,14 @@ const bare = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g,
 // matches anywhere, as does a term beside them. By script extension, so a sign they share, such as the long vowel mark
 // of katakana, belongs to them.
 const UNSPACED = '\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}\\p{scx=Thai}\\p{scx=Lao}\\p{scx=Khmer}\\p{scx=Myanmar}';
+// Not of those scripts: the modifier apostrophe U+02BC, which Thai lists among its scripts, stays a letter of the word
+// it is in, as in Ukrainian.
+const SPACED = `(?!(?!\\u02bc)[${UNSPACED}])`;
 // A letter of a script that sets blanks between words: a word is a run of them with their marks, so a digit, `_`, a
 // symbol or a blank ends it.
-const LETTER = `(?![${UNSPACED}])\\p{L}`;
-const first = new RegExp(`^${LETTER}$`, 'u');
-const last = new RegExp(`^(?:${LETTER}|(?![${UNSPACED}])\\p{M})$`, 'u');
+const LETTER = `${SPACED}\\p{L}`;
+const letter = new RegExp(`^${LETTER}$`, 'u');
+const last = new RegExp(`^(?:${LETTER}|${SPACED}\\p{M})$`, 'u');
 
 // Where a word starts or ends in the text: no letter, with its marks, before; no letter or mark after; or a change of
 // case that joins two words, as file names do: a lower-case letter before an upper-case one (JohnPayroll), or an
@@ -35,18 +38,24 @@ const at = (edge: RegExp, text: string, index: number) => {
 // Whether the text holds the term as whole words, in any case and accent: a word starts just before it and ends just
 // after it, where the term starts or ends with a letter; so `hr` holds in `met hr today`, `hr2` and `HRPolicy` but not
 // in `three`, and `paypal` in `PayPalReport` but not in `paypalreport`. The term's words match as a phrase, each run of
-// blanks between them as any run of blanks or line breaks. Each place the term matches is tried, overlapping ones too.
+// blanks between them as any run of blanks or line breaks, or as a change of case, so `john smith` holds in
+// `JohnSmith.pdf`. Each place the term matches is tried, overlapping ones too. A change of case counts only at a letter
+// of the term's edge, so a term of marks costs no search back through a run of marks.
 export function holds(text: string, term: string) {
   const plain = bare(text);
   const word = bare(term).toLowerCase();
   const chars = [...word];
-  const start = first.test(chars[0] ?? '');
+  const start = letter.test(chars[0] ?? '');
   const end = last.test(chars.at(-1) ?? '');
-  const phrase = word.split(/\s+/).map((part) => part.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\s+');
-  const found = new RegExp(phrase, 'giu');
+  const turnsAtEnd = letter.test(chars.at(-1) ?? '');
+  const parts = word.split(/\s+/).map((part) => part.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'));
+  const found = new RegExp(parts.join('(\\s*)'), 'giud');
   for (let match; (match = found.exec(plain)) !== null; found.lastIndex = match.index + ((match[0].codePointAt(0) ?? 0) > 0xffff ? 2 : 1)) {
     const after = match.index + match[0].length;
-    if ((!start || at(opens, plain, match.index) || at(turns, plain, match.index)) && (!end || at(closes, plain, after) || at(turns, plain, after))) {
+    const gaps = (match.indices ?? []).slice(1);
+    if ((!start || at(opens, plain, match.index) || at(turns, plain, match.index)) &&
+      (!end || at(closes, plain, after) || (turnsAtEnd && at(turns, plain, after))) &&
+      gaps.every((gap) => gap !== undefined && (gap[1] > gap[0] || at(turns, plain, gap[0])))) {
       return true;
     }
   }
