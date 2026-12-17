@@ -10,8 +10,9 @@
 // <note>:<line> ^<id>` per record and `changed <note>` per other note it changed, or `no new line: the notes hold every
 // line`; with --json the core's result. Exit codes as for `note add`; a plan that is no JSON is a bad call.
 // `cvault note rewrite --from <file|-> [--yes] [--json]`: in a team vault on its review branch, rewrites existing notes
-// in place by a JSON plan, { "writes": [{ "note", "heading", "lines" } | { "note", "property", "value" }] }, through
-// rewriteNotes of src/core. Without --yes it previews: per write `<note> ## <heading>` or `<note> <property>`, then each
+// in place by a JSON plan, { "writes": [{ "note", "heading", "lines" } | { "note", "heading", "remove": true, "keptIn" } |
+// { "note", "property", "value" }] }, through rewriteNotes of src/core. Without --yes it previews: per write
+// `<note> ## <heading>`, with `, kept in <note>` for a removed section, or `<note> <property>`, then each
 // line before as `- <line>` and after as `+ <line>`, and writes nothing; with --yes it writes them in one commit, pushed,
 // and prints the same. With --json the core's result. Exit codes as for `note add`.
 import { readFileSync } from 'node:fs';
@@ -69,7 +70,7 @@ async function note(args: string[]): Promise<number> {
       if (json) console.log(JSON.stringify(result));
       else {
         for (const change of result.changes) {
-          console.log(`${change.note} ${change.heading !== undefined ? `## ${change.heading}` : change.property}`);
+          console.log(`${change.note} ${change.heading !== undefined ? `## ${change.heading}` : change.property}${change.keptIn === undefined ? '' : `, kept in ${change.keptIn}`}`);
           for (const line of change.before) console.log(`- ${line}`);
           for (const line of change.after) console.log(`+ ${line}`);
         }
