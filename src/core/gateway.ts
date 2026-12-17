@@ -91,10 +91,10 @@ function noteParts(vault: string, path: string) {
   return parts;
 }
 
-// The absolute path of a note, by noteParts, in a folder whose real path lies inside the vault's.
 // A missing note keeps its code, so callers that pass file system errors on still do, and names the note, not its real path.
 const missing = (path: string) => Object.assign(new Error(`no note at ${path}`), { code: 'ENOENT' });
 
+// The absolute path of a note, by noteParts, in a folder whose real path lies inside the vault's.
 function locate(vault: string, path: string) {
   noteParts(vault, path);
   const root = realpathSync(vault);
