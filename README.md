@@ -25,11 +25,11 @@ cvault init --vault ~/my-vault --schema /path/to/schema.json
 
 Status tags: **Stable** is covered by the test suite and was run end to end on a fresh vault. **Experimental** is covered by the test suite but not yet run in real use; its row says what is untested, and its behaviour may still change.
 
-Every command works on the vault the config folder names. A bad call prints the command's usage. Exit codes: 0 on success and 2 on a bad call or an error; 1 has one meaning per command, such as a write the core refuses or a search without hits.
+Every command works on the vault the config folder names. A bad call prints the command's usage. Exit codes: 0 on success and 2 on a bad call or an error; 1 has one meaning per command, such as a write the core refuses or a search without hits. A missing or unknown command prints top-level usage and exits 1. `cvault daily apply` still exits 0 when the screen leaves out a line or new note, reporting each omission and any non-fatal warning to stderr.
 
 | Command | What it does | Status |
 | --- | --- | --- |
-| `cvault init --vault <path> [--schema <file>] [--git] [--profile personal\|shared\|team]` | Writes the config, creates the vault, its `schema.json`, folders and root files, and a git repository with a first commit | Stable |
+| `cvault init --vault <path> [--schema <file>] [--git] [--profile personal\|shared\|team]` | Writes the config, creates the vault, its `schema.json`, folders and root files, and starts a git repository with a first commit where none exists. Inside another git repository, `--git` creates the vault repository; without it (or without git or an identity), init creates none and later writes stay uncommitted | Stable |
 | `cvault ensure [--schema <file>]` | Creates what is missing of the configured vault and prints its path | Stable |
 | `cvault starter --dir <product> [add <id>]` | Lists a product's starters, or creates the missing notes of one in one commit | Stable |
 | `cvault note add <path> --from <file\|->` | Creates one new note of a kind of `schema.json`, giving each record a block id | Stable |
@@ -40,7 +40,7 @@ Every command works on the vault the config folder names. A bad call prints the 
 | `cvault get [--json] <id>` | Prints the line that holds a block id | Stable |
 | `cvault search <query> [--notes]` | Searches line records, or with `--notes` note bodies, by a derived SQLite index | Stable |
 | `cvault check [--json]` | Checks the vault by its `schema.json` and changes nothing | Stable |
-| `cvault inbox <project\|general> <file\|folder>... \| --text` | Copies files, or saves standard input, into `inbox/` | Stable |
+| `cvault inbox <project\|general> <file\|folder>...` or `cvault inbox <project\|general> --text` | Copies files, or saves standard input, into `inbox/` | Stable |
 | `cvault rules screen` | Moves each inbox file a `Skip:` rule of `rules.md` names to `inbox/skipped/` and logs it | Stable |
 | `cvault rules audit` | Prints notes that may break a rule and note lines that may hold a secret | Stable |
 | `cvault daily apply <plan.json>` | Files a daily plan's lines, archives its inbox files, runs the Health step and writes the review | Stable |
