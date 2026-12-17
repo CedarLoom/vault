@@ -1368,11 +1368,25 @@ const unignored = (text: string) => {
 // them, else a line for the caller to show, so the setup goes on and the next call tries again: for a .gitignore that
 // is no regular file, such as a link, and for a refusal or failure of createFiles.
 export async function ignoreRaw(home: string, vault: string, options: Pick<Options, 'client' | 'wait' | 'gitTimeout'>) {
-  const file = join(outsideVault(home, vault), '.gitignore');
-  const stat = lstatSync(file, { throwIfNoEntry: false });
   const byHand = `add ${RAW.join(', ')} to it by hand`;
-  if (stat !== undefined && !stat.isFile()) return `git: the vault's .gitignore is no regular file: ${byHand}`;
-  if (stat !== undefined && unignored(readFileSync(file, 'utf8')).length === 0) return undefined;
+  const notFile = `git: the vault's .gitignore is no regular file: ${byHand}`;
+  // A first look without the lock, so a vault whose .gitignore holds the lines takes no lock. One open that follows no
+  // link reads the file it checks.
+  let fd;
+  try {
+    fd = openSync(join(outsideVault(home, vault), '.gitignore'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (code(error) === 'ELOOP') return notFile;
+    if (code(error) !== 'ENOENT') throw error;
+  }
+  if (fd !== undefined) {
+    try {
+      if (!fstatSync(fd).isFile()) return notFile;
+      if (unignored(readFileSync(fd, 'utf8')).length === 0) return undefined;
+    } finally {
+      closeSync(fd);
+    }
+  }
   try {
     await createFiles(home, vault, ['.gitignore'], '.gitignore', () => `${options.client}: .gitignore`, options, (root) => {
       let fd;
