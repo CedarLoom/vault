@@ -458,7 +458,7 @@ test('the Health step makes only its fix, never over a file, reports the other f
   const moved = `- Done H-893b9c55: moved "inbox/notes.txt" to "archive/${day}/notes-1.txt"`;
   const block = after[`daily/${day}.md`].split('### Health\n\n')[1].split('\n');
   assert.deepEqual(block.slice(0, 2), [
-    '- Ok: 9 notes checked, inbox 1 files, 4 findings (cvault check lists them).', moved,
+    '- Ok: 9 notes checked, inbox 1 file, 4 findings (cvault check lists them).', moved,
   ]);
 
   // The next run changes no note either.
@@ -485,7 +485,7 @@ test('a run whose counts did not move writes one Ok line that names the count of
   utimesSync(at('inbox/scan.pdf'), old, old);
   assert.equal(apply({ files: [] }).status, 0);
   assert.equal(apply({ files: [] }).status, 0);
-  assert.equal(readNote(`daily/${today()}.md`).split('### Health\n\n').at(-1).split('\n')[0], '- Ok: 3 notes checked, inbox 1 files, 1 finding (cvault check lists them).');
+  assert.equal(readNote(`daily/${today()}.md`).split('### Health\n\n').at(-1).split('\n')[0], '- Ok: 3 notes checked, inbox 1 file, 1 finding (cvault check lists them).');
 });
 
 test('a processed inbox file stays in inbox/ when archive/ leads out of the vault', () => {
