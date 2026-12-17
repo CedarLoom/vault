@@ -10,6 +10,10 @@ description: "How cvault commits, keeps raw files out of git, and syncs shared a
 
 Raw material stays out of git: `cvault init`, `cvault ensure` and, outside a team vault, `cvault session start` add the lines `/inbox/`, `/archive/` and `/skipped.log` to the vault's `.gitignore` where it lacks them, creating it when missing, and commit it alone as `cvault: .gitignore`. Every line the file has stays. A new repository's first commit holds it. A team vault off its review branch, a repository that cannot commit now, and a `.gitignore` that is a link or cannot be read get no change and a message; the next run tries again, in a team vault `cvault ensure` on its review branch. A user's negation such as `!inbox/` stays in force. A file already in the vault's history stays there.
 
+## Session edits
+
+Edits outside a batch, such as an agent's tick or alias in a session or the user's own in Obsidian, are committed when a session ends: `cvault session end` commits each changed, new or removed note (`.md`) of the vault that git may hold, in one commit `cvault: session edits in <paths>`, under the vault lock, as a batch commits the user's edits before it writes. It runs at every end, also the later ends of a host that ends a session on every turn. Other files and the index's other entries stay as they are. No change, no repository, a merge or rebase in progress, a detached `HEAD` or a missing git identity makes no commit. A team vault commits them only on a review branch; on the default branch the edits stay uncommitted. Nothing is pushed: in a shared or team vault the next batch's push takes the commit along. The screen does not read these edits, as it does not read the user's edits a batch commits.
+
 ## Config and profiles
 
 The config folder is `$CVAULT_HOME`, else `~/.config/cvault`. Its `config.json` names one vault; set `CVAULT_HOME` to another folder for a second vault. `cvault init --profile personal|shared|team` records who uses the vault there; a missing key means `personal`.

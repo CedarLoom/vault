@@ -52,7 +52,7 @@ Every command works on the vault the config folder names. A bad call prints the 
 | `cvault daily transcripts` | Prints session pointers without a transcript path, with the transcript found | Stable |
 | `cvault daily msg <file>` | Prints the strings of an Outlook `.msg` file in `inbox/` (tested on synthetic files only) | Experimental |
 | `cvault session start --schema <file>` | Creates what is missing of the vault, its `schema.json` included, and prints a session's start context: the vault and the root files `schema.json` names | Stable |
-| `cvault session end` | Leaves a pointer to the ended session in `inbox/`; copies nothing from the transcript | Stable |
+| `cvault session end` | Leaves a pointer to the ended session in `inbox/`, copying nothing from the transcript, and commits the vault's changed notes as `cvault: session edits in <paths>` | Stable |
 | `cvault obsidian prepare --dir <product>` | Copies a product's Obsidian presets into the vault where none is | Stable |
 
 The `shared` and `team` profiles are Stable: they ran end to end on two clones of one local remote, including merges of each other's commits, a merge conflict and the `team` refusal on the default branch. They have not yet run against a hosted remote such as GitHub, where `cvault` calls the same git fetch, merge and push. See [Config and profiles](#config-and-profiles).
@@ -100,6 +100,10 @@ The vault's `schema.json` declares, as `src/schema` (`VaultSchema`) checks it, e
 ## Raw files and git
 
 Raw material stays out of git: `cvault init`, `cvault ensure` and, outside a team vault, `cvault session start` add the lines `/inbox/`, `/archive/` and `/skipped.log` to the vault's `.gitignore` where it lacks them, creating it when missing, and commit it alone as `cvault: .gitignore`. Every line the file has stays. A new repository's first commit holds it. A team vault off its review branch, a repository that cannot commit now, and a `.gitignore` that is a link or cannot be read get no change and a message; the next run tries again, in a team vault `cvault ensure` on its review branch. A user's negation such as `!inbox/` stays in force. A file already in the vault's history stays there.
+
+## Session edits
+
+Edits outside a batch, such as an agent's tick or alias in a session or the user's own in Obsidian, are committed when a session ends: `cvault session end` commits each changed, new or removed note (`.md`) of the vault that git may hold, in one commit `cvault: session edits in <paths>`, under the vault lock, as a batch commits the user's edits before it writes. It runs at every end, also the later ends of a host that ends a session on every turn. Other files and the index's other entries stay as they are. No change, no repository, a merge or rebase in progress, a detached `HEAD` or a missing git identity makes no commit. A team vault commits them only on a review branch; on the default branch the edits stay uncommitted. Nothing is pushed: in a shared or team vault the next batch's push takes the commit along. The screen does not read these edits, as it does not read the user's edits a batch commits.
 
 ## Config and profiles
 

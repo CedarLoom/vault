@@ -58,3 +58,102 @@ test('session start context: prints the vault line, then the root files the sche
   const rules = readFileSync(join(vault, 'rules.md'), 'utf8').trim();
   expect(run.stdout).toBe(`vault: ${vault} (config ${join(vault, '../config/config.json')}).\n\nFollow these files in all work on the vault and its notes.\n\n${rules}\n\n# Agents\n\nFile claims under Claims.\n`);
 });
+
+// A vault in a git repository of its own, with a scratch git identity and config, and `cvault session end` on it.
+function repo(config: Record<string, unknown> = {}) {
+  const { vault } = setup(config);
+  const dir = join(vault, '..');
+  writeFileSync(join(dir, 'gitconfig'), '');
+  const env = {
+    PATH: process.env.PATH, HOME: dir, CVAULT_HOME: join(dir, 'config'), GIT_CONFIG_GLOBAL: join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com',
+  };
+  const git = (cwd: string, ...args: string[]) => {
+    const result = spawnSync('git', args, { cwd, env, encoding: 'utf8' });
+    if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  const end = (session: Record<string, unknown> = {}) => spawnSync(process.execPath, [cvault, 'session', 'end'], {
+    env, input: JSON.stringify({ host: 'claude-code', sessionId: 's1', cwd: vault, ...session }), encoding: 'utf8',
+  });
+  for (const name of ['a.md', 'b.md', 'c.md']) writeFileSync(join(vault, name), `# ${name}\n`);
+  writeFileSync(join(vault, 'img.png'), 'png');
+  git(vault, 'init', '-q', '-b', 'main');
+  git(vault, 'add', '.');
+  git(vault, 'commit', '-q', '-m', 'start');
+  return { vault, dir, git, end, head: () => git(vault, 'rev-parse', 'HEAD') };
+}
+
+test('session edits: session end commits the changed, new and removed notes in one commit and leaves other files and the index as they were', () => {
+  const { vault, git, end } = repo();
+  writeFileSync(join(vault, 'a.md'), '# a.md\n\n- [x] ticked\n');
+  writeFileSync(join(vault, 'd.md'), '# d\n');
+  rmSync(join(vault, 'c.md'));
+  writeFileSync(join(vault, 'img.png'), 'png2');
+  writeFileSync(join(vault, 'x.txt'), 'staged\n');
+  git(vault, 'add', 'x.txt');
+  const run = end();
+  expect([run.stdout, run.stderr, run.status]).toEqual(['', '', 0]);
+  expect(git(vault, 'log', '-1', '--format=%s')).toBe('cvault: session edits in a.md, c.md, d.md');
+  expect(git(vault, 'show', '--name-status', '--format=', 'HEAD')).toBe('M\ta.md\nD\tc.md\nA\td.md');
+  // The helper trims the blank that starts the first line, ` M img.png`.
+  expect(git(vault, 'status', '--porcelain=v1', '--untracked-files=all')).toBe('M img.png\nA  x.txt\n?? inbox/' +
+    readdirSync(join(vault, 'inbox'))[0]);
+  expect(git(vault, 'rev-list', '--count', 'HEAD')).toBe('2');
+});
+
+test('no commit: session end commits nothing without a change, a repository, on a merge, on a detached HEAD or off a team review branch', () => {
+  const clean = repo();
+  const start = clean.head();
+  expect(clean.end().status).toBe(0);
+  expect(clean.head()).toBe(start);
+
+  const { vault: bare } = setup({});
+  writeFileSync(join(bare, 'a.md'), '# a\n');
+  const run = spawnSync(process.execPath, [cvault, 'session', 'end'], {
+    env: { PATH: process.env.PATH, HOME: join(bare, '..'), CVAULT_HOME: join(bare, '../config') },
+    input: JSON.stringify({ host: 'claude-code', sessionId: 's1', cwd: bare }), encoding: 'utf8',
+  });
+  expect([run.stderr, run.status]).toEqual(['', 0]);
+  expect(readdirSync(bare)).not.toContain('.git');
+
+  const merging = repo();
+  writeFileSync(join(merging.vault, 'a.md'), '# a.md\n\nedit\n');
+  writeFileSync(join(merging.vault, '.git', 'MERGE_HEAD'), `${merging.head()}\n`);
+  const before = merging.head();
+  expect(merging.end().status).toBe(0);
+  expect(merging.head()).toBe(before);
+
+  const detached = repo();
+  detached.git(detached.vault, 'checkout', '-q', '--detach');
+  writeFileSync(join(detached.vault, 'a.md'), '# a.md\n\nedit\n');
+  const at = detached.head();
+  expect(detached.end().status).toBe(0);
+  expect(detached.head()).toBe(at);
+
+  const team = repo({ profile: 'team' });
+  const remote = join(team.dir, 'remote.git');
+  team.git(team.dir, 'init', '-q', '--bare', '-b', 'main', remote);
+  team.git(team.vault, 'remote', 'add', 'origin', remote);
+  team.git(team.vault, 'push', '-q', '-u', 'origin', 'main');
+  team.git(team.vault, 'remote', 'set-head', 'origin', 'main');
+  writeFileSync(join(team.vault, 'a.md'), '# a.md\n\nedit\n');
+  const main = team.head();
+  expect([team.end().stderr, team.head()]).toEqual(['', main]);
+  team.git(team.vault, 'switch', '-q', '--no-track', '-c', 'review');
+  expect(team.end().status).toBe(0);
+  expect(team.git(team.vault, 'log', '-1', '--format=%s')).toBe('cvault: session edits in a.md');
+  // Nothing is pushed: the remote holds no review branch and main as it was.
+  expect(team.git(remote, 'branch', '--format=%(refname:short)')).toBe('main');
+  expect(team.git(remote, 'rev-parse', 'main')).toBe(main);
+});
+
+test('later end: a host that ends a session on every turn gets one pointer and a commit of the edits at each end', () => {
+  const { vault, git, end } = repo();
+  writeFileSync(join(vault, 'a.md'), '# a.md\n\nfirst\n');
+  expect(end({ once: true }).status).toBe(0);
+  writeFileSync(join(vault, 'b.md'), '# b.md\n\nsecond\n');
+  expect(end({ once: true }).status).toBe(0);
+  expect(git(vault, 'log', '-2', '--format=%s')).toBe('cvault: session edits in b.md\ncvault: session edits in a.md');
+  expect(readdirSync(join(vault, 'inbox'))).toHaveLength(1);
+});

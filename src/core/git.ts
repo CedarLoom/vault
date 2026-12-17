@@ -122,7 +122,13 @@ function leftOut(root: string, timeout: number, path: string, index: Map<string,
 // between its note write and its commit, go into the user's-edits commit of the next batch that writes that note, so a
 // revert of an agent commit never takes them back. Each git call may run `timeout` ms. Known limit: a timeout in the
 // user's-edits commit leaves their edits staged; the next batch that writes the note commits them.
-export function prepare(root: string, paths: string[], client: string, op: string, timeout: number): Base | undefined {
+export const prepare = (root: string, paths: string[], client: string, op: string, timeout: number): Base | undefined =>
+  edits(root, paths, client, timeout, op === 'forget' ? undefined : (edited) => `${client}: the user's edits to ${edited.join(', ')}, before ${op}`);
+
+// The commit of the state of each kept path of `paths` that differs from HEAD, as prepare makes it, with the subject
+// `message` gives for the paths it holds; none for an undefined `message`. Undefined when the repository gets no commit.
+// A branch without a commit first gets `<client>: start the history`.
+function edits(root: string, paths: string[], client: string, timeout: number, message: ((edited: string[]) => string) | undefined): Base | undefined {
   if (uncommittable(root, timeout)) return undefined;
   // The commit of a run's moves (commitMoves) holds no note: it is empty.
   if (paths.length === 0) return { root, kept: [], timeout };
@@ -145,7 +151,7 @@ export function prepare(root: string, paths: string[], client: string, op: strin
   // chunk them when one grows near the argument limit.
   if (kept.length === 0) return { root, kept, timeout };
   if (born.status === 1) commitOnly(root, timeout, `${client}: start the history`, [], true);
-  if (op !== 'forget') {
+  if (message !== undefined) {
     const changed = entries(git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...kept], timeout))
       .length > 0;
     if (changed) {
@@ -153,7 +159,7 @@ export function prepare(root: string, paths: string[], client: string, op: strin
       // A path only the index held is gone with the add; HEAD's and the working tree's remain.
       const mine = kept.filter((path) => existsSync(join(root, path)) || head.has(nfc(path)));
       const edited = mine.length > 0 ? entries(git(root, ['diff', '--cached', '--name-only', '-z', 'HEAD', '--', ...mine], timeout)) : [];
-      if (edited.length > 0) commitOnly(root, timeout, `${client}: the user's edits to ${edited.join(', ')}, before ${op}`, mine);
+      if (edited.length > 0) commitOnly(root, timeout, message(edited), mine);
     }
   }
   return { root, kept, timeout };
@@ -165,6 +171,35 @@ export function commit({ root, kept, timeout }: Base, message: string) {
   add(root, timeout, kept.filter((path) => existsSync(join(root, path)) || run(root, ['ls-files', '--error-unmatch', '--', path], { timeout }).status === 0));
   const tracked = (path: string) => run(root, ['cat-file', '-e', `HEAD:${path}`], { literal: false, timeout }).status === 0;
   commitOnly(root, timeout, message, kept.filter((path) => existsSync(join(root, path)) || tracked(path)), true);
+}
+
+// The notes (`.md`) of the vault `root` whose working-tree state differs from HEAD: changed, new or removed, both paths
+// of a rename, ignored ones left out; none without a repository. As git status names them, so git takes them back.
+export function changedNotes(root: string, timeout: number) {
+  if (!existsSync(join(root, '.git'))) return [];
+  // Not git(), whose trim would cut the blank that starts the first entry.
+  const status = run(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { timeout });
+  if (status.status !== 0) throw new Error(`git status failed in ${root}: ${status.stderr.trim()}`);
+  const fields = entries(status.stdout);
+  const paths = new Set<string>();
+  for (let i = 0; i < fields.length; i++) {
+    const entry = fields[i] as string;
+    const renamed = /[RC]/.test(entry.slice(0, 2));
+    for (const path of [entry.slice(3), ...(renamed ? [fields[++i] ?? ''] : [])]) if (path.endsWith('.md')) paths.add(path);
+  }
+  return [...paths];
+}
+
+// Commits the session's edits: each note of changedNotes as prepare commits the user's edits, in one commit
+// `<client>: session edits in <paths>`. Returns the paths it holds, none when nothing differs from HEAD or the
+// repository gets no commit (uncommittable).
+export function commitSessionEdits(root: string, client: string, timeout: number) {
+  let held: string[] = [];
+  edits(root, changedNotes(root, timeout), client, timeout, (edited) => {
+    held = edited;
+    return `${client}: session edits in ${edited.join(', ')}`;
+  });
+  return held;
 }
 
 // The remote and the remote's branch ref of the current branch's upstream, or undefined when it has none.

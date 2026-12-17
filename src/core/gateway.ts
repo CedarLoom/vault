@@ -19,7 +19,7 @@ import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { profileOf } from './config.ts';
-import { commit, first, GIT_TIMEOUT_MS, prepare, pull, push, review } from './git.ts';
+import { changedNotes, commit, commitSessionEdits, first, GIT_TIMEOUT_MS, prepare, pull, push, review } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { records } from './records.ts';
@@ -775,6 +775,31 @@ export async function supersede(
   const [old, next] = added;
   if (old === undefined || next === undefined) throw new Error(`${note}: supersede returned fewer than two lines`);
   return [old, next];
+}
+
+// Commits the edits of a session that ended, the user's and the agent's, under the vault lock: each changed, new or
+// removed note of the vault that git may hold, in one commit `<client>: session edits in <paths>`, as a batch commits
+// the user's edits before it writes (git.ts commitSessionEdits). Returns the paths committed: none when no note
+// changed, as then it takes no lock, or when the repository gets no commit, as in a vault without one. A team vault
+// commits only on a review branch (git.ts review): off it, as on the remote's default branch, the edits stay as they
+// are. It pushes nothing: the next batch's push takes the commit along. Throws LockError when the lock stays held.
+export async function commitSession(home: string, vault: string, { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Options) {
+  checkClient(client);
+  if (changedNotes(outsideVault(home, vault), gitTimeout).length === 0) return [];
+  const release = await lock(home, wait);
+  try {
+    const root = outsideVault(home, vault);
+    if (profileOf(home) === 'team') {
+      try {
+        if (review(root, gitTimeout) === undefined) return [];
+      } catch {
+        return [];
+      }
+    }
+    return commitSessionEdits(root, client, gitTimeout);
+  } finally {
+    release();
+  }
 }
 
 // Removes the note, after a last check that it is still the note read, as `replace` checks.

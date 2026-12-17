@@ -6,13 +6,14 @@
 //                                           error, such as of the vault's schema.json, goes into that text, so the
 //                                           agent can tell the user.
 //   cvault session end                          reads one session as JSON on stdin, {host, sessionId, transcriptPath, cwd,
-//                                           folders, once}, and leaves one pointer to it in the vault's inbox/.
+//                                           folders, once}, leaves one pointer to it in the vault's inbox/ and commits
+//                                           the vault's changed notes as `cvault: session edits in <paths>`.
 // The pointer names the session and its transcript; it copies nothing from it. The config's sessions key turns both
 // off, or limits them to sessions in listed folders: a session outside gets no context and leaves
 // no pointer, and touches neither the vault nor the config folder. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { createSchema, ensureVault, expandHome, ignoreRaw, isHost, isSessionId, loadSchema, realPath, vaultFolder, writePointer } from '../core/index.ts';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { commitSession, createSchema, ensureVault, expandHome, ignoreRaw, isHost, isSessionId, loadSchema, realPath, vaultFolder, writePointer } from '../core/index.ts';
 import type { Config } from '../schema/index.ts';
 import { configFile, configHome, readConfig, resolveVault } from './config.ts';
 
@@ -84,22 +85,27 @@ function outside(sessions: Config['sessions'], folders: unknown) {
 
 type Ended = { host?: unknown; sessionId?: unknown; transcriptPath?: unknown; cwd?: unknown; folders?: unknown; once?: unknown };
 
-// Leaves one pointer to the session in inbox/, unless the sessions key leaves it out.
+// Leaves one pointer to the session in inbox/, unless the sessions key leaves it out, then commits the vault's changed
+// notes (commitSession), on every end.
 // once: the host ends a session on every turn, so one empty mark per session in <config folder>/<host>/ keeps it to the
 // first pointer. The mark outlives the pointer's move out of inbox/ and keeps the vault untouched.
-function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = false }: Ended) {
+async function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = false }: Ended) {
   const parsed = readConfig();
   if (parsed === null || outside(parsed.sessions, folders)) return;
   const config = resolveVault(parsed);
   if (!isHost(host)) throw new Error(`unusable host: ${JSON.stringify(host)}`);
   if (!isSessionId(sessionId)) throw new Error(`unusable session id: ${JSON.stringify(sessionId)}`);
-  const mark = once === true ? join(configHome(), host, sessionId) : null;
-  // A later end has nothing to write, so it needs no vault.
-  if (mark !== null && existsSync(mark)) return;
   // A missing vault fails before the mark, so the next end after it is back writes the pointer.
   vaultFolder(config.vault, configFile());
+  pointer(config.vault, once === true ? join(configHome(), host, sessionId) : null, { host, sessionId, transcriptPath, cwd });
+  await commitSession(configHome(), config.vault, { client: 'cvault' });
+}
+
+// Writes the session's pointer, unless its mark shows a pointer was written.
+function pointer(vault: string, mark: string | null, session: Parameters<typeof writePointer>[2]) {
+  if (mark !== null && existsSync(mark)) return;
   if (mark !== null) {
-    mkdirSync(join(configHome(), host), { recursive: true });
+    mkdirSync(dirname(mark), { recursive: true });
     try {
       writeFileSync(mark, '', { flag: 'wx' });
     } catch (error) {
@@ -108,7 +114,7 @@ function end({ host, sessionId, transcriptPath, cwd, folders = [cwd], once = fal
     }
   }
   try {
-    writePointer(config.vault, configFile(), { host, sessionId, transcriptPath, cwd });
+    writePointer(vault, configFile(), session);
   } catch (error) {
     // Without its pointer the mark would block every later end of the session.
     if (mark !== null) unlinkSync(mark);
@@ -136,7 +142,7 @@ export async function session(args: string[]): Promise<number> {
     if (starts) {
       const line = await start(schema, input().folders);
       if (line !== '') console.log(line);
-    } else end(input());
+    } else await end(input());
   } catch (error) {
     console.error(`cvault session: ${(error as Error).message}`);
     return 2;
