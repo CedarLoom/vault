@@ -586,8 +586,9 @@ async function batch(
       }
     }
     // The pull request review is a rewrite's guard: it sees only what git commits.
-    if (op === 'rewrite' && list.some((step) => !prepared?.kept.includes(step.path))) {
-      throw new Error(`${note}: a rewrite edits only notes git commits, for the pull request review to see them; the batch wrote nothing`);
+    const out = op === 'rewrite' ? list.filter((step) => !prepared?.kept.includes(step.path)).map((step) => step.path) : [];
+    if (out.length > 0) {
+      throw new Error(`${out.join(', ')}: a rewrite edits and keeps lines only in notes git commits, for the pull request review to see them; the batch wrote nothing`);
     }
     let done = 0;
     let stopped: unknown;
@@ -782,15 +783,17 @@ export async function supersede(
 }
 
 // Rewrites existing notes in place in one batch `rewrite`, only in a team vault on its review branch, where the pull
-// request review guards the edit: `edit(note, text)` returns a note's new text from its text as read, under the lock;
-// `texts()` the new lines the screen reads. Each note must exist, as its path lands on disk (ops.ts rewriteNotes). It
+// request review guards the edit: `edit(note, text, read)` returns a note's new text from its text as read, under the
+// lock, where `read(other)` gives the text of a note of `kept`, which holds lines an edit removes; `texts()` the new lines
+// the screen reads. A batch that changes a note commits each note of `kept` with it, the user's state of it first (git.ts
+// prepare), so the removed lines are in the history it pushes. Each note must exist, as its path lands on disk (ops.ts rewriteNotes). It
 // checks the review branch before a dry run too, so a preview on the default branch is refused as the write would be.
 // Returns each note it changes with its text before and after. Throws, and writes nothing, in another profile, without
 // a repository and off a review branch (git.ts review), and for a note git does not commit, such as an ignored one;
 // ConflictError, and writes nothing, for a note that changed after its first read; the rest is the batch's (batch).
 export async function rewrite(
-  schema: Schema, home: string, vault: string, notes: string[], edit: (note: string, text: string) => string,
-  texts: () => string[], options: Options,
+  schema: Schema, home: string, vault: string, notes: string[], kept: string[],
+  edit: (note: string, text: string, read: (other: string) => string) => string, texts: () => string[], options: Options,
 ) {
   checkClient(options.client);
   const profile = profileOf(home);
@@ -800,14 +803,19 @@ export async function rewrite(
   }
   // The notes as first read: a note that differs under the lock, such as by the merge of the upstream branch, conflicts,
   // so a rewrite never replaces lines nobody previewed.
-  const read = new Map(notes.map((note) => [note, load(locate(outsideVault(home, vault), note), note).text]));
+  const first = new Map(notes.map((note) => [note, load(locate(outsideVault(home, vault), note), note).text]));
   const changes: { note: string; before: string; after: string }[] = [];
-  await batch(schema, home, vault, notes.join(', '), notes, 'rewrite', texts, options, () => {}, (write, root) => {
+  await batch(schema, home, vault, notes.join(', '), [...notes, ...kept], 'rewrite', texts, options, () => {}, (write, root) => {
     changes.length = 0;
-    return notes.flatMap((note): Step[] => {
+    const others = new Map(kept.map((note) => {
+      const file = locate(root, note);
+      return [note, { path: relative(root, file).split(sep).join('/'), text: load(file, note).text }];
+    }));
+    const read = (other: string) => others.get(other)?.text ?? '';
+    const edited = notes.flatMap((note): Step[] => {
       const file = locate(root, note);
       const now = load(file, note);
-      if (now.text !== read.get(note)) throw new ConflictError(`${note} changed after it was read; preview the rewrite again`);
+      if (now.text !== first.get(note)) throw new ConflictError(`${note} changed after it was read; preview the rewrite again`);
       if (write) {
         try {
           accessSync(file, constants.W_OK);
@@ -815,12 +823,14 @@ export async function rewrite(
           throw new Error(`${note} is read-only`);
         }
       }
-      const text = edit(note, now.text);
+      const text = edit(note, now.text, read);
       if (text === now.text) return [];
       const path = relative(root, file).split(sep).join('/');
       changes.push({ note: path, before: now.text, after: text });
       return [{ path, text, added: [], put: () => replace(file, note, text, now.stat) }];
     });
+    if (edited.length === 0) return [];
+    return [...edited, ...[...others.values()].map(({ path, text }) => ({ path, text, added: [], put: () => {} }))];
   });
   return changes;
 }
