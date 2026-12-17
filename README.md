@@ -55,7 +55,7 @@ The `shared` and `team` profiles are Experimental: they are tested against local
 
 ## cvault obsidian prepare
 
-`cvault obsidian prepare --dir <product>` copies every file under `<product>/obsidian/`, subfolders such as `.obsidian/` included (graph colour groups, app settings, Bases views, Canvas files), to the same path in the vault where none is. Dot entries other than the top `.obsidian/` folder are left out. It never overwrites a file, writes through a link or merges settings into a file. A symbolic link in `obsidian/` or on the way in the vault, an unreadable file, or a file that would land in `inbox/`, `archive/` or a folder of `schema.json` (a starter seeds those) refuses the run before any copy.
+`cvault obsidian prepare --dir <product>` copies every file under `<product>/obsidian/`, subfolders such as `.obsidian/` included (graph colour groups, app settings, Bases views, Canvas files), to the same path in the vault where none is. Dot entries other than the top `.obsidian/` folder are left out. It never overwrites a file, writes through a link or merges settings into a file. The files it created go into one commit, `cvault: obsidian presets in <paths>`; a team vault off its review branch refuses the run before any copy. A symbolic link in `obsidian/` or on the way in the vault, an unreadable file, or a file that would land in `inbox/`, `archive/` or a folder of `schema.json` (a starter seeds those) refuses the run before any copy.
 
 ## schema.json
 
@@ -92,6 +92,10 @@ The vault's `schema.json` declares, as `src/schema` (`VaultSchema`) checks it, e
 `cvault check [--json]` checks the configured vault by its `schema.json` and changes nothing. It prints each finding as `<path> <check> <detail>`, then a summary, then `Uncommitted: <n> (<paths>)` when the vault's git tree has uncommitted changes. `--json` prints `{findings, unreadable, notChecked, uncommitted}`. Exit 1 with a finding, 0 without, 2 on a bad call or an error.
 
 `link-broken` names each wikilink or embed target outside fenced and inline code and comments (also over several lines), text values of front matter included, that no file of the vault resolves as Obsidian does: by its path from the vault's top or from the note's folder, else by its file name or the end of its path, with `.md` implied and case ignored ([Obsidian internal links](https://obsidian.md/help/links)). `link-broken` skips a target holding a template variable, such as `{{date}}` ([Templates](https://obsidian.md/help/plugins/templates)), that no file resolves.
+
+## Raw files and git
+
+Raw material stays out of git: `cvault init`, `cvault ensure` and, outside a team vault, `cvault session start` add the lines `/inbox/`, `/archive/` and `/skipped.log` to the vault's `.gitignore` where it lacks them, creating it when missing, and commit it alone as `cvault: .gitignore`. Every line the file has stays. A new repository's first commit holds it. A team vault off its review branch, a repository that cannot commit now, and a `.gitignore` that is a link or cannot be read get no change and a message; the next run tries again, in a team vault `cvault ensure` on its review branch. A user's negation such as `!inbox/` stays in force. A file already in the vault's history stays there.
 
 ## Config and profiles
 

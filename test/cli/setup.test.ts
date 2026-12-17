@@ -33,7 +33,7 @@ test('setup commands: init and ensure create the vault and keep other config key
   expect(init.stderr).toMatch(/^git: started the repository at [0-9a-f]{40}\n$/);
   expect([init.status, init.stdout]).toEqual([0, `${vault}\n`]);
   expect(config()).toEqual({ vault, profile: 'personal' });
-  expect(readdirSync(vault).sort()).toEqual(['.git', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md', 'schema.json']);
+  expect(readdirSync(vault).sort()).toEqual(['.git', '.gitignore', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md', 'schema.json']);
   expect(readFileSync(join(vault, 'goals.md'), 'utf8')).toBe('# Goals\n\nWhat you want to achieve at work, and who should see it.\n');
 
   // ensure recreates what is missing and keeps the user's files; init again with the same vault changes nothing.
@@ -67,7 +67,7 @@ test('schema folders: init creates the folders and root files the schema names, 
   const schema = join(home, 'schema.json');
   writeFileSync(schema, JSON.stringify({ type: 'test', version: 2, kinds: {}, views: {}, folders: { topics: {} }, files: { 'index.md': '# Index\n', 'log.md': '# Log\n' } }));
   expect(run(['init', '--schema', schema, '--vault', vault]).status).toBe(0);
-  expect(readdirSync(vault).sort()).toEqual(['.git', 'index.md', 'log.md', 'schema.json', 'topics']);
+  expect(readdirSync(vault).sort()).toEqual(['.git', '.gitignore', 'index.md', 'log.md', 'schema.json', 'topics']);
   expect([readFileSync(join(vault, 'index.md'), 'utf8'), readFileSync(join(vault, 'log.md'), 'utf8')]).toEqual(['mine\r\n', '# Log\n']);
 });
 
@@ -89,7 +89,7 @@ test('on macOS cvault init prints the privacy warning and sets up the vault', { 
     'the vault is under ~/Documents: macOS privacy protection blocks scheduled jobs there, so a scheduled daily run could not read or write it\n$'));
   expect([init.status, init.stdout]).toEqual([0, `${vault}\n`]);
   expect(config()).toEqual({ vault, profile: 'personal' });
-  expect(readdirSync(vault).sort()).toEqual(['.git', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md', 'schema.json']);
+  expect(readdirSync(vault).sort()).toEqual(['.git', '.gitignore', 'archive', 'daily', 'goals.md', 'inbox', 'people', 'projects', 'research', 'rules.md', 'schema.json']);
 });
 
 test('init takes no second vault and leaves no config behind a vault it cannot create; a bad config stops ensure', () => {
@@ -182,7 +182,7 @@ test('init starts git: a first commit of the vault\'s notes, or why none, and th
   expect([started.status, started.stdout]).toEqual([0, `${vault}\n`]);
   expect(started.stderr).toMatch(/^git: started the repository at [0-9a-f]{40}, without the notes it could not read: projects\/bad\.md \(.+\)\n$/);
   expect(git(vault, 'log', '--format=%s')).toBe('cvault: start the repository with 3 notes');
-  expect(git(vault, 'show', '--name-only', '--format=', 'HEAD').split('\n')).toEqual(['goals.md', 'projects/billing.md', 'rules.md', 'schema.json']);
+  expect(git(vault, 'show', '--name-only', '--format=', 'HEAD').split('\n')).toEqual(['.gitignore', 'goals.md', 'projects/billing.md', 'rules.md', 'schema.json']);
   expect(run(['init', '--schema', schemaFile, '--vault', vault]).stderr).toBe('git: the vault keeps its repository\n');
 
   // No identity: no repository, the reason, and the config all the same.
@@ -217,7 +217,7 @@ test('schema.json init: init --schema writes a missing schema.json and keeps one
 
   expect(run(['init', '--schema', schemaFile, '--vault', '~/brain']).status).toBe(0);
   expect(readFileSync(schema, 'utf8')).toBe(shipped);
-  expect(git('show', '--name-only', '--format=%s', 'HEAD').split('\n')).toEqual(['cvault: start the repository with 2 notes', '', 'goals.md', 'rules.md', 'schema.json']);
+  expect(git('show', '--name-only', '--format=%s', 'HEAD').split('\n')).toEqual(['cvault: start the repository with 2 notes', '', '.gitignore', 'goals.md', 'rules.md', 'schema.json']);
 
   // A schema.json the user changed stays byte for byte.
   const mine = shipped.replace('"type": "second-brain"', '"type": "mine"');

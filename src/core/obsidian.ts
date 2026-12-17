@@ -3,6 +3,7 @@
 // output; no setting is merged into a file the user has.
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createFiles, type Options } from './gateway.ts';
 import { loadSchema } from './schema.ts';
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
@@ -60,10 +61,12 @@ function readRegular(path: string, shown: string) {
 // path checked: one in inbox/, archive/ or a folder of the vault's schema, a symbolic link or no folder on the way
 // in the vault, or a folder at the file's own path refuses the whole run. Folders are made one by one and each file by
 // an exclusive create that follows no link, so an existing file, or a link, at its path is kept and never written
-// through. A copy that fails removes its file and names the files the run created before it. Known limit: another
-// program that swaps a folder for a link between the check and the copy is followed. Throws when `dir` has no
-// obsidian/ folder.
-export function prepareVault(vault: string, dir: string) {
+// through. A copy that fails removes its file and names the files the run created before it. The copies run under the
+// vault lock and the files created are committed in one commit, `<client>: obsidian presets in <paths>`, none when it
+// created none (gateway.ts createFiles); a team vault off its review branch refuses before any copy. `home` is the
+// config folder. Known limit: another program that swaps a folder for a link between the check and the copy is
+// followed. Throws when `dir` has no obsidian/ folder.
+export async function prepareVault(home: string, vault: string, dir: string, options: Pick<Options, 'client' | 'wait' | 'gitTimeout'>) {
   const root = realpathSync(vault);
   if (!lstatSync(join(dir, 'obsidian'), { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`no obsidian/ folder in ${dir}: it must be a folder, not a link`);
@@ -89,44 +92,49 @@ export function prepareVault(vault: string, dir: string) {
     }
     return { rel, parts, bytes: readRegular(join(dir, 'obsidian', ...parts), `obsidian/${rel}`) };
   });
-  const lines = [];
+  const lines: string[] = [];
   const created: string[] = [];
-  for (const { rel, parts, bytes } of plan) {
-    const file = join(root, ...parts);
-    let fd;
-    try {
-      let at = root;
-      for (const part of parts.slice(0, -1)) {
-        at = join(at, part);
+  const missing = (at: string) => plan.filter(({ parts }) => lstatSync(join(at, ...parts), { throwIfNoEntry: false }) === undefined).map(({ rel }) => rel);
+  const copy = () => {
+    for (const { rel, parts, bytes } of plan) {
+      const file = join(root, ...parts);
+      let fd;
+      try {
+        let at = root;
+        for (const part of parts.slice(0, -1)) {
+          at = join(at, part);
+          try {
+            mkdirSync(at);
+          } catch (error) {
+            if (code(error) !== 'EEXIST') throw error;
+          }
+        }
         try {
-          mkdirSync(at);
+          fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o666);
         } catch (error) {
           if (code(error) !== 'EEXIST') throw error;
+          lines.push(`kept ${rel}`);
+          continue;
         }
-      }
-      try {
-        fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o666);
+        try {
+          writeFileSync(fd, bytes);
+        } catch (error) {
+          closeSync(fd);
+          fd = undefined;
+          rmSync(file, { force: true });
+          throw error;
+        }
       } catch (error) {
-        if (code(error) !== 'EEXIST') throw error;
-        lines.push(`kept ${rel}`);
-        continue;
+        throw new Error(`${rel}: ${(error as Error).message}; created before it: ${created.join(', ') || 'none'}`, { cause: error });
+      } finally {
+        if (fd !== undefined) closeSync(fd);
       }
-      try {
-        writeFileSync(fd, bytes);
-      } catch (error) {
-        closeSync(fd);
-        fd = undefined;
-        rmSync(file, { force: true });
-        throw error;
-      }
-    } catch (error) {
-      throw new Error(`${rel}: ${(error as Error).message}; created before it: ${created.join(', ') || 'none'}`, { cause: error });
-    } finally {
-      if (fd !== undefined) closeSync(fd);
+      created.push(rel);
+      lines.push(`created ${rel}`);
     }
-    created.push(rel);
-    lines.push(`created ${rel}`);
-  }
+    return created;
+  };
+  await createFiles(home, vault, missing, 'obsidian', (paths) => `${options.client}: obsidian presets in ${paths.join(', ')}`, options, copy);
   if (readJson(join(root, '.obsidian/core-plugins.json'))?.bases === false) {
     lines.push('Bases is off in .obsidian/core-plugins.json: switch it on under Settings > Core plugins');
   }

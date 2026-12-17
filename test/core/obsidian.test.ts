@@ -23,6 +23,13 @@ async function step(work: () => string | Promise<string>) {
   }
 }
 
+// prepareVault with a config folder of its own, outside the vault, which holds the vault lock.
+function prep(vault: string, plugin: string) {
+  const config = realpathSync(mkdtempSync(join(tmpdir(), 'cvault-config-')));
+  dirs.push(config);
+  return prepareVault(config, vault, plugin, { client: 'cli' });
+}
+
 // A scratch HOME with a plugin folder holding obsidian/.
 function setup() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'second-brain-')));
@@ -52,7 +59,7 @@ function snapshot(dir: string, out: Record<string, [number, string]> = {}) {
 test('a fresh vault gets the two views and the home note, and a rerun changes nothing', async () => {
   const { vaultAt, vault, plugin } = setup();
   vaultAt('~/brain');
-  const prepared = await step(() => prepareVault(vault, plugin));
+  const prepared = await step(() => prep(vault, plugin));
   assert.equal(prepared.status, 0, prepared.stderr);
   assert.equal(prepared.stdout, 'created Home.md\ncreated People.base\ncreated Projects.base\n');
   assert.match(readFileSync(join(vault, 'Projects.base'), 'utf8'), /file\.inFolder\("projects"\)[\s\S]*?views:\n {2}- type: cards\n[^-]*?property: note\.status\n[\s\S]*?- type: table\n/);
@@ -67,7 +74,7 @@ test('a fresh vault gets the two views and the home note, and a rerun changes no
   ]);
 
   const before = snapshot(vault);
-  const again = await step(() => prepareVault(vault, plugin));
+  const again = await step(() => prep(vault, plugin));
   assert.equal(again.status, 0);
   assert.equal(again.stdout, 'kept Home.md\nkept People.base\nkept Projects.base\n');
   assert.deepEqual(snapshot(vault), before);
@@ -82,7 +89,7 @@ test('settings and views the user changed are kept and named, never overwritten'
   writeFileSync(join(vault, 'Home.md'), '# My home\n');
   const before = snapshot(join(vault, '.obsidian'));
 
-  const prepared = await step(() => prepareVault(vault, plugin));
+  const prepared = await step(() => prep(vault, plugin));
   assert.equal(prepared.status, 0, prepared.stderr);
   assert.equal(prepared.stdout, 'kept Home.md\ncreated People.base\nkept Projects.base\nBases is off in .obsidian/core-plugins.json: switch it on under Settings > Core plugins\n');
   assert.equal(readFileSync(join(vault, 'Projects.base'), 'utf8'), 'my own view\n');
@@ -99,14 +106,14 @@ test('obsidian prepare copies every file of obsidian/, subfolders and .obsidian/
   writeFileSync(join(plugin, 'obsidian', 'Topics.base'), 'views:\n  - type: table\n');
   writeFileSync(join(plugin, 'obsidian', '.obsidian', 'graph.json'), '{"colorGroups":[]}\n');
   writeFileSync(join(plugin, 'obsidian', 'maps', 'Map.canvas'), '{"nodes":[],"edges":[]}\n');
-  const prepared = await step(() => prepareVault(vault, plugin));
+  const prepared = await step(() => prep(vault, plugin));
   assert.equal(prepared.stdout, 'created .obsidian/graph.json\ncreated Home.md\ncreated People.base\ncreated Projects.base\n' +
     'created Topics.base\ncreated maps/Map.canvas\n', prepared.stderr);
   assert.equal(readFileSync(join(vault, 'Topics.base'), 'utf8'), 'views:\n  - type: table\n');
   assert.equal(readFileSync(join(vault, '.obsidian', 'graph.json'), 'utf8'), '{"colorGroups":[]}\n');
   assert.equal(readFileSync(join(vault, 'maps', 'Map.canvas'), 'utf8'), '{"nodes":[],"edges":[]}\n');
   const before = snapshot(vault);
-  const again = await step(() => prepareVault(vault, plugin));
+  const again = await step(() => prep(vault, plugin));
   assert.equal(again.stdout, 'kept .obsidian/graph.json\nkept Home.md\nkept People.base\nkept Projects.base\nkept Topics.base\nkept maps/Map.canvas\n');
   assert.deepEqual(snapshot(vault), before);
 });
@@ -125,7 +132,7 @@ test('obsidian prepare never overwrites a file, and refuses a link, a raw folder
   // A link at a file's own path is kept, never written through.
   writeFileSync(join(home, 'mine.md'), '# Mine\n');
   symlinkSync(join(home, 'mine.md'), join(vault, 'Home.md'));
-  const kept = await step(() => prepareVault(vault, plugin));
+  const kept = await step(() => prep(vault, plugin));
   assert.equal(kept.stdout, 'kept .obsidian/app.json\nkept Home.md\ncreated People.base\ncreated Projects.base\n', kept.stderr);
   assert.equal(readFileSync(join(vault, '.obsidian', 'app.json'), 'utf8'), '{"vimMode":true}');
   assert.equal(readFileSync(join(home, 'mine.md'), 'utf8'), '# Mine\n');
@@ -137,7 +144,7 @@ test('obsidian prepare never overwrites a file, and refuses a link, a raw folder
   const before = snapshot(fresh);
   const refused = async (message: string) => {
     const prior = snapshot(fresh);
-    const result = await step(() => prepareVault(fresh, plugin));
+    const result = await step(() => prep(fresh, plugin));
     assert.deepEqual([result.status, result.stderr], [1, `${message}\n`]);
     assert.deepEqual(snapshot(fresh), prior);
   };
@@ -162,7 +169,7 @@ test('obsidian prepare never overwrites a file, and refuses a link, a raw folder
   if (process.getuid?.() !== 0) {
     source('Locked.base', 'views:\n');
     chmodSync(join(plugin, 'obsidian', 'Locked.base'), 0o000);
-    const locked = await step(() => prepareVault(fresh, plugin));
+    const locked = await step(() => prep(fresh, plugin));
     assert.match(locked.stderr, /EACCES/);
     assert.deepEqual(snapshot(fresh), before);
     rmSync(join(plugin, 'obsidian', 'Locked.base'));

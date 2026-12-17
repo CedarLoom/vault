@@ -1,7 +1,7 @@
 // `cvault session start|end`, which a product's hooks run on each host's session start and end.
 //   cvault session start --schema <file>     reads one session as JSON on stdin, {folders}, writes the vault's
 //                                           schema.json from the file when it has none, creates what is missing of
-//                                           the vault, and prints the context it starts with: `vault: <path> (config
+//                                           the vault, its .gitignore lines included outside a team vault, and prints the context it starts with: `vault: <path> (config
 //                                           <file>).`, then the root files the schema's context names, in order. An
 //                                           error, such as of the vault's schema.json, goes into that text, so the
 //                                           agent can tell the user.
@@ -12,7 +12,7 @@
 // no pointer, and touches neither the vault nor the config folder. Exit 0, 2 on a bad call or an error.
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { createSchema, ensureVault, expandHome, isHost, isSessionId, loadSchema, realPath, vaultFolder, writePointer } from '../core/index.ts';
+import { createSchema, ensureVault, expandHome, ignoreRaw, isHost, isSessionId, loadSchema, realPath, vaultFolder, writePointer } from '../core/index.ts';
 import type { Config } from '../schema/index.ts';
 import { configFile, configHome, readConfig, resolveVault } from './config.ts';
 
@@ -49,7 +49,9 @@ async function start(schema: string, folders: unknown) {
     const vault = vaultFolder(resolveVault(parsed).vault, configFile());
     await createSchema(configHome(), vault, schema, { client: 'cvault' });
     ensureVault(vault, configFile());
-    const head = `vault: ${vault} (config ${configFile()}).`;
+    // A team vault gets them from cvault init or ensure: its check of the review branch asks the remote.
+    const ignore = (parsed.profile ?? 'personal') === 'team' ? undefined : await ignoreRaw(configHome(), vault, { client: 'cvault' });
+    const head = `vault: ${vault} (config ${configFile()}).${ignore ? `\n${ignore}` : ''}`;
     const context = guide(vault, loadSchema(vault).context, 9000 - head.length);
     return context === '' ? head : `${head}\n\n${context}`;
   } catch (error) {
