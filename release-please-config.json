@@ -23,7 +23,16 @@
       "initial-version": "0.1.0",
       "extra-files": [
         { "type": "json", "path": "cli/package.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "hosts/plugins.json", "jsonpath": "$.version" }
+        { "type": "json", "path": "hosts/plugins.json", "jsonpath": "$.version" },
+        { "type": "json", "path": ".github/plugin/marketplace.json", "jsonpath": "$.plugins[*].version" },
+        { "type": "json", "path": "packs/second-brain/.antigravity-plugin/plugin.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "packs/second-brain/.claude-plugin/plugin.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "packs/second-brain/.codex-plugin/plugin.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "packs/second-brain/.github/plugin/plugin.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "packs/wiki/.antigravity-plugin/plugin.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "packs/wiki/.claude-plugin/plugin.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "packs/wiki/.codex-plugin/plugin.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "packs/wiki/.github/plugin/plugin.json", "jsonpath": "$.version" }
       ]
     }
   }
