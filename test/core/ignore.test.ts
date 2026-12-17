@@ -69,7 +69,8 @@ test('cvault init under umask 077 creates a .gitignore others can read, so the f
     GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com',
   };
   const vault = join(dir, 'brain');
-  const r = spawnSync('sh', ['-c', 'umask 077 && exec "$0" "$@"', process.execPath, cvault, 'init', '--schema', schemaFile, '--vault', vault], { env, encoding: 'utf8' });
+  // The CLI under umask 077, set in its own process before it loads: argv keeps the CLI's path at [1], as a run of it does.
+  const r = spawnSync(process.execPath, ['--eval', 'process.umask(0o077); await import(process.argv[1]);', cvault, 'init', '--schema', schemaFile, '--vault', vault], { env, encoding: 'utf8' });
   expect(r.status, r.stderr).toBe(0);
   expect(statSync(join(vault, '.gitignore')).mode & 0o777).toBe(0o644);
   expect(spawnSync('git', ['show', '--name-only', '--format=', 'HEAD'], { cwd: vault, env, encoding: 'utf8' }).stdout).toContain('.gitignore\n');
