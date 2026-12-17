@@ -1,5 +1,6 @@
 export {
-  type Added, type Addition, addSource, append, ConflictError, createSchema, ignoreRaw, LockError, type Options, read, RuleError,
+  type Added, type Addition, addSource, append, commitSession, ConflictError, createSchema, heldBack, ignoreRaw, LockError, type Options, read,
+  RuleError,
   type Snapshot, startRepository,
 } from './gateway.ts';
 export { GIT_TIMEOUT_MS, gitStatus, type Uncommitted, uncommitted } from './git.ts';

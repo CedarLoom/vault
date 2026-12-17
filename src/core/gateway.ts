@@ -18,12 +18,12 @@ import {
 import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { profileOf } from './config.ts';
-import { commit, first, GIT_TIMEOUT_MS, prepare, pull, push, review } from './git.ts';
+import { profileOf, readConfig } from './config.ts';
+import { changedNotes, commit, commitSessionEdits, first, GIT_TIMEOUT_MS, prepare, pull, push, review, screenUserEdits } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { records } from './records.ts';
-import { checkSchema, keepsNoPersonalData, meetingOf, parseSchema, type Schema } from './schema.ts';
+import { checkSchema, keepsNoPersonalData, loadSchema, meetingOf, parseSchema, type Schema } from './schema.ts';
 import { breaking, masked, rules } from './screen.ts';
 import { addLines, bare, fenced, rowsOf, sectionRows, unheld } from './sections.ts';
 import { isDate } from './values.ts';
@@ -546,7 +546,11 @@ async function batch(
   }
   if (found) throw new RuleError(found.rule, found.reason);
   validate();
-  if (dryRun) return steps(false, root).flatMap((step) => step.added);
+  if (dryRun) {
+    // The screen of the user's edits the write would commit first (git.ts prepare), so a preview refuses as the write would.
+    if (op !== 'forget') screenUserEdits(root, targets, gitTimeout, userEdits(root, noPersonal !== undefined));
+    return steps(false, root).flatMap((step) => step.added);
+  }
   const shared = profile === 'shared';
   const release = await lock(home, wait);
   let result;
@@ -564,7 +568,8 @@ async function batch(
       throw new Error(`${note}: ${(error as Error).message}; the batch wrote nothing`);
     }
     // Before the write, so an error of git writes nothing.
-    let prepared = list.some((step) => step.keep) ? undefined : prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
+    let prepared = list.some((step) => step.keep) ? undefined :
+      prepare(locked, list.map((step) => step.path), client, op, gitTimeout, userEdits(locked, noPersonal !== undefined));
     const synced = (shared || branch !== undefined) && prepared !== undefined;
     // A review branch without an upstream has nothing to merge: its first push makes it.
     if (synced && prepared && (shared || branch?.upstream)) {
@@ -581,7 +586,7 @@ async function batch(
           throw new ConflictError(`${note}: the merged rules.md refuses a line of the batch, which wrote nothing: run it again`);
         }
         list = steps(true, locked);
-        prepared = prepare(locked, list.map((step) => step.path), client, op, gitTimeout);
+        prepared = prepare(locked, list.map((step) => step.path), client, op, gitTimeout, userEdits(locked, noPersonal !== undefined));
         if (!prepared) throw new Error(`${note}: the merge left the repository unable to commit, and the batch wrote nothing: check git status`);
       }
     }
@@ -782,6 +787,68 @@ export async function supersede(
   return [old, next];
 }
 
+// The first rule a user's edit of the note at `path` breaks, given its text and HEAD's, by the rules of the vault `root`,
+// and whether a new line holds a likely secret or contact detail, which no rule waives: the screen reads the lines HEAD
+// does not hold. rules.md and goals.md at the root, which name the rules, are screened for secrets and contact details
+// only, as the rules audit leaves them out of its rule check.
+function editBreaks(root: string, contacts: boolean) {
+  const ruleSet = rules(root);
+  return (path: string, text: string, head: string | undefined) => {
+    const held = new Set((head ?? '').split(/\r?\n/));
+    const named = path === 'rules.md' || path === 'goals.md';
+    const lines = text.split(/\r?\n/).filter((line) => !held.has(line));
+    const hit = breaking(named ? [] : ruleSet, lines, contacts).values().next().value;
+    return hit && { ...hit, exposes: breaking([], lines, contacts).size > 0 };
+  };
+}
+
+// The screen of the user's edits a batch commits before its write (git.ts prepare): a note whose new lines break a
+// rule refuses the batch with RuleError, which names the note and the rule, never the line.
+function userEdits(root: string, contacts: boolean) {
+  const breaks = editBreaks(root, contacts);
+  return (path: string, text: string, head: string | undefined) => {
+    const hit = breaks(path, text, head);
+    if (hit === undefined) return;
+    // Only a rule of rules.md is the user's to waive: a secret or a contact detail must leave the note.
+    const fix = hit.exposes ? `remove each line with a likely secret or contact detail from ${path} and run again` : 'fix them, or commit them yourself';
+    throw new RuleError(hit.rule, `${path}: your own edits there ${hit.reason}; the batch wrote nothing: ${fix}`);
+  };
+}
+
+// Commits the edits of a session that ended, the user's and the agent's, under the vault lock: each changed, new or
+// removed note of the vault that git may hold, in one commit `<client>: session edits in <paths>`, as a batch commits
+// the user's edits before it writes (git.ts commitSessionEdits). Raw notes in inbox/ and archive/, and person notes in
+// a vault that keeps no personal data, stay out, as no batch commits them. The screen reads each note's lines that
+// HEAD does not hold: a note with a line that breaks a rule stays uncommitted, and stderr names it and the rule.
+// rules.md and goals.md at the root, which name the rules, are screened for secrets and contact details only, as the
+// rules audit leaves them out of its rule check.
+// Returns the paths committed: none when no note changed, as then it takes no lock and reads no schema.json; or when
+// the repository gets no commit, as in a vault without one or without a valid schema.json. A team vault commits only
+// on a review branch (git.ts review, by the remote's default branch as last recorded, with no network call): off it,
+// as on the default branch, the edits stay as they are. It pushes nothing: the next batch's push takes the commit
+// along. The next run commits what stayed. Throws LockError when the lock stays held for `wait` ms.
+export async function commitSession(home: string, vault: string, { client, wait = WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Options) {
+  checkClient(client);
+  if (changedNotes(outsideVault(home, vault), gitTimeout, RAW_FOLDERS).length === 0) return [];
+  const release = await lock(home, wait);
+  try {
+    // Only now, under the lock, so a schema.json changed while the run waited counts.
+    const scope = sessionScope(home, vault, gitTimeout);
+    if (scope === undefined) return [];
+    const root = outsideVault(home, vault);
+    if (!onSessionBranch(home, root, gitTimeout)) return [];
+    const breaks = editBreaks(root, scope.contacts);
+    const screened = (path: string, text: string, head: string | undefined) => {
+      const hit = breaks(path, text, head);
+      if (hit) process.stderr.write(`cvault: ${path} stays uncommitted: ${hit.reason}\n`);
+      return hit === undefined;
+    };
+    return commitSessionEdits(root, client, gitTimeout, scope.leave, screened);
+  } finally {
+    release();
+  }
+}
+
 // Rewrites existing notes in place in one batch `rewrite`, only in a team vault on its review branch, where the pull
 // request review guards the edit: `edit(note, text, read)` returns a note's new text from its text as read, under the
 // lock, where `read(other)` gives the text of a note of `kept`, which holds lines an edit removes; `texts()` the new lines
@@ -833,6 +900,54 @@ export async function rewrite(
     return [...edited, ...[...others.values()].map(({ path, text }) => ({ path, text, added: [], put: () => {} }))];
   });
   return changes;
+}
+
+// Raw notes, which no batch commits.
+const RAW_FOLDERS = ['inbox', 'archive'];
+
+// What a session commit of the vault leaves out and whether it screens contact details, or undefined when no note
+// changed, as then it reads no schema.json, or without a valid schema.json, which the next batch reports, as the
+// person folder is not known.
+function sessionScope(home: string, vault: string, gitTimeout: number) {
+  const root = outsideVault(home, vault);
+  if (changedNotes(root, gitTimeout, RAW_FOLDERS).length === 0) return undefined;
+  let schema;
+  try {
+    schema = loadSchema(root);
+  } catch {
+    return undefined;
+  }
+  const people = keepsNoPersonalData(schema)?.folder;
+  const leave = [...RAW_FOLDERS, ...(people === undefined ? [] : [people.normalize('NFC').toLowerCase()])];
+  return { leave, contacts: keepsNoPersonalData(schema) !== undefined };
+}
+
+// Whether a session commit may commit in the vault `root`: outside a team vault always, in one only on a review branch.
+function onSessionBranch(home: string, root: string, gitTimeout: number) {
+  if (profileOf(home) !== 'team') return true;
+  try {
+    return review(root, gitTimeout, true) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+// The notes a session commit holds back now for a rule, each with the rule's name, never the line: its screen of the
+// notes it would take, read without the lock and committing nothing. None where it would commit nothing, as with the
+// config's sessions key off, where no session end starts one.
+export function heldBack(home: string, vault: string, gitTimeout = GIT_TIMEOUT_MS) {
+  if (readConfig(home)?.sessions === 'off') return [];
+  const scope = sessionScope(home, vault, gitTimeout);
+  const root = outsideVault(home, vault);
+  if (scope === undefined || !onSessionBranch(home, root, gitTimeout)) return [];
+  const breaks = editBreaks(root, scope.contacts);
+  const held: { note: string; rule: string }[] = [];
+  commitSessionEdits(root, 'cvault', gitTimeout, scope.leave, (path, text, head) => {
+    const hit = breaks(path, text, head);
+    if (hit) held.push({ note: path, rule: hit.rule });
+    return hit === undefined;
+  }, true);
+  return held;
 }
 
 // Removes the note, after a last check that it is still the note read, as `replace` checks.
