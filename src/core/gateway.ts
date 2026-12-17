@@ -19,7 +19,7 @@ import { hostname } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { profileOf } from './config.ts';
-import { changedNotes, commit, commitSessionEdits, first, GIT_TIMEOUT_MS, prepare, pull, push, review } from './git.ts';
+import { changedNotes, commit, commitSessionEdits, first, GIT_TIMEOUT_MS, prepare, pull, push, review, screenUserEdits } from './git.ts';
 import { parseLine } from './line.ts';
 import { parse } from './note.ts';
 import { records } from './records.ts';
@@ -546,7 +546,11 @@ async function batch(
   }
   if (found) throw new RuleError(found.rule, found.reason);
   validate();
-  if (dryRun) return steps(false, root).flatMap((step) => step.added);
+  if (dryRun) {
+    // The screen of the user's edits the write would commit first (git.ts prepare), so a preview refuses as the write would.
+    if (op !== 'forget') screenUserEdits(root, targets, gitTimeout, userEdits(root, noPersonal !== undefined));
+    return steps(false, root).flatMap((step) => step.added);
+  }
   const shared = profile === 'shared';
   const release = await lock(home, wait);
   let result;
@@ -796,7 +800,10 @@ function userEdits(root: string, contacts: boolean) {
   const breaks = editBreaks(root, contacts);
   return (path: string, text: string, head: string | undefined) => {
     const hit = breaks(path, text, head);
-    if (hit) throw new RuleError(hit.rule, `${path}: your own edits there ${hit.reason}; the batch wrote nothing: fix them, or commit them yourself`);
+    if (hit === undefined) return;
+    // Only a rule of rules.md is the user's to waive: a secret or a contact detail must leave the note.
+    const fix = /^(secret|personal): /.test(hit.rule) ? `remove that line from ${path} and run again` : 'fix them, or commit them yourself';
+    throw new RuleError(hit.rule, `${path}: your own edits there ${hit.reason}; the batch wrote nothing: ${fix}`);
   };
 }
 
