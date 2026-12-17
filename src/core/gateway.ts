@@ -803,15 +803,18 @@ export async function forget(schema: Schema, home: string, vault: string, snapsh
 // this write only adds a file, never replacing one. It refuses a name its folder holds in any case or Unicode
 // normalization, or a missing folder on its way with such a twin, and a path through a symbolic link, under the lock.
 // The screen reads the path and each line of the text. One batch `source`, committed as `<client>: source <path>` and
-// synced as any batch (batch). Throws ConflictError, and writes nothing, for a name that exists; an error for a path
-// it refuses.
+// synced as any batch (batch). A vault that keeps no personal data takes no source in its folder of person notes.
+// Returns the path written, with its folders as the vault names them. Throws ConflictError, and writes nothing, for a
+// name that exists; an error for a path it refuses.
 export async function addSource(schema: Schema, home: string, vault: string, to: string, text: string, options: Options) {
   checkClient(options.client);
   const parts = noteParts(vault, to, false);
   if (parts.length < 2 || parts.length > 3) throw new Error(`a source goes into a refused folder, as <folder>/<name> or <folder>/<sub>/<name>: ${to}`);
   const fold = (name: string) => name.normalize('NFC').toLowerCase();
   const refused = new Set(schema.refused.map(fold));
-  return batch(schema, home, vault, to, [], 'source', () => [to, ...textLines(text)], options,
+  const people = keepsNoPersonalData(schema)?.folder;
+  let written = to;
+  await batch(schema, home, vault, to, [], 'source', () => [to, ...textLines(text)], options,
     () => wellFormed(to, text),
     (_write, root) => {
       throughLink(root, to, false);
@@ -820,14 +823,19 @@ export async function addSource(schema: Schema, home: string, vault: string, to:
       const path = relative(root, file).split(sep).join('/');
       const top = path.split('/')[0] ?? '';
       if (!refused.has(fold(top))) throw new Error(`${to} lands in ${top}/, a folder the vault's schema.json does not refuse: a source goes into a refused folder`);
+      if (people !== undefined && fold(top) === fold(people)) {
+        throw new Error(`${to} is in ${top}/, the folder of person notes, and this vault keeps no personal data: write it in your personal vault`);
+      }
       // The first part that is missing, a folder or the file itself, must have no twin in its folder on disk.
       const next = missing[0] ?? name;
       if (readdirSync(folder).some((each) => fold(each) === fold(next))) {
         throw new ConflictError(missing.length === 0 ? `${to} exists, in this or another case: a source never replaces a file` :
           `${to}: its folder ${next} exists in another case: write the source into the folder as it is named`);
       }
+      written = path;
       return [{ path, text, added: [], put: () => putNew(folder, missing, file, text, 0o644, to) }];
     });
+  return written;
 }
 
 // One write of a batch of several notes (writeNotes). `fresh` is the text a missing note starts as.

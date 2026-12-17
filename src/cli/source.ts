@@ -1,8 +1,8 @@
 // `cvault source add <file> --to <folder>/[<sub>/]<name> [--json]`: adds the UTF-8 text of `<file>`, `-` for stdin, as
 // a new file in a folder the vault's schema.json refuses writes to, such as sources/, through addSource of src/core,
 // which screens it and commits it in one batch named `source`. The file read stays as it is. It prints `added <path>`;
-// with --json `{ "source": <path> }`. Exit 0 when the file was added, 1 when the core refuses it by a rule or a file
-// that exists, 2 on a bad call, a file that is not UTF-8 text, a path the gateway refuses (outside a refused folder,
+// with --json `{ "source": <path> }`, the path as the vault names its folders. Exit 0 when the file was added, 1 when
+// the core refuses it by a rule, a file that exists or a folder in another case, 2 on a bad call, a file that is not UTF-8 text, a path the gateway refuses (outside a refused folder,
 // deeper than one folder, through a link) or another error.
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -40,8 +40,8 @@ async function source(args: string[]): Promise<number> {
   }
   try {
     const vault = configuredVault();
-    await addSource(loadSchema(vault), configHome(), vault, to, text, writer);
-    console.log(parsed?.values.json ? JSON.stringify({ source: to }) : `added ${to}`);
+    const path = await addSource(loadSchema(vault), configHome(), vault, to, text, writer);
+    console.log(parsed?.values.json ? JSON.stringify({ source: path }) : `added ${path}`);
     return 0;
   } catch (error) {
     console.error(`cvault source add: ${(error as Error).message}`);

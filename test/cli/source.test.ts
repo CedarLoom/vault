@@ -84,4 +84,12 @@ test('source add refuses: an existing name in any case, a folder it does not ref
   const note = run(dir, ['note', 'add', 'sources/new.md', '--from', '-'], '---\nsource: "[[chat]]"\n---\n# New\n');
   expect([note.status, note.stderr]).toEqual([2, "cvault note add: sources/new.md lands in sources/, a folder the vault's schema.json refuses writes to\n"]);
   expect(tree(dir)).toEqual(before);
+  // A vault that keeps no personal data takes no source in its folder of person notes, also one it refuses.
+  const schema = JSON.parse(readFileSync(join(dir, 'vault/schema.json'), 'utf8'));
+  schema.noPersonalData = true;
+  schema.folders.people = { ...schema.folders.people, refuse: true };
+  writeFileSync(join(dir, 'vault/schema.json'), JSON.stringify(schema));
+  refused([clip, '--to', 'people/ann.md'], 2,
+    'people/ann.md is in people/, the folder of person notes, and this vault keeps no personal data: write it in your personal vault');
+  expect(git(dir, ['rev-parse', 'HEAD'])).toBe(head);
 });
