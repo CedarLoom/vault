@@ -174,15 +174,39 @@ function checkIgnore(root: string, timeout: number, paths: string[]) {
 // commit fails: the batch then writes nothing. These commits stay when the batch's own write then fails: they hold
 // only the user's state. Agent lines an earlier batch left without a commit, such as during a merge or after a crash
 // between its note write and its commit, go into the user's-edits commit of the next batch that writes that note, so a
-// revert of an agent commit never takes them back. Each git call may run `timeout` ms. Known limit: a timeout in the
-// user's-edits commit leaves their edits staged; the next batch that writes the note commits them.
-export const prepare = (root: string, paths: string[], client: string, op: string, timeout: number): Base | undefined =>
-  edits(root, paths, client, timeout, op === 'forget' ? undefined : (edited) => `${client}: the user's edits to ${edited.join(', ')}, before ${op}`);
+// revert of an agent commit never takes them back. Before that commit, `screen(path, text, held)` reads each kept note
+// as it is and as HEAD holds it, and throws to refuse it: then git writes nothing. Each git call may run `timeout` ms.
+// Known limits: a timeout in the user's-edits commit leaves their edits staged, and the next batch that writes the
+// note commits them; an edit saved between the screen and the commit goes in unscreened.
+export const prepare = (
+  root: string, paths: string[], client: string, op: string, timeout: number, screen?: (path: string, text: string, held: string | undefined) => void,
+): Base | undefined =>
+  edits(root, paths, client, timeout, op === 'forget' ? undefined : (edited) => `${client}: the user's edits to ${edited.join(', ')}, before ${op}`, screen);
+
+// Gives `screen` each note of `kept` as it is and HEAD's text of it (headTexts), read in one git call.
+function screenRead(root: string, timeout: number, kept: string[], head: Map<string, string>, screen: (path: string, text: string, held: string | undefined) => void) {
+  const texts = headTexts(root, timeout, head, kept);
+  for (const path of kept) {
+    const note = readNote(join(root, path));
+    if (typeof note === 'object') screen(path, note.bytes.toString('utf8'), texts.get(path));
+  }
+}
+
+// The screen of the user's edits prepare runs, without a commit, for a dry run: `screen` gets each note of `paths`
+// git may hold, as prepare gives it, in a repository that can commit.
+export function screenUserEdits(root: string, paths: string[], timeout: number, screen: (path: string, text: string, held: string | undefined) => void) {
+  if (paths.length === 0 || uncommittable(root, timeout)) return;
+  const { head, out } = tree(root, timeout, paths);
+  screenRead(root, timeout, paths.filter((path) => !out(path)), head, screen);
+}
 
 // The commit of the state of each kept path of `paths` that differs from HEAD, as prepare makes it, with the subject
 // `message` gives for the paths it holds; none for an undefined `message`. Undefined when the repository gets no commit.
 // A branch without a commit first gets `<client>: start the history`.
-function edits(root: string, paths: string[], client: string, timeout: number, message: ((edited: string[]) => string) | undefined): Base | undefined {
+function edits(
+  root: string, paths: string[], client: string, timeout: number, message: ((edited: string[]) => string) | undefined,
+  screen?: (path: string, text: string, held: string | undefined) => void,
+): Base | undefined {
   if (uncommittable(root, timeout)) return undefined;
   // The commit of a run's moves (commitMoves) holds no note: it is empty.
   if (paths.length === 0) return { root, kept: [], timeout };
@@ -191,10 +215,12 @@ function edits(root: string, paths: string[], client: string, timeout: number, m
   // shortcut: a batch's paths go to status, diff and commit in one argument list; batches write tens of notes, so
   // chunk them when one grows near the argument limit.
   if (kept.length === 0) return { root, kept, timeout };
+  const changed = message !== undefined &&
+    entries(git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...kept], timeout)).length > 0;
+  // Before the first commit too, so a refused batch leaves no commit behind.
+  if (changed && screen !== undefined) screenRead(root, timeout, kept, head, screen);
   if (!born) commitOnly(root, timeout, `${client}: start the history`, [], true);
   if (message !== undefined) {
-    const changed = entries(git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...kept], timeout))
-      .length > 0;
     if (changed) {
       add(root, timeout, kept.filter((path) => existsSync(join(root, path)) || index.has(nfc(path))));
       // A path only the index held is gone with the add; HEAD's and the working tree's remain.
@@ -242,12 +268,15 @@ export function changedNotes(root: string, timeout: number, leave: string[]) {
   return [...paths].filter((path) => seen.get(path) === 1).sort();
 }
 
-// The texts of HEAD's blobs of `notes`, by path, from one git call, as the working tree holds them: through the smudge
-// filters and line-end conversion git checks the path out with, so a line reads as in the note. A path with a newline,
-// which --batch cannot name, gets none, so all its lines count as new.
-function headTexts(root: string, timeout: number, notes: { id: string; path: string }[]) {
+// The texts of `paths` in HEAD, by path, from one git call, by `head`'s object ids, as the working tree holds them:
+// through the smudge filters and line-end conversion git checks the path out with, so a line reads as in the note. A
+// path HEAD does not hold, or with a newline, which --batch cannot name, gets none, so all its lines count as new.
+function headTexts(root: string, timeout: number, head: Map<string, string>, paths: string[]) {
   const texts = new Map<string, string>();
-  const named = notes.filter(({ path }) => !path.includes('\n'));
+  const named = paths.flatMap((path) => {
+    const id = head.get(nfc(path));
+    return id === undefined || path.includes('\n') ? [] : [{ id, path }];
+  });
   if (named.length === 0) return texts;
   const result = spawnSync('git', ['-C', root, 'cat-file', '--batch', '--filters'], {
     env: { ...scrubbed(), GIT_CEILING_DIRECTORIES: dirname(root) }, input: named.map(({ id, path }) => `${id} ${path}\n`).join(''),
@@ -302,10 +331,7 @@ export function commitSessionEdits(
   // HEAD's texts are read a chunk of notes at a time, so a backlog of large notes never needs them all at once.
   for (let at = 0; at < candidates.length && kept.length < SESSION_NOTES; at += SESSION_NOTES) {
     const chunk = candidates.slice(at, at + SESSION_NOTES);
-    const held = headTexts(root, timeout, chunk.flatMap((path) => {
-      const id = head.get(nfc(path));
-      return id === undefined ? [] : [{ id, path }];
-    }));
+    const held = headTexts(root, timeout, head, chunk);
     for (const path of chunk) {
       if (kept.length === SESSION_NOTES) break;
       const note = readNote(join(root, path));
