@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.0.0](https://github.com/CedarLoom/vault/compare/v0.5.0...v1.0.0) (2026-12-17)
+
+
+### Bug fixes
+
+* **cli:** cvault --help and -h print the usage and the commands ([#57](https://github.com/CedarLoom/vault/issues/57)) ([44a898f](https://github.com/CedarLoom/vault/commit/44a898f2723509c52c044a79d946034528e8edbc))
+* **core:** a batch makes a new folder once when several of its notes share it ([#64](https://github.com/CedarLoom/vault/issues/64)) ([595ce1f](https://github.com/CedarLoom/vault/commit/595ce1f127d4d66d8f4459fb403d4fe1820f166c))
+* **core:** a batch's new notes share a new folder in any case, and a made folder is checked before reuse ([#65](https://github.com/CedarLoom/vault/issues/65)) ([cf01e35](https://github.com/CedarLoom/vault/commit/cf01e3567127b8fce28ff330c29a07866af50c73))
+* **core:** a missing note is named in the error, not its real path ([#55](https://github.com/CedarLoom/vault/issues/55)) ([fd69069](https://github.com/CedarLoom/vault/commit/fd6906937393dea84e05567f1633e43456b88946))
+* **core:** check and Health summaries count one note, finding or file in the singular ([#56](https://github.com/CedarLoom/vault/issues/56)) ([07d5e94](https://github.com/CedarLoom/vault/commit/07d5e946e2fdcf078804f8440b93f5d20dcf3360))
+* **core:** keep raw inbox and archive files out of git and commit the Obsidian presets ([#63](https://github.com/CedarLoom/vault/issues/63)) ([da9642a](https://github.com/CedarLoom/vault/commit/da9642a78e08e5b3ab957d6339e6847c71d5115c))
+
+
+### Documentation
+
+* add the Sponsor badge to the README ([#50](https://github.com/CedarLoom/vault/issues/50)) ([f1ea1d3](https://github.com/CedarLoom/vault/commit/f1ea1d3cfbc6053001d95f975944c3e075fdf0d0))
+* final pass docs, a command table with status tags ([#59](https://github.com/CedarLoom/vault/issues/59)) ([3f32b2b](https://github.com/CedarLoom/vault/commit/3f32b2b2fa5bbc99ea8b84586f15052ead108c0c))
+* GitHub Pages site for vault at /vault/ ([#66](https://github.com/CedarLoom/vault/issues/66)) ([b659906](https://github.com/CedarLoom/vault/commit/b659906431d06386dfb95dea0b4d712e06d5a0fb))
+* the shared and team profiles are Stable ([#68](https://github.com/CedarLoom/vault/issues/68)) ([6d59371](https://github.com/CedarLoom/vault/commit/6d5937148d557c32a6c4496f83666de218185243))
+
 ## [0.5.0](https://github.com/CedarLoom/vault/compare/v0.4.0...v0.5.0) (2026-12-17)
 
 
