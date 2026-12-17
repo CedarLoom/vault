@@ -13,8 +13,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The build, the tests under Vitest from the dev dependencies, and the packed package, on Node.js 26, on Linux.
   tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 26]
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -26,24 +29,28 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.15.0
+          node-version: ${{ matrix.node }}
       - name: Install
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Manifests and hermes sync
+        run: pnpm manifests:check
       - name: Build
         run: pnpm build
+      - name: Packed package smoke test
+        run: |
+          T=$(mktemp -d)
+          trap 'rm -rf "$T"' EXIT
+          pnpm --dir cli pack --pack-destination "$T"
+          npm install --global --ignore-scripts --prefix "$T" "$T"/*.tgz
+          test "$("$T/bin/cvault" --version)" = "$(node -p 'require("./cli/package.json").version')"
+          "$T/bin/cvault" --help >/dev/null
+          HOME="$T" CVAULT_HOME="$T/config" "$T/bin/cvault" init --vault "$T/vault" --mode personal
       - name: Strict TypeScript configs
         run: node .github/scripts/strict-tsconfig.mjs
       - name: Tests
         run: pnpm test
-      # The tarball that release.yml publishes: installed alone, without the repository, cvault runs.
-      - name: The packed package installs and runs alone
-        run: |
-          T=$(mktemp -d)
-          npm pack --pack-destination "$T"
-          npm install --global --prefix "$T" "$T"/*.tgz
-          test "$("$T/bin/cvault" --version)" = "$(node -p 'require("./package.json").version')"
-          export HOME="$T" CVAULT_HOME="$T/config"
-          "$T/bin/cvault" init --vault "$T/vault" --schema test/fixtures/product/schema.json
+      - name: Hermes Python tests
+        run: python3 -m unittest discover -s test/hermes -p 'test_*.py'
 
   # Required check: passes when every needed job passed.
   checks:

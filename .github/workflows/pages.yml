@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'docs/**'
       - 'brand/**'
       - '.github/workflows/pages.yml'
       # packageManager: the pnpm version of the site install.
@@ -13,6 +14,7 @@ on:
   pull_request:
     paths:
       - 'site/**'
+      - 'docs/**'
       - 'brand/**'
       - '.github/workflows/pages.yml'
       - 'package.json'

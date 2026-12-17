@@ -21,8 +21,8 @@ const lightCode = {
 };
 
 const config: Config = {
-  title: 'vault',
-  tagline: 'cvault: the core CLI and write gateway for Markdown vaults in git.',
+  title: 'CedarLoom Vault',
+  tagline: 'cvault CLI, second-brain, and team wiki packs for Hermes Agent, Obsidian, and git.',
   favicon: 'favicon.svg',
   future: {v4: true},
   url: 'https://cedarloom.github.io',
@@ -58,10 +58,12 @@ const config: Config = {
       {name: 'theme-color', content: '#121416', media: '(prefers-color-scheme: dark)'},
     ],
     navbar: {
-      title: 'vault',
+      title: 'CedarLoom Vault',
       items: [
-        {label: 'Commands', to: '/commands', position: 'left'},
-        {label: 'schema.json', to: '/schema', position: 'left'},
+        {label: 'Get started', to: '/get-started', position: 'left'},
+        {label: 'Second brain', to: '/second-brain', position: 'left'},
+        {label: 'Wiki', to: '/wiki', position: 'left'},
+        {label: 'CLI', to: '/cli', position: 'left'},
         {label: 'GitHub', href: repo, position: 'right'},
       ],
     },
@@ -70,9 +72,18 @@ const config: Config = {
         {
           title: 'Docs',
           items: [
-            {label: 'Home', to: '/'},
-            {label: 'Commands', to: '/commands'},
-            {label: 'Git and profiles', to: '/git-and-profiles'},
+            {label: 'Overview', to: '/'},
+            {label: 'Get started', to: '/get-started'},
+            {label: 'CLI reference', to: '/cli'},
+            {label: 'Hermes and security', to: '/hermes-and-security'},
+          ],
+        },
+        {
+          title: 'Packs',
+          items: [
+            {label: 'Second brain', to: '/second-brain'},
+            {label: 'Team wiki', to: '/wiki'},
+            {label: 'Obsidian', to: '/obsidian'},
           ],
         },
         {
@@ -80,15 +91,8 @@ const config: Config = {
           items: [
             {label: 'GitHub', href: repo},
             {label: 'npm', href: 'https://www.npmjs.com/package/@cedarloom/vault'},
-            {label: 'License', href: `${repo}/blob/main/LICENSE`},
-          ],
-        },
-        {
-          title: 'CedarLoom',
-          items: [
             {label: 'CedarLoom', href: 'https://cedarloom.github.io/'},
-            {label: 'second-brain', href: 'https://cedarloom.github.io/second-brain/'},
-            {label: 'Workflow', href: 'https://cedarloom.github.io/cedarloom/'},
+            {label: 'License', href: `${repo}/blob/main/LICENSE`},
           ],
         },
       ],

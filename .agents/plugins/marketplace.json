@@ -1,0 +1,32 @@
+{
+  "name": "cedarloom-knowledge",
+  "interface": {
+    "displayName": "CedarLoom Knowledge"
+  },
+  "plugins": [
+    {
+      "name": "cedarloom-second-brain",
+      "source": {
+        "source": "local",
+        "path": "./packs/second-brain"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "cedarloom-wiki",
+      "source": {
+        "source": "local",
+        "path": "./packs/wiki"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

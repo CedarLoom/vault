@@ -1,0 +1,6 @@
+{
+  "name": "cedarloom-wiki",
+  "displayName": "cedarloom-wiki",
+  "version": "1.0.0",
+  "description": "Team Markdown wiki pack for Hermes Agent, Obsidian, and git with review branches, source screening, and lint."
+}

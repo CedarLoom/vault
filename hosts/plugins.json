@@ -1,0 +1,42 @@
+{
+  "version": "1.0.0",
+  "marketplace": "cedarloom-knowledge",
+  "displayName": "CedarLoom Knowledge",
+  "description": "Personal second brain and team wiki packs for Hermes Agent, Obsidian, and git.",
+  "author": {
+    "name": "CedarLoom",
+    "url": "https://github.com/CedarLoom"
+  },
+  "homepage": "https://cedarloom.github.io/vault/",
+  "repository": "https://github.com/CedarLoom/vault",
+  "license": "MIT",
+  "plugins": [
+    {
+      "name": "cedarloom-second-brain",
+      "path": "packs/second-brain",
+      "description": "Personal Markdown vault pack for Hermes Agent, Obsidian, and git with capture, daily filing, and cited Q&A.",
+      "category": "productivity",
+      "codexCategory": "Productivity",
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "skills": "./skills/",
+      "hasHooks": true,
+      "hookScript": "hooks/hook.mjs"
+    },
+    {
+      "name": "cedarloom-wiki",
+      "path": "packs/wiki",
+      "description": "Team Markdown wiki pack for Hermes Agent, Obsidian, and git with review branches, source screening, and lint.",
+      "category": "productivity",
+      "codexCategory": "Productivity",
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "skills": "./skills/",
+      "hasHooks": false
+    }
+  ]
+}

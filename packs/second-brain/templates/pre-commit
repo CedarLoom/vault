@@ -1,0 +1,3 @@
+#!/bin/sh
+# managed-by: cvault
+exec cvault check --staged

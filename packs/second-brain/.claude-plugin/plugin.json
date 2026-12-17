@@ -1,0 +1,12 @@
+{
+  "name": "cedarloom-second-brain",
+  "version": "1.0.0",
+  "description": "Personal Markdown vault pack for Hermes Agent, Obsidian, and git with capture, daily filing, and cited Q&A.",
+  "author": {
+    "name": "CedarLoom",
+    "url": "https://github.com/CedarLoom"
+  },
+  "homepage": "https://cedarloom.github.io/vault/",
+  "repository": "https://github.com/CedarLoom/vault",
+  "license": "MIT"
+}
