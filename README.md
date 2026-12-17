@@ -13,6 +13,8 @@ npm install --global @cedarloom/vault
 cvault --version
 ```
 
+`cvault --help` lists the commands.
+
 ## Usage
 
 Initialize a vault with a product's `schema.json`, such as the one of CedarLoom/second-brain or CedarLoom/wiki:
