@@ -585,6 +585,10 @@ async function batch(
         if (!prepared) throw new Error(`${note}: the merge left the repository unable to commit, and the batch wrote nothing: check git status`);
       }
     }
+    // The pull request review is a rewrite's guard: it sees only what git commits.
+    if (op === 'rewrite' && list.some((step) => !prepared?.kept.includes(step.path))) {
+      throw new Error(`${note}: a rewrite edits only notes git commits, for the pull request review to see them; the batch wrote nothing`);
+    }
     let done = 0;
     let stopped: unknown;
     try {
@@ -782,7 +786,8 @@ export async function supersede(
 // `texts()` the new lines the screen reads. Each note must exist, as its path lands on disk (ops.ts rewriteNotes). It
 // checks the review branch before a dry run too, so a preview on the default branch is refused as the write would be.
 // Returns each note it changes with its text before and after. Throws, and writes nothing, in another profile, without
-// a repository and off a review branch (git.ts review); the rest is the batch's (batch).
+// a repository and off a review branch (git.ts review), and for a note git does not commit, such as an ignored one;
+// ConflictError, and writes nothing, for a note that changed after its first read; the rest is the batch's (batch).
 export async function rewrite(
   schema: Schema, home: string, vault: string, notes: string[], edit: (note: string, text: string) => string,
   texts: () => string[], options: Options,
@@ -793,12 +798,16 @@ export async function rewrite(
   if (review(outsideVault(home, vault), options.gitTimeout ?? GIT_TIMEOUT_MS) === undefined) {
     throw new Error('a rewrite edits notes in place only in a team vault on its review branch, and the vault has no repository');
   }
+  // The notes as first read: a note that differs under the lock, such as by the merge of the upstream branch, conflicts,
+  // so a rewrite never replaces lines nobody previewed.
+  const read = new Map(notes.map((note) => [note, load(locate(outsideVault(home, vault), note), note).text]));
   const changes: { note: string; before: string; after: string }[] = [];
   await batch(schema, home, vault, notes.join(', '), notes, 'rewrite', texts, options, () => {}, (write, root) => {
     changes.length = 0;
     return notes.flatMap((note): Step[] => {
       const file = locate(root, note);
       const now = load(file, note);
+      if (now.text !== read.get(note)) throw new ConflictError(`${note} changed after it was read; preview the rewrite again`);
       if (write) {
         try {
           accessSync(file, constants.W_OK);

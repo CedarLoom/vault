@@ -187,9 +187,11 @@ test('decision owner: a decision line takes an owner, and a schema that requires
   expect(owners(brain)).toEqual([]);
 });
 
-test('team rewrite refuses another profile, the default branch, no repository, a record section, a block id, a line that ends the section, a missing or mistyped property and a screen hit', async () => {
+test('team rewrite refuses another profile, the default branch, no repository, a note of no kind or view, an ignored note, a record section, a block id, a line that ends the section, a blank first line, a missing or mistyped property and a screen hit', async () => {
   withSchema(vault);
-  mkdirSync(join(vault, 'research'));
+  mkdirSync(join(vault, 'research/drafts'), { recursive: true });
+  writeFileSync(join(vault, '.gitignore'), 'research/drafts/\n');
+  writeFileSync(join(vault, 'research/drafts/d.md'), '# D\n\n## TL;DR\n\nOld.\n');
   const page = '---\nsource: "[[chat]]"\ndate: 2026-12-01\n---\n# Agent\n\n## TL;DR\n\nOld.\n\n## Log\n\n- 2026-12-01 Started (source: chat)\n\n## Refs\n\n- a link ^r1a2b3c\n';
   writeFileSync(join(vault, 'research/agent.md'), page);
   writeFileSync(join(vault, 'rules.md'), '# Rules\n\n## No payroll\nSkip: #payroll\n');
@@ -206,6 +208,12 @@ test('team rewrite refuses another profile, the default branch, no repository, a
   await refused({ heading: 'TL;DR', lines: ['x ^n1a2b3c'] }, /a new line of ## TL;DR holds a block id/);
   await refused({ heading: 'TL;DR', lines: ['## Next'] }, /would end the section/);
   await refused({ heading: 'TL;DR', lines: ['```js'] }, /would end the section/);
+  await refused({ heading: 'TL;DR', lines: ['Summary', '---'] }, /would end the section/);
+  await refused({ heading: 'TL;DR', lines: ['^n1a2b3c'] }, /a new line of ## TL;DR holds a block id/);
+  await refused({ heading: 'TL;DR', lines: ['', 'x'] }, /the first and last not blank/);
+  await refused({ note: 'rules.md', heading: 'No payroll', lines: ['Skip: nothing'] }, /matches no note kind and no view/);
+  await refused({ note: 'research/drafts/d.md', heading: 'TL;DR', lines: ['x'] }, /edits only notes git commits/);
+  expect(readFileSync(join(vault, 'research/drafts/d.md'), 'utf8')).toBe('# D\n\n## TL;DR\n\nOld.\n');
   await refused({ heading: 'Missing', lines: ['x'] }, /has no ## Missing section/);
   await refused({ property: 'project', value: 'x' }, /has no property project/);
   await refused({ property: 'date', value: 'soon' }, /date takes no such value/);
@@ -223,4 +231,22 @@ test('team rewrite refuses another profile, the default branch, no repository, a
   await expect(rewriteNotes(home, vault, { writes: [{ note: 'research/agent.md', heading: 'TL;DR', lines: ['x'] }] }, { client: 'cli' }))
     .rejects.toThrow(/the vault has no repository/);
   expect(readFileSync(join(vault, 'research/agent.md'), 'utf8')).toBe(page);
+});
+
+test('team rewrite of a note the merge of the review branch changes conflicts and replaces no line nobody read', async () => {
+  withSchema(vault);
+  mkdirSync(join(vault, 'research'));
+  writeFileSync(join(vault, 'research/agent.md'), '# Agent\n\n## TL;DR\n\nOld.\n');
+  git(vault, 'add', '.');
+  git(vault, 'commit', '-q', '-m', 'page');
+  git(vault, 'switch', '-q', '-c', 'riya-wiki');
+  git(vault, 'push', '-q', '-u', 'origin', 'riya-wiki');
+  git(other, 'fetch', '-q');
+  git(other, 'switch', '-q', 'riya-wiki');
+  writeFileSync(join(other, 'research/agent.md'), '# Agent\n\n## TL;DR\n\nOld.\nTheirs.\n');
+  git(other, 'commit', '-q', '-am', 'theirs');
+  git(other, 'push', '-q');
+  await expect(rewriteNotes(home, vault, { writes: [{ note: 'research/agent.md', heading: 'TL;DR', lines: ['New.'] }] }, { client: 'cli' }))
+    .rejects.toThrow(/research\/agent.md changed after it was read/);
+  expect(readFileSync(join(vault, 'research/agent.md'), 'utf8')).toBe('# Agent\n\n## TL;DR\n\nOld.\nTheirs.\n');
 });

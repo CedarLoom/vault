@@ -471,7 +471,9 @@ export type RewriteChange = { note: string; heading?: string; property?: string;
 
 const lineEnd = (row: string) => /\r?\n$/.exec(row)?.[0] ?? '';
 const untrail = (row: string) => row.replace(/\r?\n$/, '');
-const BLOCK_ID = /[ \t]\^[A-Za-z0-9-]+\s*$/;
+const BLOCK_ID = /(?:^|[ \t])\^[A-Za-z0-9-]+\s*$/;
+// A setext underline: under a line of text it makes that line a heading of level 1 or 2.
+const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 
 // The text of `note` with the lines of its one `## <heading>` section, from the heading to the next heading of level 1
 // or 2, replaced by `lines`: its leading and trailing blank lines, the heading and every other byte stay. Throws
@@ -493,7 +495,8 @@ function rewriteSection(schema: Schema, note: string, text: string, heading: str
   if (rows.some((row) => BLOCK_ID.test(row))) throw new ShapeError(`${note}: ## ${heading} holds a line with a block id, which a rewrite never changes`);
   if (lines.some((line) => BLOCK_ID.test(line))) throw new ShapeError(`${note}: a new line of ## ${heading} holds a block id`);
   const probe = parse(`## ${heading}\n${lines.join('\n')}\n`);
-  if (probe.fence !== undefined || probe.sections.slice(1).some((section) => section.level <= 2)) {
+  const underlined = lines.some((line, i) => i > 0 && UNDERLINE.test(line) && lines[i - 1]!.trim() !== '');
+  if (underlined || probe.fence !== undefined || probe.sections.slice(1).some((section) => section.level <= 2)) {
     throw new ShapeError(`${note}: the new lines of ## ${heading} hold a heading of level 1 or 2 or an open code fence, which would end the section`);
   }
   const blank = (row: string) => untrail(row).trim() === '';
@@ -504,12 +507,16 @@ function rewriteSection(schema: Schema, note: string, text: string, heading: str
   const eol = lineEnd(own.heading) || lineEnd(rows[0] ?? '') || '\n';
   const last = rows.at(-1);
   const added = lines.map((line) => `${line}${eol}`);
+  // A section of blank lines keeps them before the new lines, and one after when a section follows.
+  const after = lead === rows.length && end < parsed.sections.length ? [eol] : rows.slice(trail);
+  // A kept blank line at the note's end gets its line end, so the first new line starts a line of its own.
+  const before = rows.slice(0, lead).map((row) => (lineEnd(row) === '' ? `${row}${eol}` : row));
   // A note that ends in the section without a final newline keeps ending without one.
   if (trail === rows.length && (last === undefined ? lineEnd(own.heading) === '' : lineEnd(last) === '')) {
     added[added.length - 1] = untrail(added.at(-1) ?? '');
   }
   const heads = lineEnd(own.heading) === '' ? `${own.heading}${eol}` : own.heading;
-  parsed.sections.splice(start, end - start, { ...own, heading: heads, lines: [...rows.slice(0, lead), ...added, ...rows.slice(trail)] });
+  parsed.sections.splice(start, end - start, { ...own, heading: heads, lines: [...before, ...added, ...after] });
   return { text: serialize(parsed), change: { note, heading, before: rows.slice(lead, trail).map(untrail), after: lines } };
 }
 
@@ -526,7 +533,8 @@ function rewriteProperty(schema: Schema, note: string, text: string, property: s
   const from = front.lines.findIndex((row, i) => i > 0 && i < front.lines.length - 1 && new RegExp(`^${escaped}:(?:[ \\t]|$)`).test(untrail(row)));
   if (from === -1) throw new ShapeError(`${note}: the property ${property} is no plain \`${property}:\` line of its front matter`);
   let to = from + 1;
-  while (to < front.lines.length - 1 && /^(?:[ \t]|-(?:[ \t]|$))/.test(untrail(front.lines[to]!))) to++;
+  // An indented comment ends the value's lines, so it stays; a value that goes on after it fails the check below.
+  while (to < front.lines.length - 1 && /^(?:[ \t](?![ \t]*#)|-(?:[ \t]|$))/.test(untrail(front.lines[to]!))) to++;
   const eol = lineEnd(front.lines[from]!) || '\n';
   const written = stringify({ [property]: value }, { lineWidth: 0 }).replace(/\n$/, '').split('\n').map((row) => `${row}${eol}`);
   const lines = [...front.lines.slice(0, from), ...written, ...front.lines.slice(to)];
@@ -577,6 +585,11 @@ export async function rewriteNotes(home: string, vault: string, plan: unknown, o
     const { folder, missing, name: wanted } = locateNew(root, w2.note as string);
     if (missing.length > 0 || !existsSync(join(folder, wanted))) throw new ShapeError(`${at}.note is missing: a rewrite edits an existing note: ${w2.note as string}`);
     const note = relative(root, join(folder, onDisk(folder, wanted))).split(sep).join('/');
+    // Notes the schema shapes only: never rules.md, which screens every later batch, nor raw inbox or archive files.
+    const views = Object.values(schema.views).some((spec) => spec.notes.path.test(note.normalize('NFC')));
+    if (noteKindOf(schema, note) === undefined && !views) {
+      throw new ShapeError(`${at}.note matches no note kind and no view of the vault's schema.json: ${note}`);
+    }
     if (keys === 'note,property,value') {
       const property = oneLine(w2.property, `${at}.property`);
       const plain = (one: unknown) => one === null || ['string', 'number', 'boolean'].includes(typeof one);
@@ -586,7 +599,10 @@ export async function rewriteNotes(home: string, vault: string, plan: unknown, o
       if (typeof w2.value === 'string') oneLine(w2.value, `${at}.value`, true);
       return { note, property, value: w2.value };
     }
-    if (!Array.isArray(w2.lines) || w2.lines.length === 0) throw new ShapeError(`${at}.lines holds at least one line`);
+    // The section keeps its own blank lines at its start and end, so a rerun of the plan changes nothing.
+    if (!Array.isArray(w2.lines) || w2.lines.length === 0 || [w2.lines[0], w2.lines.at(-1)].some((line) => typeof line === 'string' && line.trim() === '')) {
+      throw new ShapeError(`${at}.lines holds at least one line, the first and last not blank`);
+    }
     count += w2.lines.length;
     if (count > PLAN_LINES) throw new ShapeError(`a plan holds more than ${PLAN_LINES} lines: split it into several plans`);
     return { note, heading: oneLine(w2.heading, `${at}.heading`), lines: w2.lines.map((line: unknown, j) => oneLine(line, `${at}.lines[${j}]`, true)) };
@@ -594,7 +610,7 @@ export async function rewriteNotes(home: string, vault: string, plan: unknown, o
   const apply = (note: string, text: string, changes?: RewriteChange[]) => writes.filter((write) => write.note === note).reduce((now, write) => {
     const done = 'heading' in write ? rewriteSection(schema, note, now, write.heading, write.lines) :
       rewriteProperty(schema, note, now, write.property, write.value);
-    changes?.push(done.change);
+    if (done.text !== now) changes?.push(done.change);
     return done.text;
   }, text);
   const texts = () => writes.flatMap((write) => ('heading' in write ? [write.heading, ...write.lines] : [write.property, stringify(write.value)]));
