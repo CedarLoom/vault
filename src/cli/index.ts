@@ -30,9 +30,14 @@ export async function run(argv: string[]): Promise<number> {
     console.log(version);
     return 0;
   }
+  const usage = `usage: cvault --version | cvault --help | cvault <command>\ncommands: ${[...commands.keys()].join(', ')}`;
+  if (name === '--help' || name === '-h') {
+    console.log(usage);
+    return 0;
+  }
   const command = name === undefined ? undefined : commands.get(name);
   if (command === undefined) {
-    console.error(`usage: cvault --version | cvault <command>\ncommands: ${[...commands.keys()].join(', ') || 'none'}`);
+    console.error(usage);
     return 1;
   }
   return command(args);
