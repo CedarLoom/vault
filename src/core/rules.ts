@@ -1,8 +1,8 @@
 // The user's rules in rules.md, applied to the inbox and the notes, by the rule reader and the secret patterns of the
 // write screen (screen.ts). Each rule sits under its own heading; a line `Skip: <text>` in a rule names text that marks
-// a file the rule forbids (case-insensitive, in the file's name or content; an inbox file's name includes its folder,
-// such as web-shop/notes.txt). The daily run skips a file whole too
-// when the lines its plan files from it hold a Skip term (daily.ts applyPlan).
+// a file the rule forbids (as whole words, screen.ts holds, in the file's name or content; an inbox file's name includes
+// its folder, such as web-shop/notes.txt). The daily run skips a file whole too when the lines its plan files from it
+// hold a Skip term (daily.ts applyPlan).
 import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inboxFiles, localDate, moveInto } from './inbox.ts';
