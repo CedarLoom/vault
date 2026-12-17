@@ -126,9 +126,12 @@ export const prepare = (root: string, paths: string[], client: string, op: strin
   edits(root, paths, client, timeout, op === 'forget' ? undefined : (edited) => `${client}: the user's edits to ${edited.join(', ')}, before ${op}`);
 
 // The commit of the state of each kept path of `paths` that differs from HEAD, as prepare makes it, with the subject
-// `message` gives for the paths it holds; none for an undefined `message`. Undefined when the repository gets no commit.
+// `message` gives for the paths it holds, at most `limit` of them; none for an undefined `message`. Undefined when the
+// repository gets no commit.
 // A branch without a commit first gets `<client>: start the history`.
-function edits(root: string, paths: string[], client: string, timeout: number, message: ((edited: string[]) => string) | undefined): Base | undefined {
+function edits(
+  root: string, paths: string[], client: string, timeout: number, message: ((edited: string[]) => string) | undefined, limit = Infinity,
+): Base | undefined {
   if (uncommittable(root, timeout)) return undefined;
   // The commit of a run's moves (commitMoves) holds no note: it is empty.
   if (paths.length === 0) return { root, kept: [], timeout };
@@ -146,7 +149,12 @@ function edits(root: string, paths: string[], client: string, timeout: number, m
     if (known && tag !== undefined) known.tag = tag;
   }
   const head = new Set(born.status === 0 ? entries(git(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], timeout)).map(nfc) : []);
-  const kept = paths.filter((path) => !leftOut(root, timeout, path, index, head));
+  // The first `limit` paths git may hold, so paths left out never crowd out the rest.
+  const kept: string[] = [];
+  for (const path of paths) {
+    if (kept.length === limit) break;
+    if (!leftOut(root, timeout, path, index, head)) kept.push(path);
+  }
   // shortcut: a batch's paths go to status, diff and commit in one argument list; batches write tens of notes, so
   // chunk them when one grows near the argument limit.
   if (kept.length === 0) return { root, kept, timeout };
@@ -200,16 +208,17 @@ export function changedNotes(root: string, timeout: number, leave: string[]) {
 const SESSION_NOTES = 200;
 const SESSION_NAMED = 20;
 
-// Commits the session's edits: the first SESSION_NOTES notes of changedNotes, as prepare commits the user's edits, in
-// one commit `<client>: session edits in <paths>`, naming the first SESSION_NAMED and how many more. Returns the paths
-// it holds, none when nothing differs from HEAD or the repository gets no commit (uncommittable).
+// Commits the session's edits: the first SESSION_NOTES notes of changedNotes that git may hold, as prepare commits
+// the user's edits, in one commit `<client>: session edits in <paths>`, naming the first SESSION_NAMED and how many
+// more. Returns the paths it holds, none when nothing differs from HEAD or the repository gets no commit
+// (uncommittable).
 export function commitSessionEdits(root: string, client: string, timeout: number, leave: string[]) {
   let held: string[] = [];
-  edits(root, changedNotes(root, timeout, leave).slice(0, SESSION_NOTES), client, timeout, (edited) => {
+  edits(root, changedNotes(root, timeout, leave), client, timeout, (edited) => {
     held = edited;
     const more = edited.length - SESSION_NAMED;
     return `${client}: session edits in ${edited.slice(0, SESSION_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
-  });
+  }, SESSION_NOTES);
   return held;
 }
 

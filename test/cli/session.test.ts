@@ -128,6 +128,12 @@ test('no commit: session end commits nothing without a change, a repository, on 
   expect([run.stderr, run.status]).toEqual(['', 0]);
   expect(readdirSync(bare)).not.toContain('.git');
 
+  const schemaless = repo();
+  rmSync(join(schemaless.vault, 'schema.json'));
+  writeFileSync(join(schemaless.vault, 'a.md'), '# a.md\n\nedit\n');
+  const plain = schemaless.head();
+  expect([schemaless.end().stderr, schemaless.end().status, schemaless.head()]).toEqual(['', 0, plain]);
+
   const merging = repo();
   writeFileSync(join(merging.vault, 'a.md'), '# a.md\n\nedit\n');
   writeFileSync(join(merging.vault, '.git', 'MERGE_HEAD'), `${merging.head()}\n`);
@@ -196,4 +202,10 @@ test('session edits of many notes: one end commits 200 and names 20 in its subje
   expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cvault: session edits in ${names.slice(0, 20).join(', ')} and 180 more`);
   expect(end().status).toBe(0);
   expect(git(vault, 'log', '-1', '--format=%s')).toBe(`cvault: session edits in ${names.slice(200).join(', ')}`);
+  // Notes git may not hold, such as ones others cannot read, crowd out none.
+  mkdirSync(join(vault, 'a-private'));
+  for (const name of names) writeFileSync(join(vault, 'a-private', name), 'mine\n', { mode: 0o600 });
+  writeFileSync(join(vault, 'z.md'), '# z\n');
+  expect(end().status).toBe(0);
+  expect(git(vault, 'show', '--name-only', '--format=', 'HEAD')).toBe('z.md');
 });

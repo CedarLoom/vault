@@ -784,16 +784,24 @@ const SESSION_WAIT_MS = 2_000;
 // removed note of the vault that git may hold, in one commit `<client>: session edits in <paths>`, as a batch commits
 // the user's edits before it writes (git.ts commitSessionEdits). Raw notes in inbox/ and archive/, and person notes in
 // a vault that keeps no personal data, stay out, as no batch commits them. Returns the paths committed: none when no
-// note changed, as then it takes no lock and reads no schema.json; when the lock stays held for `wait` ms, 2 s by default; or when the
-// repository gets no commit, as in a vault without one. A team vault commits only on a review branch (git.ts review,
-// by the remote's default branch as last recorded, with no network call): off it, as on the default branch, the edits
-// stay as they are. It pushes nothing: the next batch's push takes the commit along. The next end commits what stayed.
+// note changed, as then it takes no lock and reads no schema.json; when the lock stays held for `wait` ms, 2 s by
+// default; or when the repository gets no commit, as in a vault without one or without a valid schema.json. A team
+// vault commits only on a review branch (git.ts review, by the remote's default branch as last recorded, with no
+// network call): off it, as on the default branch, the edits stay as they are. It pushes nothing: the next batch's
+// push takes the commit along. The next end commits what stayed.
 export async function commitSession(home: string, vault: string, { client, wait = SESSION_WAIT_MS, gitTimeout = GIT_TIMEOUT_MS }: Options) {
   checkClient(client);
   const raw = ['inbox', 'archive'];
   if (changedNotes(outsideVault(home, vault), gitTimeout, raw).length === 0) return [];
-  // Only now: a vault without a change, or without a repository, needs no schema.json.
-  const people = keepsNoPersonalData(loadSchema(vault))?.folder;
+  // Only now: a vault without a change, or without a repository, needs no schema.json. Without a valid one, which
+  // the next batch reports, nothing is committed, as the person folder is not known.
+  let schema;
+  try {
+    schema = loadSchema(vault);
+  } catch {
+    return [];
+  }
+  const people = keepsNoPersonalData(schema)?.folder;
   const leave = [...raw, ...(people === undefined ? [] : [people.normalize('NFC').toLowerCase()])];
   let release;
   try {
