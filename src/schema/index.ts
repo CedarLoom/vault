@@ -31,8 +31,9 @@ const regex = z.string();
 
 // <vault>/schema.json, version 2: everything the core knows of the vault's folders, files, notes and records. Each
 // regex is a string, compiled without flags.
-// - folders: the top-level folders cvault init and ensure create, with their rules: refuse takes no write, forgettable
-//   holds the person notes `cvault forget` deletes, noSymlink refuses the folder as a symbolic link.
+// - folders: the top-level folders cvault init and ensure create, with their rules: refuse takes no note write, only
+//   the new files `cvault source add` adds, forgettable holds the person notes `cvault forget` deletes, noSymlink
+//   refuses the folder as a symbolic link.
 // - files: root files created with their text when missing. context: the root files a session starts with, in order.
 // - properties: one type per front matter key, vault-wide.
 // - notes: note kinds by a regex over the vault-relative path, the first match wins: their required properties, the

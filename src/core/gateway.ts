@@ -39,9 +39,9 @@ export type Options = {
   client: string; wait?: number; gitTimeout?: number; dryRun?: boolean;
 };
 // The kinds of batch: lines added under their headings, a decision line superseded by a new one, a view written, an
-// inbox file moved, a person forgotten, or a batch of notes: a daily plan, the notes of a starter, one new note or the
+// inbox file moved, a person forgotten, a source added, or a batch of notes: a daily plan, the notes of a starter, one new note or the
 // planned lines of `cvault note append`.
-type Op = 'append' | 'supersede' | 'view' | 'move' | 'forget' | Multi;
+type Op = 'append' | 'supersede' | 'view' | 'move' | 'forget' | 'source' | Multi;
 type Multi = 'plan' | 'starter' | 'note' | 'lines';
 const isMulti = (op: unknown): op is Multi => op === 'plan' || op === 'starter' || op === 'note' || op === 'lines';
 // What a later write compares: any change of the file, its replacement included, changes one of these.
@@ -81,13 +81,13 @@ const same = (a: Stat, b: Stat) =>
   a.ctimeNs === b.ctimeNs;
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
-// The parts of a note path: a relative `.md` path without a hidden, empty, `.` or `..` part or a control character,
-// which would split a commit subject, in a vault given by its absolute path.
-function noteParts(vault: string, path: string) {
+// The parts of a file path: a relative path without a hidden, empty, `.` or `..` part or a control character, which
+// would split a commit subject, in a vault given by its absolute path; for a note (`note`), a `.md` path.
+function noteParts(vault: string, path: string, note = true) {
   if (!isAbsolute(vault)) throw new Error(`the vault must be an absolute path: ${vault}`);
   const parts = path.split('/');
-  if (!path.endsWith('.md') || /[\\\0-\x1f\x7f]/.test(path) || parts.some((part) => part === '' || part.startsWith('.'))) {
-    throw new Error(`not a note path inside the vault: ${path}`);
+  if ((note && !path.endsWith('.md')) || /[\\\0-\x1f\x7f]/.test(path) || parts.some((part) => part === '' || part.startsWith('.'))) {
+    throw new Error(`not a ${note ? 'note' : 'file'} path inside the vault: ${path}`);
   }
   return parts;
 }
@@ -113,8 +113,8 @@ function locate(vault: string, path: string) {
 // folders below it that do not, and the file name, by noteParts. Each folder that exists must have its real path inside
 // the vault's. A folder is taken by its name on disk, so on a file system that ignores case, `career/` that is
 // `Career/` on disk lands in the repository as `Career/`, not as a second folder.
-export function locateNew(vault: string, path: string) {
-  const parts = noteParts(vault, path);
+export function locateNew(vault: string, path: string, note = true) {
+  const parts = noteParts(vault, path, note);
   const root = realpathSync(vault);
   let folder = root;
   const missing = [];
@@ -432,7 +432,7 @@ function replace(file: string, path: string, text: string, read: Stat) {
 // old line's, then the new one's) or a batch of several notes.
 type Batch = { client: string } & (
   | { op: 'append' | 'supersede' | Multi; ids: string[] }
-  | { op: 'view' | 'move' | 'forget' }
+  | { op: 'view' | 'move' | 'forget' | 'source' }
 );
 // The commit subject of a batch, `<client>: <op>` and what it did; the note's path follows it, but for a forget, whose
 // subject names no path. So `git log` of the vault is the record of the batches.
@@ -467,7 +467,7 @@ type Step = { path: string; text: string; added: Added[]; put: () => void; keep?
 
 // The record of a batch of these steps by `client`, for its commit subject.
 function recordOf(op: Op, client: string, steps: Step[]): Batch {
-  if (op === 'view' || op === 'move' || op === 'forget') return { client, op };
+  if (op === 'view' || op === 'move' || op === 'forget' || op === 'source') return { client, op };
   return { client, op, ids: steps.flatMap((step) => step.added.map((entry) => entry.id)) };
 }
 
@@ -851,6 +851,46 @@ export async function forget(schema: Schema, home: string, vault: string, snapsh
     });
 }
 
+// Adds a source: a new file of the UTF-8 `text` at `to`, `<folder>/<name>` or `<folder>/<sub>/<name>`, where
+// `<folder>` is a folder the vault's schema.json refuses writes to, such as sources/: no note write lands there, and
+// this write only adds a file, never replacing one. It refuses a name its folder holds in any case or Unicode
+// normalization, or a missing folder on its way with such a twin, and a path through a symbolic link, under the lock.
+// The screen reads the path and each line of the text. One batch `source`, committed as `<client>: source <path>` and
+// synced as any batch (batch). A vault that keeps no personal data takes no source in its folder of person notes.
+// Returns the path written, with its folders as the vault names them. Throws ConflictError, and writes nothing, for a
+// name that exists; an error for a path it refuses.
+export async function addSource(schema: Schema, home: string, vault: string, to: string, text: string, options: Options) {
+  checkClient(options.client);
+  const parts = noteParts(vault, to, false);
+  if (parts.length < 2 || parts.length > 3) throw new Error(`a source goes into a refused folder, as <folder>/<name> or <folder>/<sub>/<name>: ${to}`);
+  const fold = (name: string) => name.normalize('NFC').toLowerCase();
+  const refused = new Set(schema.refused.map(fold));
+  const people = keepsNoPersonalData(schema)?.folder;
+  let written = to;
+  await batch(schema, home, vault, to, [], 'source', () => [to, ...textLines(text)], options,
+    () => wellFormed(to, text),
+    (_write, root) => {
+      throughLink(root, to, false);
+      const { folder, missing, name } = locateNew(root, to, false);
+      const file = join(folder, ...missing, name);
+      const path = relative(root, file).split(sep).join('/');
+      const top = path.split('/')[0] ?? '';
+      if (!refused.has(fold(top))) throw new Error(`${to} lands in ${top}/, a folder the vault's schema.json does not refuse: a source goes into a refused folder`);
+      if (people !== undefined && fold(top) === fold(people)) {
+        throw new Error(`${to} is in ${top}/, the folder of person notes, and this vault keeps no personal data: write it in your personal vault`);
+      }
+      // The first part that is missing, a folder or the file itself, must have no twin in its folder on disk.
+      const next = missing[0] ?? name;
+      if (readdirSync(folder).some((each) => fold(each) === fold(next))) {
+        throw new ConflictError(missing.length === 0 ? `${to} exists, in this or another case: a source never replaces a file` :
+          `${to}: its folder ${next} exists in another case: write the source into the folder as it is named`);
+      }
+      written = path;
+      return [{ path, text, added: [], put: () => putNew(folder, missing, file, text, 0o644, to) }];
+    });
+  return written;
+}
+
 // One write of a batch of several notes (writeNotes). `fresh` is the text a missing note starts as.
 // - append: record lines, each under its kind's heading with a new block id; a line the section holds is skipped.
 // - meeting: a record of the schema's meeting kind, such as a `### HH:MM title` meeting of a daily note, with a new block
@@ -1198,9 +1238,9 @@ export async function writeNotes(
 
 // Throws when a part of the note's path below the vault's real path `root` is a symbolic link, such as a folder linked
 // to another folder of the vault. lstat takes a part by its name in any case where the file system ignores case.
-function throughLink(root: string, note: string) {
+function throughLink(root: string, note: string, isNote = true) {
   let path = root;
-  for (const part of noteParts(root, note)) {
+  for (const part of noteParts(root, note, isNote)) {
     path = join(path, part);
     const found = lstatSync(path, { throwIfNoEntry: false });
     if (found === undefined) return;

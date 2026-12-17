@@ -1,8 +1,8 @@
 // The user's rules in rules.md, applied to the inbox and the notes, by the rule reader and the secret patterns of the
 // write screen (screen.ts). Each rule sits under its own heading; a line `Skip: <text>` in a rule names text that marks
-// a file the rule forbids (case-insensitive, in the file's name or content; an inbox file's name includes its folder,
-// such as web-shop/notes.txt). The daily run skips a file whole too
-// when the lines its plan files from it hold a Skip term (daily.ts applyPlan).
+// a file the rule forbids (as whole words, screen.ts holds, in the file's name or content; an inbox file's name includes
+// its folder, such as web-shop/notes.txt). The daily run skips a file whole too when the lines its plan files from it
+// hold a Skip term (daily.ts applyPlan).
 import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inboxFiles, localDate, moveInto } from './inbox.ts';
@@ -94,32 +94,40 @@ export function* screenInbox(vault: string): Generator<string | Error> {
 
 // The Markdown notes of the vault outside the inbox, which screenInbox covers, that may break a rule; nothing is moved
 // or changed. Yields [note, heading] for a rule, [note, 'line <n>', kind] for a likely secret, or the Error of an entry
-// not audited, so the rest go on. The rule check leaves out rules.md and goals.md, which name the rules, and the
+// not audited, with its path and reason, so the rest go on. The rule check leaves out rules.md and goals.md, which name the rules, and the
 // conflicts block of a daily review, which names each rule, so the next audit would flag it. The secret check reads
-// every line of every note, fenced code included.
-export function* audit(vault: string): Generator<string[] | Error> {
+// every line of every note, fenced code included. With `all`, as for a review's check, it reads every file but those
+// of .git, by its name and its content as UTF-8, dot entries and the inbox included, a likely secret in its path as
+// [path, 'name', kind], and a symbolic link is an entry not audited.
+// An entry the audit could not read, by its path in the vault and the reason.
+export type Unaudited = Error & { path: string; reason: string };
+
+export function* audit(vault: string, all = false): Generator<string[] | Unaudited> {
   const rules = vaultRules(vault);
-  function* walk(dir: string): Generator<string[] | Error> {
+  const unaudited = (path: string, reason: string) => Object.assign(new Error(`${path} not audited: ${reason}`), { path, reason });
+  function* walk(dir: string): Generator<string[] | Unaudited> {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
     } catch (error) {
-      yield new Error(`${relative(vault, dir)} not audited: ${(error as Error).message}`);
+      yield unaudited(relative(vault, dir) || '.', (error as Error).message);
       return;
     }
     for (const entry of entries) {
       const path = join(dir, entry.name);
-      if (entry.name.startsWith('.')) continue;
-      if (entry.isDirectory() && path !== join(vault, 'inbox')) yield* walk(path);
-      else if (entry.isFile() && entry.name.endsWith('.md')) {
+      if (all ? path === join(vault, '.git') : entry.name.startsWith('.')) continue;
+      if (all && entry.isSymbolicLink()) yield unaudited(relative(vault, path), 'a symbolic link');
+      else if (entry.isDirectory() && (all || path !== join(vault, 'inbox'))) yield* walk(path);
+      else if (entry.isFile() && (all || entry.name.endsWith('.md'))) {
         const note = relative(vault, path);
         let text;
         try {
           text = readFileSync(path, 'utf8');
         } catch (error) {
-          yield new Error(`${note} not audited: ${(error as Error).message}`);
+          yield unaudited(note, (error as Error).message);
           continue;
         }
+        if (all) for (const [kind, pattern] of secrets) if (pattern.test(note)) yield [note, 'name', kind];
         const named = dir === vault && (entry.name === 'rules.md' || entry.name === 'goals.md');
         const rule = !named && ruleFor(rules, entry.name, dir === join(vault, 'daily') ? text.replace(conflicts, '') : text);
         if (rule) yield [note, rule.heading];

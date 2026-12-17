@@ -1,5 +1,6 @@
 export {
-  type Added, type Addition, append, commitSession, ConflictError, createSchema, ignoreRaw, LockError, type Options, read, RuleError,
+  type Added, type Addition, addSource, append, commitSession, ConflictError, createSchema, ignoreRaw, LockError, type Options, read,
+  RuleError,
   type Snapshot, startRepository,
 } from './gateway.ts';
 export { GIT_TIMEOUT_MS, gitStatus, type Uncommitted, uncommitted } from './git.ts';
@@ -18,6 +19,7 @@ export {
 export { notePaths } from './paths.ts';
 export { checkSchema, keepsNoPersonalData, loadSchema, noteKindOf, parseSchema, type Schema, type VaultRules } from './schema.ts';
 export { audit, screenInbox } from './rules.ts';
+export { masked, secrets } from './screen.ts';
 export { type Item, normalized, outsideFields, recordIssues, records, type Shape, unfenced } from './records.ts';
 export {
   checkVaultPath, createStarter, ensureVault, expandHome, isHost, isSessionId, privacyWarning, realPath, type Session,
