@@ -309,3 +309,26 @@ test('cvault note rewrite previews a section and a property change without --yes
   const again = run(dir, ['note', 'rewrite', '--from', '-'], plan);
   expect([again.stdout, again.status]).toEqual(['no change: the notes hold every write\n', 0]);
 });
+
+test('cvault note rewrite remove previews a section another note keeps and with --yes removes it, committing both notes', () => {
+  const dir = home();
+  const vault = join(dir, 'vault');
+  writeFileSync(join(dir, 'config', 'config.json'), JSON.stringify({ vault, profile: 'team' }));
+  writeFileSync(join(vault, 'research', 'log.md'), '# Log\n\n## 2026-11\n\n- shipped\n\n### Notes\n\n- calm\n\n## 2026-12\n\n- planned\n');
+  spawnSync('git', ['init', '-q', '--bare', '-b', 'main', join(dir, 'remote.git')], { env: envOf(dir) });
+  for (const args of [['add', '.'], ['commit', '-q', '-m', 'log'], ['remote', 'add', 'origin', join(dir, 'remote.git')], ['push', '-q', '-u', 'origin', 'main'],
+    ['remote', 'set-head', 'origin', 'main'], ['switch', '-q', '-c', 'riya-wiki']]) git(dir, args);
+  writeFileSync(join(vault, 'research', 'log-archive.md'), '# Archive\n\n## 2026-11\n\n- shipped\n\n### Notes\n\n- calm\n');
+  const plan = JSON.stringify({ writes: [{ note: 'research/log.md', heading: '2026-11', remove: true, keptIn: 'research/log-archive.md' }] });
+  const preview = run(dir, ['note', 'rewrite', '--from', '-'], plan);
+  expect([preview.stdout, preview.stderr, preview.status]).toEqual([[
+    'research/log.md ## 2026-11, kept in research/log-archive.md', '- ## 2026-11', '- ', '- - shipped', '- ', '- ### Notes', '- ', '- - calm', '- ',
+    'preview: nothing written; run it again with --yes to write it', '',
+  ].join('\n'), '', 0]);
+  const written = run(dir, ['note', 'rewrite', '--from', '-', '--yes'], plan);
+  expect([written.stderr, written.status]).toEqual(['', 0]);
+  expect(readFileSync(join(vault, 'research', 'log.md'), 'utf8')).toBe('# Log\n\n## 2026-12\n\n- planned\n');
+  expect(git(dir, ['log', '--format=%s', '-3'])).toBe(
+    'cvault: rewrite research/log.md, research/log-archive.md\ncvault: the user\'s edits to research/log-archive.md, before rewrite\nlog\n');
+  expect(git(dir, ['status', '--porcelain'])).toBe('');
+});

@@ -465,9 +465,11 @@ export async function supersedeDecision(
 }
 
 // One write of a rewrite plan: the lines of a note's `## ` section, or the value of one front matter property.
-export type RewriteWrite = { note: string } & ({ heading: string; lines: string[] } | { property: string; value: unknown });
-// What one write changes: the section's lines or the property's lines before and after.
-export type RewriteChange = { note: string; heading?: string; property?: string; before: string[]; after: string[] };
+export type RewriteWrite = { note: string } & (
+  { heading: string; lines: string[] } | { heading: string; remove: true; keptIn: string } | { property: string; value: unknown });
+// What one write changes: the section's lines or the property's lines before and after, and for a removed section the
+// note that keeps it.
+export type RewriteChange = { note: string; heading?: string; property?: string; keptIn?: string; before: string[]; after: string[] };
 
 const lineEnd = (row: string) => /\r?\n$/.exec(row)?.[0] ?? '';
 const untrail = (row: string) => row.replace(/\r?\n$/, '');
@@ -475,11 +477,10 @@ const BLOCK_ID = /(?:^|[ \t])\^[A-Za-z0-9-]+\s*$/;
 // A setext underline: under a line of text it makes that line a heading of level 1 or 2.
 const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 
-// The text of `note` with the lines of its one `## <heading>` section, from the heading to the next heading of level 1
-// or 2, replaced by `lines`: its leading and trailing blank lines, the heading and every other byte stay. Throws
-// ShapeError for a heading of a record kind, a heading the note holds no or several times, a block id in the section or
-// a line, and lines that hold a heading of level 1 or 2 or a code fence that never closes, which would end the section.
-function rewriteSection(schema: Schema, note: string, text: string, heading: string, lines: string[]): { text: string; change: RewriteChange } {
+// The parsed `text` of `note` and its one `## <heading>` section, from `start` to `end` of its sections, with its own
+// section and rows: its lines and its `###` sections'. Throws ShapeError for a heading of a record kind, a heading the
+// note holds no or several times, and a block id in the section, which links reach.
+function sectionOf(schema: Schema, note: string, text: string, heading: string) {
   if (Object.values(schema.kinds).some((spec) => spec.heading === heading)) {
     throw new ShapeError(`${note}: ## ${heading} is the section of a record kind, which takes appends and supersedes only`);
   }
@@ -493,6 +494,36 @@ function rewriteSection(schema: Schema, note: string, text: string, heading: str
   const own = parsed.sections[start]!;
   const rows = [...own.lines, ...parsed.sections.slice(start + 1, end).flatMap((section) => [section.heading, ...section.lines])];
   if (rows.some((row) => BLOCK_ID.test(row))) throw new ShapeError(`${note}: ## ${heading} holds a line with a block id, which a rewrite never changes`);
+  return { parsed, start, end, own, rows };
+}
+
+// The text of `note` without its one `## <heading>` section, the heading and every line to the next heading of level 1
+// or 2, once the note `keptIn`, whose text is `kept`, holds a `## <heading>` section with each of its non-blank lines.
+// Throws ShapeError as sectionOf does, and when `keptIn` lacks the heading or a line.
+function removeSection(schema: Schema, note: string, text: string, heading: string, keptIn: string, kept: string): { text: string; change: RewriteChange } {
+  const { parsed, start, end, own, rows } = sectionOf(schema, note, text, heading);
+  const there = parse(kept).sections;
+  const held = new Set(there.flatMap((section, i) => {
+    if (section.level !== 2 || section.title !== heading) return [];
+    let to = i + 1;
+    while (to < there.length && (there[to]?.level ?? 0) > 2) to++;
+    return [...section.lines, ...there.slice(i + 1, to).flatMap((one) => [one.heading, ...one.lines])].map(untrail);
+  }));
+  const missing = there.some((section) => section.level === 2 && section.title === heading) ?
+    rows.map(untrail).find((row) => row.trim() !== '' && !held.has(row)) : `## ${heading}`;
+  if (missing !== undefined) {
+    throw new ShapeError(`${note}: ${keptIn} holds no ## ${heading} section with each of its lines, so the remove would lose the line ${missing}`);
+  }
+  parsed.sections.splice(start, end - start);
+  return { text: serialize(parsed), change: { note, heading, keptIn, before: [own.heading, ...rows].map(untrail), after: [] } };
+}
+
+// The text of `note` with the lines of its one `## <heading>` section, from the heading to the next heading of level 1
+// or 2, replaced by `lines`: its leading and trailing blank lines, the heading and every other byte stay. Throws
+// ShapeError for a heading of a record kind, a heading the note holds no or several times, a block id in the section or
+// a line, and lines that hold a heading of level 1 or 2 or a code fence that never closes, which would end the section.
+function rewriteSection(schema: Schema, note: string, text: string, heading: string, lines: string[]): { text: string; change: RewriteChange } {
+  const { parsed, start, end, own, rows } = sectionOf(schema, note, text, heading);
   if (lines.some((line) => BLOCK_ID.test(line))) throw new ShapeError(`${note}: a new line of ## ${heading} holds a block id`);
   const probe = parse(`## ${heading}\n${lines.join('\n')}\n`);
   let fenced = false;
@@ -560,12 +591,12 @@ function rewriteProperty(schema: Schema, note: string, text: string, property: s
 }
 
 // `note rewrite`: rewrites existing notes of a team vault on its review branch in place by `plan`, { "writes": [
-// { "note", "heading", "lines" } | { "note", "property", "value" } ] }, in one batch `rewrite`, one commit, pushed
-// (gateway.ts rewrite). Each write applies, in order, to its note as read under the lock (rewriteSection,
-// rewriteProperty); a note goes by its path as it lands on disk. A dry run is the preview: it runs every check and
-// writes nothing. Returns each write's change, its lines before and after, as the notes were when it ran. Throws
-// ShapeError, and writes nothing, for a plan of another shape or of more than PLAN_LINES lines, a missing note, and a
-// write its note refuses.
+// { "note", "heading", "lines" } | { "note", "heading", "remove": true, "keptIn" } | { "note", "property", "value" } ] },
+// in one batch `rewrite`, one commit with each keptIn note, pushed (gateway.ts rewrite). Each write applies, in order,
+// to its note as read under the lock (rewriteSection, removeSection, rewriteProperty); a note goes by its path as it
+// lands on disk. A dry run is the preview: it runs every check and writes nothing. Returns each write's change, its
+// lines before and after, as the notes were when it ran. Throws ShapeError, and writes nothing, for a plan of another
+// shape or of more than PLAN_LINES lines, a missing note, a keptIn note the plan edits, and a write its note refuses.
 export async function rewriteNotes(home: string, vault: string, plan: unknown, options: Options) {
   const root = outsideVault(home, vault);
   const schema = loadSchema(vault);
@@ -576,7 +607,20 @@ export async function rewriteNotes(home: string, vault: string, plan: unknown, o
     return value;
   };
   const given = plan as Record<string, unknown> | null;
-  const form = 'a plan is { "writes": [{ "note", "heading", "lines": [...] } or { "note", "property", "value" }] } with at least one write';
+  const form = 'a plan is { "writes": [{ "note", "heading", "lines": [...] }, { "note", "heading", "remove": true, "keptIn" } or { "note", "property", "value" }] } with at least one write';
+  // A note of the plan as its path lands on disk; it exists and is of a note kind or view, never rules.md, which
+  // screens every later batch, nor a raw inbox or archive file.
+  const existing = (value: unknown, at: string) => {
+    oneLine(value, at);
+    const { folder, missing, name: wanted } = locateNew(root, value as string);
+    if (missing.length > 0 || !existsSync(join(folder, wanted))) throw new ShapeError(`${at} is missing: a rewrite edits an existing note: ${value as string}`);
+    const note = relative(root, join(folder, onDisk(folder, wanted))).split(sep).join('/');
+    const views = Object.values(schema.views).some((spec) => spec.notes.path.test(note.normalize('NFC')));
+    if (noteKindOf(schema, note) === undefined && !views) {
+      throw new ShapeError(`${at} matches no note kind and no view of the vault's schema.json: ${note}`);
+    }
+    return note;
+  };
   if (given === null || typeof given !== 'object' || Array.isArray(given) || Object.keys(given).some((key) => key !== 'writes') ||
     !Array.isArray(given.writes) || given.writes.length === 0) {
     throw new ShapeError(form);
@@ -586,16 +630,14 @@ export async function rewriteNotes(home: string, vault: string, plan: unknown, o
     const at = `writes[${i}]`;
     const w = raw as Record<string, unknown> | null;
     const keys = w === null || typeof w !== 'object' || Array.isArray(w) ? [] : Object.keys(w).sort().join(',');
-    if (keys !== 'heading,lines,note' && keys !== 'note,property,value') throw new ShapeError(`${at}: ${form}`);
+    if (keys !== 'heading,lines,note' && keys !== 'note,property,value' && keys !== 'heading,keptIn,note,remove') throw new ShapeError(`${at}: ${form}`);
     const w2 = w as Record<string, unknown>;
-    oneLine(w2.note, `${at}.note`);
-    const { folder, missing, name: wanted } = locateNew(root, w2.note as string);
-    if (missing.length > 0 || !existsSync(join(folder, wanted))) throw new ShapeError(`${at}.note is missing: a rewrite edits an existing note: ${w2.note as string}`);
-    const note = relative(root, join(folder, onDisk(folder, wanted))).split(sep).join('/');
-    // Notes the schema shapes only: never rules.md, which screens every later batch, nor raw inbox or archive files.
-    const views = Object.values(schema.views).some((spec) => spec.notes.path.test(note.normalize('NFC')));
-    if (noteKindOf(schema, note) === undefined && !views) {
-      throw new ShapeError(`${at}.note matches no note kind and no view of the vault's schema.json: ${note}`);
+    const note = existing(w2.note, `${at}.note`);
+    if (keys === 'heading,keptIn,note,remove') {
+      if (w2.remove !== true) throw new ShapeError(`${at}.remove is true`);
+      const keptIn = existing(w2.keptIn, `${at}.keptIn`);
+      if (keptIn === note) throw new ShapeError(`${at}.keptIn names another note than the one it removes from`);
+      return { note, heading: oneLine(w2.heading, `${at}.heading`), remove: true, keptIn };
     }
     if (keys === 'note,property,value') {
       const property = oneLine(w2.property, `${at}.property`);
@@ -614,16 +656,26 @@ export async function rewriteNotes(home: string, vault: string, plan: unknown, o
     if (count > PLAN_LINES) throw new ShapeError(`a plan holds more than ${PLAN_LINES} lines: split it into several plans`);
     return { note, heading: oneLine(w2.heading, `${at}.heading`), lines: w2.lines.map((line: unknown, j) => oneLine(line, `${at}.lines[${j}]`, true)) };
   });
-  const apply = (note: string, text: string, changes?: RewriteChange[]) => writes.filter((write) => write.note === note).reduce((now, write) => {
-    const done = 'heading' in write ? rewriteSection(schema, note, now, write.heading, write.lines) :
-      rewriteProperty(schema, note, now, write.property, write.value);
-    if (done.text !== now) changes?.push(done.change);
-    return done.text;
-  }, text);
-  const texts = () => writes.flatMap((write) => ('heading' in write ? [write.heading, ...write.lines] : [write.property, stringify(write.value)]));
+  // Each note's changes as its last edit, under the lock, made them.
+  const latest = new Map<string, RewriteChange[]>();
+  const apply = (note: string, text: string, read: (other: string) => string) => {
+    const changes: RewriteChange[] = [];
+    latest.set(note, changes);
+    return writes.filter((write) => write.note === note).reduce((now, write) => {
+      const done = 'remove' in write ? removeSection(schema, note, now, write.heading, write.keptIn, read(write.keptIn)) :
+        'lines' in write ? rewriteSection(schema, note, now, write.heading, write.lines) :
+          rewriteProperty(schema, note, now, write.property, write.value);
+      if (done.text !== now) changes.push(done.change);
+      return done.text;
+    }, text);
+  };
+  const texts = () => writes.flatMap((write) => ('remove' in write ? [] : 'lines' in write ? [write.heading, ...write.lines] :
+    [write.property, stringify(write.value)]));
   const notes = [...new Set(writes.map((write) => write.note))];
-  const changed = await rewrite(schema, home, vault, notes, (note, text) => apply(note, text), texts, options);
-  const changes: RewriteChange[] = [];
-  for (const { note, before } of changed) apply(note, before, changes);
+  const kept = [...new Set(writes.flatMap((write) => ('remove' in write ? [write.keptIn] : [])))];
+  const both = kept.find((note) => notes.includes(note));
+  if (both !== undefined) throw new ShapeError(`${both} keeps a removed section and is a note the plan edits: edit it in a plan of its own first`);
+  const changed = await rewrite(schema, home, vault, notes, kept, apply, texts, options);
+  const changes = changed.flatMap(({ note }) => latest.get(note) ?? []);
   return options.dryRun ? { changes, dryRun: true as const } : { changes };
 }
