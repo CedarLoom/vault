@@ -110,4 +110,23 @@ describe('check', () => {
     }, true);
     expect(out).toBe('::error file=topics/a%25b.md,line=3,title=note-orphan::bad%0Aline%0Dhere');
   });
+
+  it('resolves embeds and wikilinks to non-.md tracked files while flagging missing ones', () => {
+    withRepo((dir, git) => {
+      mkdirSync(join(dir, 'assets'));
+      writeFileSync(join(dir, 'rules.md'), '## Rules\n');
+      writeFileSync(join(dir, 'Brain.base'), 'views: []\n');
+      writeFileSync(join(dir, 'assets/diagram.png'), 'png');
+      writeFileSync(
+        join(dir, 'Home.md'),
+        '# Home\n\n![[Brain.base]]\n![[assets/diagram.png]]\n![[diagram.png]]\n![[missing.base]]\n',
+      );
+      git('add', '.');
+      git('commit', '-m', 'embeds');
+
+      const res = checkVault({ path: dir, mode: 'personal' });
+      const broken = res.findings.filter((f) => f.code === 'broken-wikilink').map((f) => f.message);
+      expect(broken).toEqual(['broken wikilink [[missing.base]]']);
+    });
+  });
 });

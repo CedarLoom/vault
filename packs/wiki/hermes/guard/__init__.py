@@ -55,7 +55,7 @@ _BLOCKED_EXECUTABLES = frozenset(
 )
 
 _GIT_ALLOWED_SUBCOMMANDS = frozenset(
-    {"status", "diff", "log", "show", "branch", "switch", "pull", "push", "fetch", "ls-files"}
+    {"status", "diff", "log", "show", "branch", "switch", "pull", "push", "fetch", "ls-files", "grep"}
 )
 _GIT_BLOCKED_SUBCOMMANDS = frozenset(
     {"commit", "config", "remote", "add", "rm", "mv", "reset", "checkout", "clean", "tag"}
@@ -431,6 +431,13 @@ def _check_git_segment(tokens: list[str]) -> dict[str, str] | None:
             return _block("cedarloom-guard blocked git config override")
         if "core.hooksPath" in tok:
             return _block("cedarloom-guard blocked git core.hooksPath override")
+        if subcmd == "grep" and (
+            tok.startswith("-O")
+            or tok.startswith("--open-files-in-pager")
+            or tok == "--no-index"
+            or tok.startswith("--textconv")
+        ):
+            return _block(f"cedarloom-guard blocked git grep option: {tok}")
     return None
 
 
@@ -526,6 +533,34 @@ def _check_rm_segment(tokens: list[str], hermes_home: str, vault_real: str) -> d
     return None
 
 
+def _check_mkdir_segment(tokens: list[str], hermes_home: str, vault_real: str) -> dict[str, str] | None:
+    positionals: list[str] = []
+    after_double_dash = False
+    for tok in tokens[1:]:
+        if not after_double_dash and tok == "--":
+            after_double_dash = True
+            continue
+        if not after_double_dash and tok.startswith("-"):
+            if tok in ("-p", "--parents"):
+                continue
+            return _block(f"cedarloom-guard blocked mkdir option: {tok}")
+        positionals.append(tok)
+    if not positionals:
+        return _block("cedarloom-guard blocked mkdir: requires at least one directory path")
+
+    inbox_root = os.path.join(vault_real, "inbox")
+    archive_root = os.path.join(vault_real, "archive")
+
+    for raw_path in positionals:
+        real_path = os.path.realpath(os.path.expanduser(raw_path))
+        protected = _is_protected_write_path(raw_path, real_path, hermes_home, vault_real)
+        if protected is not None:
+            return _block(f"cedarloom-guard blocked mkdir touching protected path ({protected})")
+        if not (_is_within(real_path, inbox_root) or _is_within(real_path, archive_root)):
+            return _block("cedarloom-guard blocked mkdir: paths must stay inside vault inbox/ or archive/")
+    return None
+
+
 def _check_terminal_segment(
     segment: str, mode: str, hermes_home: str, vault_real: str
 ) -> dict[str, str] | None:
@@ -561,6 +596,8 @@ def _check_terminal_segment(
         return _check_readonly_util(exe, tokens, hermes_home, vault_real)
     if exe == "mv":
         return _check_mv_segment(tokens, hermes_home, vault_real)
+    if exe == "mkdir":
+        return _check_mkdir_segment(tokens, hermes_home, vault_real)
     if exe == "rm":
         return _check_rm_segment(tokens, hermes_home, vault_real)
 

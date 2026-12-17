@@ -175,11 +175,16 @@ class TestPreToolCall(GuardTestBase):
             "git push origin main",
             "git switch -c review/daily",
             "git ls-files",
+            "git grep -n 'hello'",
             "rg 'hello' topics/",
             "ls inbox/",
             "cat inbox/a.md",
             "cmp -s inbox/a.md topics/a.md && rm inbox/a.md",
+            'cmp -s -- "inbox/a.md" "sources/2026-12-17-a.md" && git ls-files --error-unmatch -- "sources/2026-12-17-a.md" && rm -- "inbox/a.md"',
+            "mkdir -p archive/2026-12-17",
+            "mkdir --parents inbox/sub",
             "mv inbox/a.md archive/",
+            "mv -n inbox/a.md archive/2026-12-17/a.md",
             "mv inbox/a.md archive/a.md",
             "rm inbox/a.md",
             "git fetch && git status",
@@ -236,6 +241,17 @@ class TestPreToolCall(GuardTestBase):
             "mv inbox/a.md topics/a.md",
             "mv topics/a.md archive/a.md",
             "mv inbox archive",
+            "mkdir",
+            "mkdir -p topics/sub",
+            "mkdir -p archive/../topics/sub",
+            "mkdir -p /tmp/outside",
+            "mkdir -m 777 archive/sub",
+            "mkdir -p archive/skills",
+            "git grep --no-index foo",
+            "git grep -O sh foo",
+            "git grep -Osh foo",
+            "git grep --open-files-in-pager=sh foo",
+            "git grep --textconv foo",
             "cat .env",
             f"cat {self.hermes_home}/.env",
             "cat .git/config",
@@ -252,6 +268,11 @@ class TestPreToolCall(GuardTestBase):
         self.assertBlocked(guard._on_pre_tool_call("terminal", {"command": ["git", "status"]}))
         self.assertBlocked(guard._on_pre_tool_call("terminal", {"command": None}))
         self.assertBlocked(guard._on_pre_tool_call("terminal", "git status"))
+
+    def test_mkdir_blocks_symlink_escape(self) -> None:
+        dir_link = self.vault / "archive" / "dirlink"
+        dir_link.symlink_to(self.vault / "topics")
+        self.assertBlocked(guard._on_pre_tool_call("terminal", {"command": "mkdir -p archive/dirlink/sub"}))
 
     def test_missing_or_corrupt_config_fails_closed(self) -> None:
         (self.cvault_home / "config.json").unlink()

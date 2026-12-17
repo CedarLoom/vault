@@ -87,11 +87,14 @@ function checkNotesGraph(preset: Preset, notes: Map<string, string>, allFiles: r
   const targets = new Map<string, string[]>();
   const addTarget = (k: string, rel: string) => targets.set(k, [...(targets.get(k) ?? []), rel]);
   for (const rel of allFiles) {
-    if (!rel.endsWith('.md')) continue;
-    const noExt = rel.slice(0, -3);
+    if (rel.startsWith('inbox/') || rel.startsWith('archive/') || rel.startsWith('.')) continue;
     addTarget(rel.toLowerCase(), rel);
-    addTarget(noExt.toLowerCase(), rel);
-    addTarget(basename(noExt).toLowerCase(), rel);
+    if (rel.includes('/')) addTarget(basename(rel).toLowerCase(), rel);
+    if (rel.endsWith('.md')) {
+      const noExt = rel.slice(0, -3);
+      addTarget(noExt.toLowerCase(), rel);
+      addTarget(basename(noExt).toLowerCase(), rel);
+    }
   }
   for (const [rel, text] of notes) {
     const aliases = parseFrontMatter(text)?.data?.aliases;
