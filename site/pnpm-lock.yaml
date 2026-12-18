@@ -15,9 +15,9 @@ importers:
 
   .:
     dependencies:
-      '@cedarloom/design-tokens':
-        specifier: https://github.com/CedarLoom/cedarloom/releases/download/v0.52.0/cedarloom-design-tokens-0.52.0.tgz
-        version: https://github.com/CedarLoom/cedarloom/releases/download/v0.52.0/cedarloom-design-tokens-0.52.0.tgz
+      '@cedarloom/brand':
+        specifier: 1.0.0
+        version: 1.0.0
       '@docusaurus/core':
         specifier: 3.10.2
         version: 3.10.2(@docusaurus/faster@3.10.2(@docusaurus/types@3.10.2(@swc/core@1.16.30)(@swc/html@1.16.30)(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.35))(csso@5.0.5)(html-minifier-terser@7.2.0)(lightningcss@1.33.0)(postcss@8.5.35)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@8.1.1)(svgo@3.3.5))(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.35))(csso@5.0.5)(html-minifier-terser@7.2.0)(postcss@8.5.35)(svgo@3.3.5))(@mdx-js/react@3.1.1(@types/react@19.3.3)(react@19.3.1))(@rspack/core@1.7.12)(@swc/core@1.16.30)(@swc/html@1.16.30)(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.35))(csso@5.0.5)(debug@4.4.3(supports-color@8.1.1))(html-minifier-terser@7.2.0)(lightningcss@1.33.0)(postcss@8.5.35)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@8.1.1)(svgo@3.3.5)(typescript@7.0.2)
@@ -718,9 +718,8 @@ packages:
     resolution: {integrity: sha512-mE7CnaDw8d6YZeACu9N6OVAI/XJ0G4QmWGBfQ0jC+1UOvZheAwPeygLhDZ1sCce9lR4q/NuCfa4r6Jqs86Mgcg==}
     engines: {node: '>=6.9.0'}
 
-  '@cedarloom/design-tokens@https://github.com/CedarLoom/cedarloom/releases/download/v0.52.0/cedarloom-design-tokens-0.52.0.tgz':
-    resolution: {integrity: sha512-e2lziFuzCjWZJT83/xHc/vGFzZFQWDGo8baYi8A1NReeTpiQ9ZuuEE3sy1JKPD1lH69JIVwzTI8SeuxL87vCYQ==, tarball: https://github.com/CedarLoom/cedarloom/releases/download/v0.52.0/cedarloom-design-tokens-0.52.0.tgz}
-    version: 0.52.0
+  '@cedarloom/brand@1.0.0':
+    resolution: {integrity: sha512-z7bVC5ZAnyBaSX+09h48t43jALMjHK8JpVhM/POSJieSErC0oGGHG+rpOYAbhTvIkojyCzJJwNnno+cjGQi5/Q==}
 
   '@colors/colors@1.5.0':
     resolution: {integrity: sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ==}
@@ -6492,7 +6491,7 @@ snapshots:
       '@babel/helper-string-parser': 7.29.17
       '@babel/helper-validator-identifier': 7.29.17
 
-  '@cedarloom/design-tokens@https://github.com/CedarLoom/cedarloom/releases/download/v0.52.0/cedarloom-design-tokens-0.52.0.tgz': {}
+  '@cedarloom/brand@1.0.0': {}
 
   '@colors/colors@1.5.0':
     optional: true

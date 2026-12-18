@@ -1,5 +1,5 @@
-/* The CedarLoom tokens and Albert Sans from @cedarloom/design-tokens, pinned to a CedarLoom release in package.json. */
-@import '@cedarloom/design-tokens/tokens.css';
+/* The CedarLoom tokens and Albert Sans from @cedarloom/brand, at the version package.json pins. */
+@import '@cedarloom/brand/tokens.css';
 
 /* Infima reads the brand tokens. html[data-theme] outranks Infima's own html[data-theme='dark'] values. */
 html[data-theme] {

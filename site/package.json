@@ -10,7 +10,7 @@
     "typecheck": "tsc"
   },
   "dependencies": {
-    "@cedarloom/design-tokens": "https://github.com/CedarLoom/cedarloom/releases/download/v0.52.0/cedarloom-design-tokens-0.52.0.tgz",
+    "@cedarloom/brand": "1.0.0",
     "@docusaurus/core": "3.10.2",
     "@docusaurus/faster": "3.10.2",
     "@docusaurus/preset-classic": "3.10.2",
