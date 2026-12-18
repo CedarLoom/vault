@@ -17,7 +17,7 @@ concurrency:
 jobs:
   analyze:
     if: github.repository == 'CedarLoom/vault' && github.event.repository.visibility == 'public'
-    uses: LandinHaus/workflows/.github/workflows/codeql.yml@60ddf30e5116f63bfaf2be5e2cefd0930243a02c # v0.8.1
+    uses: LandinHaus/workflows/.github/workflows/codeql.yml@ad3f8c6a16b9a28a3d2638d8731f9b058c7339b2 # v0.10.1
     with:
       languages: '["actions", "javascript-typescript", "python"]'
       queries: security-and-quality
