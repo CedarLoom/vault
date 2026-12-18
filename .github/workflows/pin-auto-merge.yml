@@ -10,4 +10,4 @@ permissions: {}
 jobs:
   pin-auto-merge:
     permissions: { contents: write, pull-requests: write }
-    uses: LandinHaus/workflows/.github/workflows/pin-auto-merge.yml@26a015fdbdebcbe478a0db3e9e61f849138b4617 # v0.14.0
+    uses: LandinHaus/workflows/.github/workflows/pin-auto-merge.yml@9dc07bb8bfc8eb37087a3ee9f9bc2ba8ec3aeca0 # v0.14.1
