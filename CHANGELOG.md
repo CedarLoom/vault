@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/CedarLoom/vault/compare/v2.0.0...v2.0.1) (2026-12-18)
+
+
+### Documentation
+
+* write down the CI deviations from the shared checklist ([#105](https://github.com/CedarLoom/vault/issues/105)) ([1990975](https://github.com/CedarLoom/vault/commit/1990975a9dc1086ce7ad16f3238002c2e2e22a78))
+
 ## [2.0.0](https://github.com/CedarLoom/vault/compare/v1.0.0...v2.0.0) (2026-12-17)
 
 
