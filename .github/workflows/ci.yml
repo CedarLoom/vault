@@ -63,7 +63,7 @@ jobs:
           # npm ci installs only what the packed npm-shrinkwrap.json pins; an install of the tarball itself would ignore it.
           tar -xzf "$T"/*.tgz -C "$T"
           (cd "$T/package" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
-          npm install --global --ignore-scripts --prefix "$T" "$T"/*.tgz
+          npm install --global --ignore-scripts --prefix "$T" "$T"/*.tgz # zizmor: ignore[adhoc-packages] the tarball just packed from this repository
           test "$("$T/bin/cvault" --version)" = "$(node -p 'require("./cli/package.json").version')"
           "$T/bin/cvault" --help >/dev/null
           HOME="$T" CVAULT_HOME="$T/config" "$T/bin/cvault" init --vault "$T/vault" --mode personal
