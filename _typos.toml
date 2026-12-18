@@ -1,0 +1,6 @@
+# `OT` is a test value of the guard tests.
+[files]
+extend-exclude = ["CHANGELOG.md"]
+
+[default.extend-words]
+OT = "OT"
