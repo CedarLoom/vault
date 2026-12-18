@@ -10,7 +10,7 @@
     "manifests": "node hosts/manifests.mjs",
     "manifests:check": "node hosts/manifests.mjs --check",
     "build": "pnpm --dir cli build",
-    "shrinkwrap": "npm --prefix cli install --package-lock-only --ignore-scripts --no-audit --no-fund",
+    "shrinkwrap": "npm --prefix cli install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p cli/tsconfig.json",
     "vt": "node .github/scripts/vt.mjs"
