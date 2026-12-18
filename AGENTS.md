@@ -36,3 +36,7 @@ Monorepo for `@cedarloom/vault` (`cvault`), the shared Hermes guard/configurator
 - Git hooks on vaults must stay enabled (never pass `-c core.hooksPath=/dev/null`).
 - Every GitHub Action is pinned to a full commit SHA with its version comment; each job gets the least `permissions` it needs.
 - No em dashes, no emojis, no AI attribution, and no maintainer lines in tracked text, commits, or pull requests. Never mention private organizations or repositories.
+
+## CI deviations
+
+- CI calls the shared `gates.yml` of LandinHaus/workflows for the pull request title only (`title.yml`, `pr-title-only: true`) and runs its other checks in `checks.yml`, a deviation from the CI checklist in LandinHaus/workflows [`docs/ci-conventions.md`](https://github.com/LandinHaus/workflows/blob/main/docs/ci-conventions.md), which asks for the full `gates.yml`. [CedarLoom/.github#49](https://github.com/CedarLoom/.github/issues/49) moves them to `gates.yml` after the docs pass.
