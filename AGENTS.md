@@ -19,6 +19,7 @@ Monorepo for `@cedarloom/vault` (`cvault`), the shared Hermes guard/configurator
 - `pnpm manifests`: generates the three root marketplace catalogs (`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`, `.github/plugin/marketplace.json`), all per-pack manifests, the four `second-brain` `SessionStart` hook files, and syncs `hermes/` into both packs.
 - `pnpm manifests:check`: fails with exit 1 if any generated or synced file differs or is missing, or if any symlink exists under `packs/`.
 - `pnpm build`: compiles `cli/` with `tsc -p tsconfig.json`.
+- `pnpm shrinkwrap`: regenerates `cli/npm-shrinkwrap.json`, the exact dependency tree the published package installs, from `cli/package.json`; run it after changing a dependency there and commit the file.
 - `pnpm typecheck`: runs `tsc --noEmit -p cli/tsconfig.json`.
 - `pnpm test`: runs Vitest suites under `test/`.
 - `pnpm vt <path> '<name>'`: runs matching Vitest tests and fails if none match.
