@@ -1,18 +1,33 @@
-name: Checks
+name: CI
 
-# `checks` is the required check, a gate over the jobs it needs.
+# One required check: `check`. The shared gates and CodeQL come from LandinHaus/workflows; `tests` is this repository's own.
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, reopened, synchronize]
+  schedule:
+    - cron: '37 5 * * 1' # Monday 05:37, CodeQL and zizmor on unchanged code
+      timezone: Europe/Berlin
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  gates:
+    permissions: { contents: read, pull-requests: read }
+    uses: LandinHaus/workflows/.github/workflows/gates.yml@9dc07bb8bfc8eb37087a3ee9f9bc2ba8ec3aeca0 # v0.14.1
+    with:
+      pr-title-subject-pattern: '^[^\u2014\u2300-\u23ff\u2600-\u27bf\u2b00-\u2bff\ufe0f\uD83C-\uD83E]+$'
+  codeql:
+    permissions: { security-events: write, contents: read, actions: read }
+    uses: LandinHaus/workflows/.github/workflows/codeql.yml@9dc07bb8bfc8eb37087a3ee9f9bc2ba8ec3aeca0 # v0.14.1
+    with:
+      languages: '["actions", "javascript-typescript", "python"]'
+      queries: security-and-quality
   tests:
     strategy:
       fail-fast: false
@@ -61,29 +76,12 @@ jobs:
         if: matrix.node == 26
         run: python3 -m unittest discover -s test/hermes -p 'test_*.py'
 
-  # Required check: passes when every needed job passed.
-  checks:
+  check:
     if: always()
-    needs: [tests]
+    needs: [gates, tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every needed job passed
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          for r in $RESULTS; do
-            if [ "$r" != success ]; then echo "::error::a needed job ended as $r"; exit 1; fi
-          done
-
-  dependency-review:
-    if: github.event_name == 'pull_request' && !github.event.repository.private
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
-          fail-on-severity: high
-          fail-on-scopes: runtime, development, unknown
+          jobs: ${{ toJSON(needs) }}
