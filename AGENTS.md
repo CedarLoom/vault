@@ -9,8 +9,7 @@ Monorepo for `@cedarloom/vault` (`cvault`), the shared Hermes guard/configurator
 - `hosts/`: `plugins.json` (single source of truth for lockstep version and both plugins) and `manifests.mjs` (generates root catalogs, per-pack manifests, `second-brain` `SessionStart` hooks, and syncs `hermes/`).
 - `packs/second-brain/`: personal vault plugin pack (Claude Code, Codex, Antigravity, Copilot CLI).
 - `packs/wiki/`: team wiki plugin pack (zero hooks).
-- `site/`: shared Docusaurus documentation site (separate lockfile).
-- `brand/`: unchanged copy of CedarLoom brand tokens and fonts.
+- `site/`: shared Docusaurus documentation site (separate lockfile). Its tokens and fonts come from `@cedarloom/design-tokens`, pinned to a CedarLoom release.
 - `test/`: Vitest suites and `test/hermes/` Python `unittest` suites.
 
 ## Commands
