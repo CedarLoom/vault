@@ -30,9 +30,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
+          cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile --ignore-scripts
+      # The manifest, tsconfig and Python checks do not depend on the Node.js version: the Node.js 26 leg runs them, both
+      # legs run the build, the smoke test and the tests.
       - name: Manifests and hermes sync
+        if: matrix.node == 26
         run: pnpm manifests:check
       - name: Build
         run: pnpm build
@@ -49,10 +53,12 @@ jobs:
           "$T/bin/cvault" --help >/dev/null
           HOME="$T" CVAULT_HOME="$T/config" "$T/bin/cvault" init --vault "$T/vault" --mode personal
       - name: Strict TypeScript configs
+        if: matrix.node == 26
         run: node .github/scripts/strict-tsconfig.mjs
       - name: Tests
         run: pnpm test
       - name: Hermes Python tests
+        if: matrix.node == 26
         run: python3 -m unittest discover -s test/hermes -p 'test_*.py'
 
   # Required check: passes when every needed job passed.
