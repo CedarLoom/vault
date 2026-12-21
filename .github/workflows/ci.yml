@@ -2,13 +2,14 @@ name: CI
 
 # One required check: `check`. The shared gates and CodeQL come from LandinHaus/workflows; `tests` is this repository's own.
 on:
+  # CodeQL only: the merge queue has tested the merged tree.
   push:
     branches: [main]
   pull_request:
     types: [opened, reopened, synchronize]
   merge_group:
   schedule:
-    - cron: '37 5 * * 1' # Monday 05:37, CodeQL and zizmor on unchanged code
+    - cron: '37 4 * * 1' # Monday 04:37, CodeQL and zizmor on unchanged code
       timezone: Europe/Berlin
 
 permissions: {}
@@ -19,6 +20,7 @@ concurrency:
 
 jobs:
   gates:
+    if: ${{ github.event_name != 'push' }}
     permissions: { contents: read, pull-requests: read }
     uses: LandinHaus/workflows/.github/workflows/gates.yml@9dc07bb8bfc8eb37087a3ee9f9bc2ba8ec3aeca0 # v0.14.1
     with:
@@ -34,6 +36,7 @@ jobs:
       languages: '["actions", "javascript-typescript", "python"]'
       queries: security-and-quality
   tests:
+    if: ${{ github.event_name != 'push' }}
     strategy:
       fail-fast: false
       matrix:
@@ -83,7 +86,7 @@ jobs:
         run: python3 -m unittest discover -s test/hermes -p 'test_*.py'
 
   check:
-    if: always()
+    if: ${{ always() && github.event_name != 'push' }}
     needs: [gates, tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5

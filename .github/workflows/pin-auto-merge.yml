@@ -6,6 +6,7 @@ name: Pin auto-merge
 # Copy it only once the ruleset requires `check`; before that GitHub refuses auto-merge and the job fails.
 on:
   pull_request:
+    paths: ['.github/workflows/**']
 permissions: {}
 jobs:
   pin-auto-merge:
