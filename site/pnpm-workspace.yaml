@@ -7,6 +7,7 @@ minimumReleaseAgeExclude:
 # Transitive overrides resolving advisories in Docusaurus dependencies.
 overrides:
   css-what: 8.1.0
+  parse5: 8.1.1
   serialize-javascript: 7.1.4
   tinypool: 2.2.0
   uuid: 11.1.1
