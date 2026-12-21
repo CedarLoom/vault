@@ -211,3 +211,8 @@ main :is(p, li, td, th, dd, dt, blockquote, figcaption, summary) a:not(.button) 
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }
+
+/* The CedarLoom products (products.json of @cedarloom/brand) open in the same tab, so their links carry no external-link icon. */
+.site-link [class*='iconExternalLink'] {
+  display: none;
+}

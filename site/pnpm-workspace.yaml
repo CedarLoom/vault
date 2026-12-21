@@ -2,7 +2,7 @@
 minimumReleaseAge: 4320
 # Our own package at the one version that may install before the cooldown; remove the entry once it is 3 days old.
 minimumReleaseAgeExclude:
-  - "@cedarloom/brand@1.0.0"
+  - "@cedarloom/brand@2.0.0"
 
 # Transitive overrides resolving advisories in Docusaurus dependencies.
 overrides:
