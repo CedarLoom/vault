@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/CedarLoom/vault/compare/v2.0.1...v2.1.0) (2026-12-21)
+
+
+### Features
+
+* **site:** the shared product switcher from @cedarloom/brand ([#110](https://github.com/CedarLoom/vault/issues/110)) ([9f060e2](https://github.com/CedarLoom/vault/commit/9f060e2a5e97f22cd0669908486cc324b30aae7e))
+
 ## [2.0.1](https://github.com/CedarLoom/vault/compare/v2.0.0...v2.0.1) (2026-12-18)
 
 
