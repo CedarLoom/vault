@@ -5,16 +5,16 @@ import {readFileSync} from 'node:fs';
 
 const repo = 'https://github.com/CedarLoom/vault';
 // The product switcher every CedarLoom site shares: each product of products.json in @cedarloom/brand, in its order and
-// in the same tab.
+// in the same tab; this site's own entry is its home page.
 const {products}: {products: {name: string; docs: string; status?: 'experimental'}[]} = JSON.parse(
   readFileSync(require.resolve('@cedarloom/brand/products.json'), 'utf8'),
 );
-const switcher = products.map(({name, docs, status}) => ({
-  label: status === 'experimental' ? `${name} (Experimental)` : name,
-  href: docs,
-  target: '_self',
-  className: 'site-link',
-}));
+const switcher = products.map(({name, docs, status}) => {
+  const label = status === 'experimental' ? `${name} (Experimental)` : name;
+  return docs === 'https://cedarloom.github.io/vault/'
+    ? {label, to: '/'}
+    : {label, href: docs, target: '_self', className: 'site-link'};
+});
 
 // The GitHub code theme with its light token colors darkened to meet WCAG AA contrast on its surface.
 const darker: Record<string, string> = {
