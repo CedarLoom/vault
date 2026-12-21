@@ -1,6 +1,6 @@
 {
   "name": "cedarloom-wiki",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Team Markdown wiki pack for Hermes Agent, Obsidian, and git with review branches, source screening, and lint.",
   "author": {
     "name": "CedarLoom",
