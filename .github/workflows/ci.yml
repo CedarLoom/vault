@@ -37,7 +37,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 26]
+        # a pull request runs the newest Node.js only; the merge queue, the push to main and the weekly run run both
+        node: ${{ fromJSON(github.event_name == 'pull_request' && '[26]' || '[22, 26]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
