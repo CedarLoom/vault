@@ -22,7 +22,7 @@ jobs:
   gates:
     if: ${{ github.event_name != 'push' }}
     permissions: { contents: read, pull-requests: read }
-    uses: LandinHaus/workflows/.github/workflows/gates.yml@9dc07bb8bfc8eb37087a3ee9f9bc2ba8ec3aeca0 # v0.14.1
+    uses: LandinHaus/workflows/.github/workflows/gates.yml@54adaf0502e1f8dc2228813b2672b05fba7ab2d7 # v0.17.0
     with:
       em-dash-emoji: true
       # The CedarLoom brand package: MIT tokens, OFL fonts and the CedarLoom logos under LicenseRef-Brand, which no
@@ -33,7 +33,7 @@ jobs:
     # Not in the merge group: the code scanning rule does not gate it, and the push run scans the merged tree.
     if: ${{ github.event_name != 'merge_group' }}
     permissions: { security-events: write, contents: read, actions: read }
-    uses: LandinHaus/workflows/.github/workflows/codeql.yml@9dc07bb8bfc8eb37087a3ee9f9bc2ba8ec3aeca0 # v0.14.1
+    uses: LandinHaus/workflows/.github/workflows/codeql.yml@54adaf0502e1f8dc2228813b2672b05fba7ab2d7 # v0.17.0
     with:
       languages: '["actions", "javascript-typescript", "python"]'
       queries: security-and-quality
@@ -97,3 +97,10 @@ jobs:
       - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
+  failure-issue:
+    needs: [check, codeql]
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    permissions: { issues: write }
+    uses: LandinHaus/workflows/.github/workflows/failure-issue.yml@54adaf0502e1f8dc2228813b2672b05fba7ab2d7 # v0.17.0
+    with:
+      failed: ${{ contains(needs.*.result, 'failure') }}
