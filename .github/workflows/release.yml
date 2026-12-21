@@ -99,6 +99,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: LandinHaus/workflows/actions/finish-release@ad3f8c6a16b9a28a3d2638d8731f9b058c7339b2 # v0.10.1
+      - uses: LandinHaus/workflows/actions/finish-release@54adaf0502e1f8dc2228813b2672b05fba7ab2d7 # v0.17.0
         with:
           tag: ${{ needs.release-please.outputs.tag_name }}
