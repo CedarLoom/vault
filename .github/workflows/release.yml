@@ -44,6 +44,8 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
+          # GitHub refuses to create a release once main has changed a workflow file after its commit, without this.
+          permission-workflows: write
           permission-pull-requests: write
           permission-issues: write
       - id: rp
