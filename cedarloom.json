@@ -1,4 +1,3 @@
 {
-  "hotFiles": ["src/cli/index.ts", "src/index/index.ts", ".github/workflows/ci.yml", ".github/workflows/release.yml"],
   "sensitivePaths": [".github/workflows"]
 }
