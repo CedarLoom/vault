@@ -4,6 +4,8 @@ import type * as Preset from '@docusaurus/preset-classic';
 import {readFileSync} from 'node:fs';
 
 const repo = 'https://github.com/CedarLoom/vault';
+// The CedarLoom hub's page on giving money to the project.
+const sponsor = 'https://cedarloom.github.io/sponsor';
 // The product switcher every CedarLoom site shares: each product of products.json in @cedarloom/brand, in its order and
 // in the same tab; this site's own entry is its home page.
 const {products}: {products: {name: string; docs: string; status?: 'experimental'}[]} = JSON.parse(
@@ -77,6 +79,7 @@ const config: Config = {
         {label: 'Wiki', to: '/wiki', position: 'left'},
         {label: 'CLI', to: '/cli', position: 'left'},
         {type: 'dropdown', label: 'Products', position: 'right', items: switcher},
+        {label: 'Sponsor', href: sponsor, target: '_self', position: 'right', className: 'site-link sponsor-link'},
         {label: 'GitHub', href: repo, position: 'right'},
       ],
     },
@@ -103,6 +106,7 @@ const config: Config = {
           title: 'Project',
           items: [
             {label: 'GitHub', href: repo},
+            {label: 'Sponsor', href: sponsor, target: '_self', className: 'site-link sponsor-link'},
             {label: 'npm', href: 'https://www.npmjs.com/package/@cedarloom/vault'},
             {label: 'CedarLoom', href: 'https://cedarloom.github.io/'},
             {label: 'License', href: `${repo}/blob/main/LICENSE`},
