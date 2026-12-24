@@ -212,9 +212,17 @@ main :is(p, li, td, th, dd, dt, blockquote, figcaption, summary) a:not(.button) 
   text-underline-offset: 0.15em;
 }
 
-/* The CedarLoom products (products.json of @cedarloom/brand) open in the same tab, so their links carry no external-link icon. */
+/* A link to another CedarLoom site opens in the same tab, so it carries no external-link icon. */
 .site-link [class*='iconExternalLink'] {
   display: none;
+}
+
+/* What a product is, under its name in the Products menu. */
+.product-line {
+  display: block;
+  color: var(--cl-ink-2);
+  font-size: var(--cl-type-small-font-size);
+  font-weight: var(--cl-font-weight-body);
 }
 
 /* The heart before "Sponsor", in the link's own color. */

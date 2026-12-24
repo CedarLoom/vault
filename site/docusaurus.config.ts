@@ -6,16 +6,14 @@ import {readFileSync} from 'node:fs';
 const repo = 'https://github.com/CedarLoom/vault';
 // The CedarLoom hub's page on giving money to the project.
 const sponsor = 'https://cedarloom.github.io/sponsor';
-// The product switcher every CedarLoom site shares: each product of products.json in @cedarloom/brand, in its order and
-// in the same tab; this site's own entry is its home page.
-const {products}: {products: {name: string; docs: string; status?: 'experimental'}[]} = JSON.parse(
+// The product switcher every CedarLoom site shares: each main product of products.json in @cedarloom/brand with its line,
+// in its order and in the same tab; this site's own entry is its home page.
+const {products}: {products: {name: string; menu?: string; line?: string; docs: string; status?: 'experimental'; main?: true}[]} = JSON.parse(
   readFileSync(require.resolve('@cedarloom/brand/products.json'), 'utf8'),
 );
-const switcher = products.map(({name, docs, status}) => {
-  const label = status === 'experimental' ? `${name} (Experimental)` : name;
-  return docs === 'https://cedarloom.github.io/vault/'
-    ? {label, to: '/'}
-    : {label, href: docs, target: '_self', className: 'site-link'};
+const switcher = products.filter(({main}) => main).map(({name, menu = name, line, docs, status}) => {
+  const html = `<span>${menu}${status === 'experimental' ? ' (Experimental)' : ''} <span class="product-line">${line}</span></span>`;
+  return docs === 'https://cedarloom.github.io/vault/' ? {html, to: '/'} : {html, href: docs, target: '_self'};
 });
 
 // The GitHub code theme with its light token colors darkened to meet WCAG AA contrast on its surface.
