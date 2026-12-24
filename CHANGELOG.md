@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.2.0](https://github.com/CedarLoom/vault/compare/v2.1.0...v2.2.0) (2026-12-24)
+
+
+### Features
+
+* **site:** link the page on supporting the project ([#125](https://github.com/CedarLoom/vault/issues/125)) ([2416ba0](https://github.com/CedarLoom/vault/commit/2416ba0d2c9214bbc869070696bd886771e14d91))
+* **site:** the Products menu shows the main products only ([#129](https://github.com/CedarLoom/vault/issues/129)) ([526d68c](https://github.com/CedarLoom/vault/commit/526d68c127154c2cf08224d0597aee8d423d56b4))
+
+
+### Documentation
+
+* a leaner AGENTS.md ([#127](https://github.com/CedarLoom/vault/issues/127)) ([29c58b2](https://github.com/CedarLoom/vault/commit/29c58b2abb1d5909ed1662d18a1e4d4980516dbc))
+
 ## [2.1.0](https://github.com/CedarLoom/vault/compare/v2.0.1...v2.1.0) (2026-12-21)
 
 
