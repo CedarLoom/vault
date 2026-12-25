@@ -7,7 +7,8 @@
     "build": "docusaurus build",
     "serve": "docusaurus serve",
     "clear": "docusaurus clear",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "test": "node --test scripts/*.test.mjs"
   },
   "dependencies": {
     "@cedarloom/brand": "2.1.0",
