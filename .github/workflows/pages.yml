@@ -49,6 +49,9 @@ jobs:
       - name: Types
         working-directory: site
         run: pnpm run typecheck
+      - name: Tests
+        working-directory: site
+        run: pnpm test
       # onBrokenLinks, onBrokenAnchors and onBrokenMarkdownLinks are `throw`: a broken link fails the build.
       - name: Build
         working-directory: site
