@@ -92,6 +92,31 @@ describe('write and git integration', () => {
     }
   });
 
+  it('refuses a core.hooksPath that skips the check, and screens commits in a linked worktree', () => {
+    const ctx = setupEnv();
+    try {
+      const elsewhere = join(ctx.root, 'hooks');
+      mkdirSync(elsewhere);
+      mkdirSync(ctx.vault);
+      ctx.runGit(['init']);
+      setGitIdentity(ctx.runGit);
+      ctx.runGit(['config', 'core.hooksPath', elsewhere]);
+      const refused = ctx.runCli(['init', '--vault', ctx.vault, '--mode', 'personal']);
+      expect(refused.status).toBe(2);
+      expect(refused.stderr).toContain('core.hooksPath');
+
+      ctx.runGit(['config', '--unset', 'core.hooksPath']);
+      ctx.runGit(['commit', '--allow-empty', '-m', 'init']);
+      const linked = join(ctx.root, 'linked');
+      ctx.runGit(['worktree', 'add', linked]);
+      expect(ctx.runCli(['init', '--vault', linked, '--mode', 'personal']).status).toBe(0);
+      writeFileSync(join(linked, 'topics/leak.md'), `${['ghp_', 'x'.repeat(36)].join('')}\n`);
+      expect(ctx.runCli(['commit']).status).toBe(1);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
   it('handles note add, dup exit 3, symlink block, note append dedup, and runs pre-commit hook', () => {
     const ctx = setupEnv();
     try {

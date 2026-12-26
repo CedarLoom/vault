@@ -1,7 +1,7 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CvError, guardVaultPath, saveConfig } from './config.ts';
-import { gitDirOf, gitInit } from './git.ts';
+import { gitInit, gitRun } from './git.ts';
 import { getPreset, type Mode } from './presets.ts';
 import { readFileNoFollow, writeAtomic } from './write.ts';
 
@@ -41,8 +41,15 @@ function mergeGitignore(root: string): void {
 }
 
 function installPreCommitHook(root: string): boolean {
-  const hooksDir = join(gitDirOf(root), 'hooks');
+  // The common directory: a linked worktree runs the hooks of its main repository.
+  const hooksDir = join(resolve(root, gitRun(root, ['rev-parse', '--git-common-dir']).stdout.trim()), 'hooks');
   mkdirSync(hooksDir, { recursive: true });
+  const usedDir = resolve(root, gitRun(root, ['rev-parse', '--git-path', 'hooks']).stdout.trim());
+  if (!existsSync(usedDir) || realpathSync(usedDir) !== realpathSync(hooksDir)) {
+    const used = join(usedDir, 'pre-commit');
+    if (existsSync(used) && readFileSync(used, 'utf8').includes('cvault check --staged')) return false;
+    throw new CvError(2, `core.hooksPath makes git run the hooks in ${usedDir}, so the pre-commit check of this vault would never run; set it for this vault with: git -C ${JSON.stringify(root)} config core.hooksPath ${JSON.stringify(hooksDir)}`);
+  }
   const hookPath = join(hooksDir, 'pre-commit');
   const stat = lstatSync(hookPath, { throwIfNoEntry: false });
   if (stat) {
