@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { CvError, errCode } from './config.ts';
 
@@ -126,8 +126,10 @@ export function requireReviewBranch(vault: string): string {
 export function commitPaths(vault: string, paths: string[], message: string): void {
   const root = assertGitRepo(vault);
   if (paths.length === 0) return;
-  for (let i = 0; i < paths.length; i += 500) {
-    gitRun(root, ['add', '--', ...paths.slice(i, i + 500)]);
+  // `git add` refuses a path whose deletion is staged; `git commit` records deletions by itself.
+  const present = paths.filter((rel) => lstatSync(join(root, rel), { throwIfNoEntry: false }));
+  for (let i = 0; i < present.length; i += 500) {
+    gitRun(root, ['add', '--', ...present.slice(i, i + 500)]);
   }
   const res = gitRun(root, ['commit', '-m', message, '--', ...paths], { allowFail: true });
   if (res.status !== 0) {
@@ -151,7 +153,10 @@ export function changedPaths(root: string): Set<string> {
     if (!entry || entry.length < 4) continue;
     const xy = entry.slice(0, 2);
     out.add(entry.slice(3).normalize('NFC'));
-    if (xy.includes('R') || xy.includes('C')) i++;
+    if (xy.includes('R') || xy.includes('C')) {
+      const from = fields[++i];
+      if (from && xy.includes('R')) out.add(from.normalize('NFC'));
+    }
   }
   return out;
 }

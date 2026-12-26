@@ -210,6 +210,23 @@ describe('write and git integration', () => {
     }
   });
 
+  it('commits staged renames and deletions', () => {
+    const ctx = setupEnv();
+    try {
+      expect(ctx.runCli(['init', '--vault', ctx.vault, '--mode', 'personal']).status).toBe(0);
+      setGitIdentity(ctx.runGit);
+      for (const name of ['old', 'gone']) writeFileSync(join(ctx.vault, `topics/${name}.md`), `# ${name}\n\nA line of text.\n`);
+      expect(ctx.runCli(['commit']).status).toBe(0);
+      ctx.runGit(['mv', 'topics/old.md', 'topics/new.md']);
+      ctx.runGit(['rm', 'topics/gone.md']);
+      const res = ctx.runCli(['commit']);
+      expect(res.status, res.stderr).toBe(0);
+      expect(ctx.runGit(['ls-tree', '-r', '--name-only', 'HEAD']).stdout).toBe('topics/new.md\n');
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
   it('rejects secrets via pre-commit hook on both direct git commit and cvault commit', () => {
     const ctx = setupEnv();
     try {
