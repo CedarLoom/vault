@@ -239,7 +239,6 @@ export function trackedAndUnignoredFiles(root: string): string[] {
   return res.stdout
     .split('\0')
     .filter((entry) => entry.length > 0 && existsSync(join(root, entry)))
-    .map((entry) => entry.normalize('NFC'))
     .sort();
 }
 
