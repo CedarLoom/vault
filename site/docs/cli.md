@@ -132,7 +132,7 @@ If `gitleaks` is absent, it is skipped silently and the built-in secret patterns
 cvault commit [-m, --message <msg>] [--push] [--json]
 ```
 
-Stages changed tracked and unignored `.md` files (excluding `inbox/`, `archive/`, and dot-folders) and runs `git commit` synchronously under lock (triggering `.git/hooks/pre-commit`). Default commit message is `cvault: commit notes`.
+Stages changed tracked and unignored `.md` files (excluding `inbox/`, `archive/`, and dot-folders) and runs `git commit` synchronously under lock (triggering `.git/hooks/pre-commit`). Default commit message is `cvault: commit notes`. A staged rename into an excluded path stays staged as a whole: neither side is committed.
 
 In `team` mode, `--push` pushes after the lock is released; a failed push exits `2`.
 

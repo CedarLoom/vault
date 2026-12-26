@@ -235,6 +235,59 @@ describe('write and git integration', () => {
     }
   });
 
+  it('commits staged renames and deletions', () => {
+    const ctx = setupEnv();
+    try {
+      expect(ctx.runCli(['init', '--vault', ctx.vault, '--mode', 'personal']).status).toBe(0);
+      setGitIdentity(ctx.runGit);
+      for (const name of ['old', 'gone']) writeFileSync(join(ctx.vault, `topics/${name}.md`), `# ${name}\n\nA line of text.\n`);
+      expect(ctx.runCli(['commit']).status).toBe(0);
+      ctx.runGit(['mv', 'topics/old.md', 'topics/new.md']);
+      ctx.runGit(['rm', 'topics/gone.md']);
+      const res = ctx.runCli(['commit']);
+      expect(res.status, res.stderr).toBe(0);
+      expect(ctx.runGit(['ls-tree', '-r', '--name-only', 'HEAD']).stdout).toBe('topics/new.md\n');
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
+  it('keeps a staged move whole and commits awkward deletions', () => {
+    const ctx = setupEnv();
+    try {
+      expect(ctx.runCli(['init', '--vault', ctx.vault, '--mode', 'personal']).status).toBe(0);
+      setGitIdentity(ctx.runGit);
+      const tracked = () => ctx.runGit(['-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', 'HEAD']).stdout;
+      mkdirSync(join(ctx.vault, 'topics/dir'), { recursive: true });
+      mkdirSync(join(ctx.vault, 'archive'), { recursive: true });
+      // A decomposed accent: with this setting Git on macOS, as on Linux, only knows this exact spelling.
+      ctx.runGit(['config', 'core.precomposeunicode', 'false']);
+      for (const name of ['kept', 'dir/old', 'cafe\u0301', 'gone']) {
+        writeFileSync(join(ctx.vault, `topics/${name}.md`), `# ${name}\n\nA line of text.\n`);
+      }
+      expect(ctx.runCli(['commit']).status).toBe(0);
+
+      ctx.runGit(['mv', 'topics/kept.md', 'archive/kept.md']);
+      ctx.runGit(['mv', 'topics/cafe\u0301.md', 'topics/new.md']);
+      rmSync(join(ctx.vault, 'topics/dir'), { recursive: true });
+      writeFileSync(join(ctx.vault, 'topics/dir'), 'now a file\n');
+      const res = ctx.runCli(['commit']);
+      expect(res.status, res.stderr).toBe(0);
+      expect(tracked()).toContain('topics/kept.md');
+      expect(tracked()).toContain('topics/new.md');
+      expect(tracked()).not.toContain('topics/caf');
+      expect(tracked()).not.toContain('topics/dir/old.md');
+
+      // A refused commit leaves the deletion the user staged.
+      ctx.runGit(['rm', '-q', 'topics/gone.md']);
+      writeFileSync(join(ctx.vault, 'topics/leak.md'), `# Leak\n${['ghp_', 'x'.repeat(36)].join('')}\n`);
+      expect(ctx.runCli(['commit']).status).not.toBe(0);
+      expect(ctx.runGit(['diff', '--cached', '--name-only']).stdout).toContain('topics/gone.md');
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
   it('rejects secrets via pre-commit hook on both direct git commit and cvault commit', () => {
     const ctx = setupEnv();
     try {
