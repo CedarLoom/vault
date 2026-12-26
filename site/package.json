@@ -11,7 +11,7 @@
     "test": "node --test scripts/*.test.mjs"
   },
   "dependencies": {
-    "@cedarloom/brand": "2.1.0",
+    "@cedarloom/brand": "2.2.0",
     "@docusaurus/core": "3.10.2",
     "@docusaurus/faster": "3.10.2",
     "@docusaurus/preset-classic": "3.10.2",
