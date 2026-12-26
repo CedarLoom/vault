@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.2.1](https://github.com/CedarLoom/vault/compare/v2.2.0...v2.2.1) (2026-12-26)
+
+
+### Bug fixes
+
+* **cli:** check notes whose file name holds a decomposed accent ([#140](https://github.com/CedarLoom/vault/issues/140)) ([7bb96d2](https://github.com/CedarLoom/vault/commit/7bb96d28b4c55490ce116edcff777864390c0889))
+* **cli:** commit renames and deletions that are already staged ([#138](https://github.com/CedarLoom/vault/issues/138)) ([7bf412d](https://github.com/CedarLoom/vault/commit/7bf412d908c1b87653f4fc32f4a25d10d749fe3b))
+* **cli:** refuse a hooks path that skips the pre-commit check ([#137](https://github.com/CedarLoom/vault/issues/137)) ([f3d87bd](https://github.com/CedarLoom/vault/commit/f3d87bd2cebe552bf4cfef111d870535132abdb4))
+
 ## [2.2.0](https://github.com/CedarLoom/vault/compare/v2.1.0...v2.2.0) (2026-12-24)
 
 
