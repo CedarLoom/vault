@@ -164,11 +164,11 @@ export function changedPaths(root: string, keep: (rel: string) => boolean = () =
     const entry = fields[i];
     if (!entry || entry.length < 4) continue;
     const xy = entry.slice(0, 2);
-    const path = entry.slice(3).normalize('NFC');
+    // As Git spells it: a normalized path can name no file Git knows.
+    const path = entry.slice(3);
     out.add(path);
     if (xy.includes('R') || xy.includes('C')) {
       const from = fields[++i];
-      // As Git spells it: a normalized source can name no tracked file.
       if (from && xy.includes('R') && keep(path)) out.add(from);
     }
   }

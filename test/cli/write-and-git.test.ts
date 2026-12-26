@@ -235,7 +235,8 @@ describe('write and git integration', () => {
       const tracked = () => ctx.runGit(['-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', 'HEAD']).stdout;
       mkdirSync(join(ctx.vault, 'topics/dir'), { recursive: true });
       mkdirSync(join(ctx.vault, 'archive'), { recursive: true });
-      // A decomposed accent: Git on Linux only knows this exact spelling.
+      // A decomposed accent: with this setting Git on macOS, as on Linux, only knows this exact spelling.
+      ctx.runGit(['config', 'core.precomposeunicode', 'false']);
       for (const name of ['kept', 'dir/old', 'cafe\u0301', 'gone']) {
         writeFileSync(join(ctx.vault, `topics/${name}.md`), `# ${name}\n\nA line of text.\n`);
       }
