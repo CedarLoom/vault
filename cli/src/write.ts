@@ -299,7 +299,8 @@ export function rewriteNotes(
       writeAtomic(join(root, c.path), plan.cur.get(c.path)!);
     }
     const dirty = changedPaths(root);
-    for (const k of plan.kept) if (dirty.has(k) && !toCommit.includes(k)) toCommit.push(k);
+    // A keptIn file moved away since the check must not have its deletion committed.
+    for (const k of plan.kept) if (dirty.has(k) && !toCommit.includes(k) && existsSync(join(root, k))) toCommit.push(k);
     commitWithRollback(root, toCommit, `cvault: rewrite ${plan.changes.map((c) => c.path).join(', ')}`, backups);
     return { applied: true, changes: plan.changes };
   });

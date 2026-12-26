@@ -123,20 +123,31 @@ export function requireReviewBranch(vault: string): string {
   return branch;
 }
 
+// ENOTDIR: a parent of the deleted path is now a file.
+function isPresent(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if (errCode(error) === 'ENOENT' || errCode(error) === 'ENOTDIR') return false;
+    throw error;
+  }
+}
+
 export function commitPaths(vault: string, paths: string[], message: string): void {
   const root = assertGitRepo(vault);
   if (paths.length === 0) return;
   // `git add` refuses a path whose deletion is staged; `git commit` records deletions by itself.
-  const present = paths.filter((rel) => lstatSync(join(root, rel), { throwIfNoEntry: false }));
+  const present = paths.filter((rel) => isPresent(join(root, rel)));
   for (let i = 0; i < present.length; i += 500) {
     gitRun(root, ['add', '--', ...present.slice(i, i + 500)]);
   }
   const res = gitRun(root, ['commit', '-m', message, '--', ...paths], { allowFail: true });
   if (res.status !== 0) {
-    if (hasHead(root)) {
-      gitRun(root, ['reset', '-q', 'HEAD', '--', ...paths], { allowFail: true });
-    } else {
-      gitRun(root, ['rm', '--cached', '-q', '-f', '--ignore-unmatch', '--', ...paths], { allowFail: true });
+    // Absent paths were not staged here, and a reset without paths would unstage everything.
+    if (present.length > 0) {
+      const unstage = hasHead(root) ? ['reset', '-q', 'HEAD'] : ['rm', '--cached', '-q', '-f', '--ignore-unmatch'];
+      gitRun(root, [...unstage, '--', ...present], { allowFail: true });
     }
     const detail = (res.stderr || res.stdout).trim();
     const isRefusal = /refused|error \[|check failed|gitleaks|finding/i.test(detail);
@@ -144,7 +155,8 @@ export function commitPaths(vault: string, paths: string[], message: string): vo
   }
 }
 
-export function changedPaths(root: string): Set<string> {
+// A rename's source is listed only when `keep` takes its destination, so a commit never splits the two.
+export function changedPaths(root: string, keep: (rel: string) => boolean = () => true): Set<string> {
   const res = gitRun(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
   const fields = res.stdout.split('\0');
   const out = new Set<string>();
@@ -152,10 +164,12 @@ export function changedPaths(root: string): Set<string> {
     const entry = fields[i];
     if (!entry || entry.length < 4) continue;
     const xy = entry.slice(0, 2);
-    out.add(entry.slice(3).normalize('NFC'));
+    const path = entry.slice(3).normalize('NFC');
+    out.add(path);
     if (xy.includes('R') || xy.includes('C')) {
       const from = fields[++i];
-      if (from && xy.includes('R')) out.add(from.normalize('NFC'));
+      // As Git spells it: a normalized source can name no tracked file.
+      if (from && xy.includes('R') && keep(path)) out.add(from);
     }
   }
   return out;
@@ -163,14 +177,13 @@ export function changedPaths(root: string): Set<string> {
 
 export function stageAndCommitMarkdown(vault: string, message: string): string[] {
   const root = assertGitRepo(vault);
-  const files = [...changedPaths(root)]
-    .filter((rel) => {
-      if (!rel.endsWith('.md')) return false;
-      const parts = rel.split('/');
-      if (parts.some((p) => p.startsWith('.'))) return false;
-      return parts[0] !== 'inbox' && parts[0] !== 'archive';
-    })
-    .sort();
+  const isNote = (rel: string): boolean => {
+    if (!rel.endsWith('.md')) return false;
+    const parts = rel.split('/');
+    if (parts.some((p) => p.startsWith('.'))) return false;
+    return parts[0] !== 'inbox' && parts[0] !== 'archive';
+  };
+  const files = [...changedPaths(root, isNote)].filter(isNote).sort();
   if (files.length === 0) return [];
   commitPaths(root, files, message);
   return files;
