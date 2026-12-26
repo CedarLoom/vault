@@ -55,7 +55,7 @@ export function gitRunBuffer(root: string, args: string[], keepIndex = false): B
   return res.stdout;
 }
 
-export function gitDirOf(root: string): string {
+function gitDirOf(root: string): string {
   const raw = gitRun(root, ['rev-parse', '--git-dir']).stdout.trim();
   return isAbsolute(raw) ? raw : resolve(root, raw);
 }

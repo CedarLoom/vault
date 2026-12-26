@@ -711,7 +711,9 @@ export function runChecks(opts) {
     if (!gitDir) {
       fail('pre-commit', 'cannot verify without git repository');
     } else {
-      const hookPath = join(gitDir, 'hooks', 'pre-commit');
+      // Where git looks for the hook: core.hooksPath and linked worktrees move it.
+      const gp = runCmd('git', ['rev-parse', '--git-path', 'hooks/pre-commit'], { cwd: vaultPath });
+      const hookPath = gp.ok ? resolve(vaultPath, gp.stdout) : join(gitDir, 'hooks', 'pre-commit');
       const hStat = lstatOrNull(hookPath);
       if (!hStat) {
         fail('pre-commit', `missing ${hookPath}`);

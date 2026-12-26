@@ -306,6 +306,16 @@ describe('wiki pack E2E', () => {
     expect(checkReviewBranch.status, checkReviewBranch.stdout + checkReviewBranch.stderr).toBe(0);
     expect(JSON.parse(checkReviewBranch.stdout).ok).toBe(true);
 
+    // Fails when core.hooksPath makes git run other hooks.
+    expect(git(['config', 'core.hooksPath', join(root, 'other-hooks')]).status).toBe(0);
+    const checkHooksPath = run(
+      process.execPath,
+      [wikiCheckJs, '--profile', 'wiki', '--hermes-root', hermesRoot, '--cvault-home', cvaultHome, '--json'],
+      { cwd: root, env: { MOCK_HERMES_CRON: wikiJobs } },
+    );
+    expect(JSON.parse(checkHooksPath.stdout).checks.find((c) => c.name === 'pre-commit')?.ok).toBe(false);
+    expect(git(['config', '--unset', 'core.hooksPath']).status).toBe(0);
+
     // note add into topics/
     const draft = join(vault, 'inbox/.wiki-draft.md');
     writeFileSync(

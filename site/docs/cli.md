@@ -35,7 +35,7 @@ Idempotently initializes a vault without overwriting existing notes or `rules.md
 - Creates the preset's writable folders.
 - Merges required `.gitignore` entries: `/inbox/`, `/archive/`, `/skipped.log`, `/.obsidian/workspace*.json`.
 - Runs `git init` when `.git` is missing.
-- Installs an executable `.git/hooks/pre-commit` (`exec cvault check --staged`). Refuses to overwrite an existing custom hook without the `# managed-by: cvault` marker (exits `2`).
+- Installs an executable `.git/hooks/pre-commit` (`exec cvault check --staged`). Refuses to overwrite an existing custom hook without the `# managed-by: cvault` marker, and a `core.hooksPath` that makes git run other hooks without this check (both exit `2`).
 - Copies missing files from `--obsidian <dir>` when given.
 - Writes `$CVAULT_HOME/config.json`.
 

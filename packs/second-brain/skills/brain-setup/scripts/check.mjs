@@ -484,6 +484,8 @@ export function runChecks(opts) {
       add('pre-commit-hook', 'fail', `missing or not a regular file: ${preCommit}`);
     } else if ((pcStat.mode & 0o111) === 0) {
       add('pre-commit-hook', 'fail', `not executable: ${preCommit}`);
+    } else if (!readFileSync(preCommit, 'utf8').includes('cvault check --staged')) {
+      add('pre-commit-hook', 'fail', `does not invoke cvault check --staged: ${preCommit}`);
     } else {
       add('pre-commit-hook', 'pass', preCommit);
     }
