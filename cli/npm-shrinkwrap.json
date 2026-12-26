@@ -1,12 +1,12 @@
 {
   "name": "@cedarloom/vault",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "@cedarloom/vault",
-      "version": "2.2.0",
+      "version": "2.2.1",
       "license": "MIT",
       "dependencies": {
         "yaml": "2.9.1"
