@@ -25,7 +25,7 @@ function walkFiles(root: string, dir = ''): string[] {
     const rel = dir ? `${dir}/${e.name}` : e.name;
     if (dir === '' && (e.name === 'inbox' || e.name === 'archive')) continue;
     if (e.isDirectory()) out.push(...walkFiles(root, rel));
-    else if (e.isFile()) out.push(rel.normalize('NFC'));
+    else if (e.isFile()) out.push(rel);
   }
   return out.sort();
 }
@@ -161,9 +161,11 @@ export function checkVault(opts: CheckOptions = {}): CheckResult {
 
   const files = hasGitRepo(root) ? trackedAndUnignoredFiles(root) : walkFiles(root);
   const notes = new Map<string, string>();
-  for (const rel of files) {
+  for (const file of files) {
+    // Links and rules compare the composed spelling; Linux opens a file only by its own.
+    const rel = file.normalize('NFC');
     if (rel.startsWith('inbox/') || rel.startsWith('archive/')) continue;
-    const abs = join(root, rel);
+    const abs = join(root, file);
     const stat = lstatSync(abs, { throwIfNoEntry: false });
     if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
     let buf: Buffer;
@@ -172,7 +174,7 @@ export function checkVault(opts: CheckOptions = {}): CheckResult {
     screenBuffer(preset, rules, rel, buf, findings);
     if (isManagedNote(preset, rel)) notes.set(rel, buf.toString('utf8'));
   }
-  checkNotesGraph(preset, notes, files, opts.now ?? new Date(), findings);
+  checkNotesGraph(preset, notes, files.map((file) => file.normalize('NFC')), opts.now ?? new Date(), findings);
   return { ok: findings.every((f) => f.severity !== 'error'), mode, findings };
 }
 

@@ -40,6 +40,20 @@ describe('check', () => {
     });
   });
 
+  it('reads a note whose file name holds a decomposed accent', () => {
+    withRepo((dir) => {
+      mkdirSync(join(dir, 'topics'));
+      const secret = ['npm_', 'k'.repeat(36)].join('');
+      writeFileSync(join(dir, 'topics/cafe\u0301.md'), `token ${secret}\n`);
+      writeFileSync(join(dir, 'topics/link.md'), 'See [[caf\u00e9]].\n');
+      const codes = () => checkVault({ path: dir, mode: 'personal' }).findings.map((f) => f.code);
+      expect(codes()).toContain('screen-secret');
+      expect(codes()).not.toContain('broken-wikilink');
+      rmSync(join(dir, '.git'), { recursive: true });
+      expect(codes()).toContain('screen-secret');
+    });
+  });
+
   it('--ci restores rules.md from --base so a PR cannot weaken its own Skip rules', () => {
     withRepo((dir, git) => {
       mkdirSync(join(dir, 'topics'));
