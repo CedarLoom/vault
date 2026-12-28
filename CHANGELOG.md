@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.2](https://github.com/CedarLoom/vault/compare/v2.2.1...v2.2.2) (2026-12-28)
+
+
+### Documentation
+
+* **site:** a search index for the CedarLoom site, and acknowledgements in the README ([#142](https://github.com/CedarLoom/vault/issues/142)) ([2ef748b](https://github.com/CedarLoom/vault/commit/2ef748b8e9f745c982a9c17c7b277ffd8a85970e))
+
 ## [2.2.1](https://github.com/CedarLoom/vault/compare/v2.2.0...v2.2.1) (2026-12-26)
 
 
