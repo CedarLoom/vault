@@ -4,7 +4,7 @@
   "description": "The vault GitHub Pages site, built with Docusaurus.",
   "scripts": {
     "start": "docusaurus start",
-    "build": "docusaurus build",
+    "build": "docusaurus build && node scripts/search-index.mts",
     "serve": "docusaurus serve",
     "clear": "docusaurus clear",
     "typecheck": "tsc",
@@ -24,6 +24,7 @@
     "@docusaurus/module-type-aliases": "3.10.2",
     "@docusaurus/types": "3.10.2",
     "@types/react": "19.3.4",
+    "pagefind": "1.6.0",
     "typescript": "7.1.2"
   },
   "browserslist": {

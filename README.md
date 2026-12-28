@@ -47,6 +47,13 @@ pnpm test
 python3 -m unittest discover -s test/hermes -p 'test_*.py'
 ```
 
+## Acknowledgements
+
+- [Andrej Karpathy's LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f): its pattern of an agent-maintained Markdown knowledge base shaped the personal and the team pack.
+- [Agent Skills specification](https://agentskills.io/specification): its open skill directory and front matter specification is the format the packs' skills follow.
+
+Full list: [Acknowledgements on the CedarLoom site](https://cedarloom.github.io/#acknowledgements).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
