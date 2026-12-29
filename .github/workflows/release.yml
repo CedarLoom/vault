@@ -150,7 +150,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: LandinHaus/workflows/actions/finish-release@54adaf0502e1f8dc2228813b2672b05fba7ab2d7 # v0.17.0
+      - uses: LandinHaus/workflows/actions/finish-release@c4277a6ce2d13319b05d26ec2d33722020e416d9 # v0.20.1
         with:
           tag: ${{ needs.release-please.outputs.tag_name }}
 
@@ -165,7 +165,7 @@ jobs:
       || (!(needs.release-please.result == 'cancelled' && needs.release-please.outputs.started != 'true')
       && (contains(needs.*.result, 'cancelled') || needs.release-please.outputs.release_created == 'true'))) }}
     permissions: { issues: write }
-    uses: LandinHaus/workflows/.github/workflows/failure-issue.yml@5451cd779cb51580a4562ffdd9d8843a836294cf # v0.18.0
+    uses: LandinHaus/workflows/.github/workflows/failure-issue.yml@c4277a6ce2d13319b05d26ec2d33722020e416d9 # v0.20.1
     with:
       subject: Release run
       failed: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
