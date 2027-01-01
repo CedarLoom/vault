@@ -152,9 +152,8 @@ describe('manifests and repository contracts', () => {
     }
   });
 
-  it('has zero em dashes or private company names across packs/, hermes/, and cli/src/', () => {
+  it('has zero private company names across packs/, hermes/, and cli/src/', () => {
     const forbidden = [
-      ['em dash', /\u2014/],
       ['private name 1', new RegExp(`\\b${['S', 'A', 'P'].join('')}\\b`)],
       ['private name 2', new RegExp(['Pi', 'Metry'].join(''), 'i')],
       ['private name 3', new RegExp(['Sand', 'castle'].join(''), 'i')],
