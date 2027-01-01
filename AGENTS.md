@@ -13,7 +13,7 @@ Run these after your last edit. Never use `--no-verify`.
 
 1. `pnpm manifests:check`
 2. `pnpm build`
-3. `node .github/scripts/strict-tsconfig.mjs`
+3. `pnpm exec tsconfig-standard`
 4. `pnpm test`
 5. `python3 -m unittest discover -s test/hermes -p 'test_*.py'`
 

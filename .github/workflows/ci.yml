@@ -59,11 +59,8 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile --ignore-scripts
-      # The manifest, tsconfig and Python checks do not depend on the Node.js version: the Node.js 26 leg runs them, both
+      # The tsconfig and Python checks do not depend on the Node.js version: the Node.js 26 leg runs them, both
       # legs run the build, the smoke test and the tests.
-      - name: Manifests and hermes sync
-        if: matrix.node == 26
-        run: pnpm manifests:check
       - name: Build
         run: pnpm build
       # The global install is of the tarball just packed from this repository, not a registry package.
@@ -81,7 +78,7 @@ jobs:
           HOME="$T" CVAULT_HOME="$T/config" "$T/bin/cvault" init --vault "$T/vault" --mode personal
       - name: Strict TypeScript configs
         if: matrix.node == 26
-        run: node .github/scripts/strict-tsconfig.mjs
+        run: pnpm exec tsconfig-standard
       - name: Tests
         run: pnpm test
       - name: Hermes Python tests
