@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.3](https://github.com/CedarLoom/vault/compare/v2.2.2...v2.2.3) (2027-01-02)
+
+
+### Bug fixes
+
+* **site:** update ws to 7.5.16 and 8.23.4 ([#149](https://github.com/CedarLoom/vault/issues/149)) ([011ffa8](https://github.com/CedarLoom/vault/commit/011ffa8e9a3e97a8ec8357bd2c1287e517c5ffab))
+
 ## [2.2.2](https://github.com/CedarLoom/vault/compare/v2.2.1...v2.2.2) (2026-12-28)
 
 
