@@ -67,7 +67,7 @@ const config: Config = {
     colorMode: {respectPrefersColorScheme: true},
     metadata: [
       {name: 'theme-color', content: '#f6f5f3', media: '(prefers-color-scheme: light)'},
-      {name: 'theme-color', content: '#121416', media: '(prefers-color-scheme: dark)'},
+      {name: 'theme-color', content: '#202427', media: '(prefers-color-scheme: dark)'},
     ],
     navbar: {
       title: 'CedarLoom Vault',
