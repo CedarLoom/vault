@@ -1,94 +1,4 @@
-/* The CedarLoom tokens and Albert Sans from @cedarloom/brand, at the version package.json pins. */
-@import '@cedarloom/brand/tokens.css';
-
-/* Infima reads the brand tokens. html[data-theme] outranks Infima's own html[data-theme='dark'] values. */
-html[data-theme] {
-  --ifm-color-primary: var(--cl-accent);
-  --ifm-color-primary-dark: color-mix(in srgb, var(--cl-accent), var(--cl-ink) 10%);
-  --ifm-color-primary-darker: color-mix(in srgb, var(--cl-accent), var(--cl-ink) 15%);
-  --ifm-color-primary-darkest: color-mix(in srgb, var(--cl-accent), var(--cl-ink) 25%);
-  --ifm-color-primary-light: color-mix(in srgb, var(--cl-accent), var(--cl-surface) 5%);
-  --ifm-color-primary-lighter: color-mix(in srgb, var(--cl-accent), var(--cl-surface) 8%);
-  --ifm-color-primary-lightest: color-mix(in srgb, var(--cl-accent), var(--cl-surface) 12%);
-  --ifm-color-danger: var(--cl-danger);
-  /* The neutral scale runs from the surface (0) to the ink (1000), so it flips with the theme. */
-  --ifm-color-emphasis-0: var(--cl-surface);
-  --ifm-color-emphasis-100: color-mix(in srgb, var(--cl-ink) 6%, var(--cl-surface));
-  --ifm-color-emphasis-200: color-mix(in srgb, var(--cl-ink) 12%, var(--cl-surface));
-  --ifm-color-emphasis-300: color-mix(in srgb, var(--cl-ink) 22%, var(--cl-surface));
-  --ifm-color-emphasis-400: color-mix(in srgb, var(--cl-ink) 35%, var(--cl-surface));
-  --ifm-color-emphasis-500: color-mix(in srgb, var(--cl-ink) 50%, var(--cl-surface));
-  --ifm-color-emphasis-600: var(--cl-ink-2);
-  --ifm-color-emphasis-700: var(--cl-ink-2);
-  --ifm-color-emphasis-800: color-mix(in srgb, var(--cl-ink) 80%, var(--cl-surface));
-  --ifm-color-emphasis-900: color-mix(in srgb, var(--cl-ink) 90%, var(--cl-surface));
-  --ifm-color-emphasis-1000: var(--cl-ink);
-  --ifm-background-color: var(--cl-surface);
-  --ifm-background-surface-color: var(--cl-surface);
-  --ifm-color-content: var(--cl-ink);
-  --ifm-color-content-secondary: var(--cl-ink-2);
-  --ifm-font-color-base-inverse: var(--cl-on-accent);
-  --ifm-toc-border-color: var(--cl-line);
-  --ifm-table-stripe-background: transparent;
-  /* Links take the text color and keep their underline on hover. */
-  --ifm-link-color: var(--cl-ink);
-  --ifm-link-hover-color: var(--cl-ink);
-  --ifm-link-hover-decoration: underline;
-  --ifm-font-family-base: var(--cl-font-family);
-  --ifm-font-family-monospace: var(--cl-font-mono);
-  --ifm-font-weight-normal: var(--cl-font-weight-body);
-  --ifm-font-weight-semibold: var(--cl-font-weight-strong);
-  --ifm-font-weight-bold: var(--cl-font-weight-strong);
-  --ifm-heading-font-weight: var(--cl-font-weight-strong);
-  --ifm-h1-font-size: var(--cl-type-display-h1-font-size);
-  --ifm-h2-font-size: var(--cl-type-h2-font-size);
-  --ifm-h3-font-size: var(--cl-type-h3-font-size);
-  --ifm-line-height-base: var(--cl-type-body-line-height);
-  --ifm-code-font-size: var(--cl-type-code-font-size);
-  --ifm-pre-line-height: var(--cl-type-code-line-height);
-  --ifm-spacing-vertical: var(--cl-space-md);
-  --ifm-spacing-horizontal: var(--cl-space-md);
-  --ifm-global-radius: var(--cl-radius-md);
-  --ifm-card-border-radius: var(--cl-radius-lg);
-  --ifm-badge-border-radius: var(--cl-radius-sm);
-  --ifm-navbar-height: 3.75rem;
-  --ifm-navbar-shadow: none;
-  --docusaurus-highlighted-code-line-bg: color-mix(in srgb, var(--cl-ink) 10%, transparent);
-}
-
-/* The focus ring: the ink in the light theme, the accent in the dark one. */
-:focus-visible {
-  outline: 2px solid var(--cl-focus);
-  outline-offset: 2px;
-}
-
-body {
-  background: var(--ifm-background-color);
-  text-rendering: optimizeLegibility;
-}
-
-.navbar {
-  border-bottom: 1px solid var(--cl-line);
-  background: color-mix(in srgb, var(--ifm-background-color) 88%, transparent);
-}
-
-/* The blur sits on a layer of its own: on .navbar it would become the containing block of the fixed mobile menu. */
-.navbar::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  backdrop-filter: blur(8px);
-}
-
-.navbar__title {
-  font-weight: var(--cl-font-weight-strong);
-}
-
-.footer {
-  border-top: 1px solid var(--cl-line);
-  background: var(--cl-surface);
-}
+@import '@cedarloom/brand/docusaurus.css';
 
 /* Docs: a readable measure, calm headings and tables with a header band. */
 .theme-doc-markdown {
@@ -162,12 +72,6 @@ body {
   }
 }
 
-:not(pre) > code {
-  border: 1px solid var(--cl-line);
-  border-radius: var(--cl-radius-sm);
-  background: var(--cl-accent-soft);
-}
-
 /* Callouts (:::note, :::warning, :::danger): a full border and the fill of their role. */
 .theme-admonition {
   --ifm-alert-border-width: 1px;
@@ -215,24 +119,4 @@ main :is(p, li, td, th, dd, dt, blockquote, figcaption, summary) a:not(.button) 
 /* A link to another CedarLoom site opens in the same tab, so it carries no external-link icon. */
 .site-link [class*='iconExternalLink'] {
   display: none;
-}
-
-/* What a product is, under its name in the Products menu. */
-.product-line {
-  display: block;
-  color: var(--cl-ink-2);
-  font-size: var(--cl-type-small-font-size);
-  font-weight: var(--cl-font-weight-body);
-}
-
-/* The heart before "Sponsor", in the link's own color. */
-.sponsor-link::before {
-  content: '';
-  display: inline-block;
-  width: 0.9em;
-  height: 0.9em;
-  margin-right: 0.35em;
-  vertical-align: -0.05em;
-  background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21 10.6 19.7C5.4 15 2 11.9 2 8.1 2 5 4.4 3 7.3 3c1.7 0 3.5.8 4.7 2.2C13.2 3.8 15 3 16.7 3 19.6 3 22 5 22 8.1c0 3.8-3.4 6.9-8.6 11.6z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
